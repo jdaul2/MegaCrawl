@@ -44,7 +44,7 @@ export function updateMonster(g: Game, m: Monster, dt: number, grace: boolean): 
     m.py = m.ty + 0.5;
   }
   m.attackAnim = Math.max(0, m.attackAnim - dt);
-  if (isMerc(m)) mercMend(m, dt);
+  if (isMerc(m) || m.marks.get("hired")) mercMend(m, dt);
   if (hasStatus(m, "paralysed") || hasStatus(m, "petrified") || keepsShop(g.level, m)) return;
 
   const p = g.player;

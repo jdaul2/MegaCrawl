@@ -1,15 +1,17 @@
-// Mercenaries: adventurers for hire in Private Co-op, found near shops or about the dungeon, where they fight whatever comes
-// at them. They are as strong as the floor they are on asks. Pressed twice with E, one joins your group for gold and is from
-// then on a bot like the others (bot.ts), as long as the group isn't full; but who dies in your pay is gone for good.
-// Attacked before that, they are enemies like others.
+// Mercenaries: adventurers for hire, in every mode, found near shops or about the dungeon, where they fight whatever comes
+// at them. They are as strong as the floor they are on asks. Pressed twice with E, one comes along for gold: in Private
+// Co-op they join your group as a bot like the others (bot.ts), as long as the group isn't full; anywhere else they follow
+// you as a companion of yours alone, a few at a time. Who dies in your pay is gone for good. Attacked before that, they are
+// enemies like others.
 import { DATA } from "../data";
 import { isSolid } from "../dungeon/feature";
 import { absDepth } from "../dungeon/population";
-import { MERC, isMerc, tileX, tileY } from "./actor";
+import { MERC, isMerc, mine, tileX, tileY } from "./actor";
 import { randomCharacter } from "./bot";
 import type { Game } from "./game";
 import { newItem } from "./items";
 import { Monster } from "./monster";
+import { godForbidsAllies } from "./religion";
 import { rand, random2, randomRange } from "../rng";
 import { talkOn } from "./talk";
 import { PRIVATE } from "./world";
@@ -68,10 +70,10 @@ export function makeMerc(g: Game, x: number, y: number, taken: string[]): Monste
   return m;
 }
 
-/** On a new floor of a Private Co-op world: now and then somebody near a shop, or about the place, perhaps among enemies. */
+/** On a new floor: now and then somebody near a shop, or about the place, perhaps among enemies. */
 export function placeMercs(g: Game): void {
   const l = g.level;
-  if (g.world.rules?.mode !== "coop" || PRIVATE.includes(l.branch) || l.branch === "BRANCH_ZOT" && l.depth >= 5) return;
+  if (PRIVATE.includes(l.branch) || l.branch === "BRANCH_ZOT" && l.depth >= 5) return;
   const n = rand() < 0.35 ? (rand() < 0.25 ? 2 : 1) : 0, taken = [...g.world.games.map((o) => o.player.playerName), ...l.monsters.flatMap((m) => (m.customName ? [m.customName.split(" ")[0]] : []))];
   const free = (x: number, y: number) => l.inBounds(x, y) && !isSolid(l.get(x, y)) && !l.monsterAt(x, y) && !l.traps.has(l.idx(x, y)) && l.stairs.every((s) => Math.hypot(s.x - x, s.y - y) > 4);
   const near = (cx: number, cy: number, r: number) => {
@@ -160,14 +162,31 @@ export function offerMerc(g: Game, m: Monster): void {
   const a = asked.get(g);
   if (!a || a.uid !== m.uid || g.time - a.at > 10) {
     asked.set(g, { uid: m.uid, at: g.time });
-    g.msg(`${what}, will join your group for ${h.price} gold. Press E again to hire them.${g.player.gold < h.price ? ` You have ${g.player.gold}.` : ""}`, "yellow");
+    g.msg(`${what}, will ${g.world.hire ? "join your group" : "fight at your side"} for ${h.price} gold. Press E again to hire them.${g.player.gold < h.price ? ` You have ${g.player.gold}.` : ""}`, "yellow");
     return;
   }
   asked.delete(g);
   if (g.player.gold < h.price) { g.msg(`You can't afford ${name}: ${h.price} gold, and you have ${g.player.gold}.`, "lightred"); return; }
-  const no = g.world.hire ? g.world.hire(g, h, tileX(m), tileY(m)) : "Nobody can be hired here.";
+  const no = g.world.hire ? g.world.hire(g, h, tileX(m), tileY(m)) : follow(g, m, name);
   if (no) { g.msg(no, "lightred"); return; }
   g.player.gold -= h.price;
-  g.removeMonster(m);
+  if (g.world.hire) g.removeMonster(m);
   g.msg(`You hire ${what}, for ${h.price} gold. Should they die, they won't be back.`, "lightgreen");
+}
+
+/** How many companions one can pay at a time, where there is no group to join. */
+export const MAX_HIRED = 3;
+
+/** Hired where there is no group to join: they come along as a companion of yours. Returns why not. */
+function follow(g: Game, m: Monster, name: string): string | undefined {
+  const p = g.player, forbid = godForbidsAllies(p);
+  if (forbid) return forbid;
+  if (g.level.monsters.filter((o) => o.marks.get("hired") && mine(p, o) && o.alive()).length >= MAX_HIRED) return `You can't pay more than ${MAX_HIRED} at once.`;
+  m.team = "player";
+  if (g.world.shared) m.lord = p;
+  m.customName = name;
+  m.state = "hunt";
+  m.marks.set("hired", 1);
+  for (const k of ["merc_hx", "merc_hy", "merc_gx", "merc_gy", "merc_rest", "merc_chat"]) m.marks.delete(k);
+  return undefined;
 }

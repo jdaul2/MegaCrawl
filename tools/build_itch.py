@@ -7,6 +7,7 @@ The server has to let itch.io's pages in: ORIGINS in /etc/megacrawl.env, see dep
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -37,6 +38,11 @@ def main():
                 os.remove(path)
     with open(os.path.join(OUT, "pictures.json"), "w") as f:
         json.dump(pictures, f, separators=(",", ":"))
+    # The licence goes with the game, and where its source is.
+    for n in ("LICENSE", "NOTICE"):
+        shutil.copy(os.path.join(ROOT, n), os.path.join(OUT, n + ".txt"))
+    with open(os.path.join(OUT, "SOURCE.txt"), "w") as f:
+        f.write("MegaCrawl is free software under the GNU GPL v2 or later (LICENSE.txt).\nIts source: https://github.com/jdaul2/MegaCrawl\n")
     all_files = list(files(OUT))
     assert len(all_files) <= 1000, f"{len(all_files)} files are too many for itch.io"
     with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
