@@ -1,0 +1,30 @@
+MegaCrawl
+Copyright 2025-2026 the MegaCrawl authors
+
+MegaCrawl is a first-person, real-time 3D game built on the content of
+Dungeon Crawl Stone Soup 0.34: its monsters, spells, items, species,
+backgrounds, branches, vaults and descriptions are taken from Crawl's source
+and data files. Dungeon Crawl Stone Soup is copyright 1997-2025 Linley
+Henzell, the dev team, and the contributors, and is released under the GNU
+General Public License, version 2 or (at your option) any later version.
+Its source is at https://github.com/crawl/crawl
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License in LICENSE for more details.
+
+Other pieces come with their own licences, all compatible with the GPL:
+* Tiles: most of Crawl's tiles are CC0 / public domain, from RLTiles and
+  the Crawl tiles project (https://github.com/crawl/tiles); see
+  public/tiles/LICENSE-rltiles.txt.
+* Sounds: CC0 and CC BY 4.0 sound packs; see public/audio/CREDITS.txt for
+  each one and its author.
+* Creature voices: synthetic, made for this game with Qwen3-TTS
+  (Apache 2.0) and Chatterbox (MIT); no real person's voice is used.
+* Three.js (MIT) and ws (MIT) are used as libraries.

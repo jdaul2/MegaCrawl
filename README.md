@@ -479,4 +479,4 @@ npx tsx tools/dig-test.ts           # wand of digging: tunnels at any angle can 
 
 ## Licence
 
-Dungeon Crawl Stone Soup is © its contributors and licensed under the GNU GPL v2 or later; this derivative project uses its data and is distributed under the same terms (`GPL-2.0-or-later`). The tiles in `public/tiles/` are Crawl's RLTiles, which are public domain / CC0 (see `public/tiles/LICENSE-rltiles.txt`). The sounds are CC0 and CC BY 4.0 packs credited in `public/audio/CREDITS.txt`, and the creature voices are synthetic. The full terms are in [LICENSE](LICENSE).
+Dungeon Crawl Stone Soup is © its contributors and licensed under the GNU GPL v2 or later; this derivative project uses its data and is distributed under the same terms (`GPL-2.0-or-later`). The tiles in `public/tiles/` are Crawl's RLTiles, which are public domain / CC0 (see `public/tiles/LICENSE-rltiles.txt`). The sounds are CC0 and CC BY 4.0 packs credited in `public/audio/CREDITS.txt`, and the creature voices are synthetic. The full terms are in [LICENSE](LICENSE), and what comes from where in [NOTICE](NOTICE).
