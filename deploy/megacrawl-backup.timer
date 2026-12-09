@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy MegaCrawl's database every six hours
+
+[Timer]
+OnCalendar=*-*-* 03/6:17:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

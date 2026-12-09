@@ -1,0 +1,325 @@
+// The main menu, and all that comes before a game.
+import { DATA } from "../data";
+import { picture } from "../files";
+import type { SaveSummary } from "../game/save";
+import { Connection, type Lobby } from "../net/client";
+import type { NetGame } from "../net/mirror";
+import type { CharInfo, Mode, NewChar, RoomInfo, ScoreRow, WatchInfo } from "../net/protocol";
+import { CharPicker, esc } from "./charpick";
+import { OPTIONS, bindOptions, onOptions, optionsHtml } from "./options";
+
+export interface ContinueOption { summary: SaveSummary; onContinue: () => void }
+export interface TitleHost {
+  solo(c: NewChar, hardcore: boolean): void;
+  online(g: NetGame, conn: Connection): void;
+  cont?: ContinueOption;
+}
+
+type Screen = "main" | "solo" | "coop" | "lobby" | "pve" | "pvp" | "new" | "scores" | "spectate" | "options" | "help";
+type Public = "pve" | "pvp";
+
+const TOKEN = "megacrawl-token", BACK = "megacrawl-back";
+/** Where to go after the page has been loaded again. */
+export const comeBack = (to: string) => { try { sessionStorage.setItem(BACK, to); } catch { /* the main menu then */ } };
+
+function serverUrl(): string {
+  const own = import.meta.env.VITE_SERVER as string | undefined;
+  if (own) return own;
+  const u = new URL("ws", location.href);
+  u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  u.search = u.hash = "";
+  return u.href;
+}
+
+const ago = (t: number) => {
+  const m = Math.max(0, (Date.now() - t) / 60_000);
+  return m < 2 ? "just now" : m < 90 ? `${Math.round(m)} minutes ago` : m < 36 * 60 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+const MODES: Record<Public, { title: string; about: string }> = {
+  pve: { title: "PvE Public Co-op", about: "Up to 32 players share a dungeon, and all are allies. When you die, you drop your gold and everything you don't have equipped, and wake on the first floor. Monsters and treasure slowly return." },
+  pvp: { title: "PvP Public Hardcore", about: "Up to 32 players share a dungeon. From level 2 on they can kill each other. Death is permanent, and everything you had is left for whoever comes by. The best are on the leaderboard." },
+};
+
+const KINDS: Record<Mode, string> = { coop: "PvE Private Co-op", pve: "PvE Public Co-op", pvp: "PvP Public Hardcore" };
+/** Between two looks at who is playing. */
+const LIST_MS = 5000;
+
+/** The inside of a button of the main menu; the pictures are made by tools/build_menu_icons.py. */
+const label = (icon: string, html: string) => `<img src="${picture(`menu/${icon}.png`)}" alt=""><span>${html}</span>`;
+
+export class Title {
+  private root = document.getElementById("title")!;
+  private screen: Screen = "main";
+  private hardcore = false;
+  private picker = new CharPicker();
+  private conn?: Connection;
+  private waiting = "";
+  private note = "";
+  private online?: { pve: number; pvp: number };
+  private lobby?: Lobby;
+  private ready = false;
+  private mode: Public = "pve";
+  private chars?: CharInfo[];
+  private rooms?: RoomInfo[];
+  private scores?: ScoreRow[];
+  private players?: WatchInfo[];
+  private code = "";
+  private sure = "";
+  /** What to ask for once the line is up. */
+  private first?: () => void;
+
+  constructor(private host: TitleHost) {
+    this.picker.onChange = () => this.render();
+    let to = "";
+    try { to = sessionStorage.getItem(BACK) ?? ""; sessionStorage.removeItem(BACK); } catch { /* none */ }
+    const [where, arg] = to.split(":");
+    if (where === "coop" && arg) { this.code = arg; this.go("coop", () => this.conn!.send({ m: "enter", code: arg })); }
+    else if (where === "coop") this.openCoop();
+    else if (where === "spectate") this.openSpectate();
+    else if (where === "watch" && arg) this.go("spectate", () => this.watch(arg));
+    else if (where === "resume") this.go("main", () => { /* the server puts us back in */ });
+    else if (where === "pve" || where === "pvp") this.openPublic(where);
+    this.render();
+    setInterval(() => { if (this.screen === "spectate" && !this.waiting && this.root.style.display !== "none" && !document.hidden && this.conn?.connected) this.conn.send({ m: "players" }); }, LIST_MS);
+  }
+
+  private hide(): void { this.root.style.display = "none"; this.root.innerHTML = ""; }
+  show(why?: string): void { this.note = why ?? ""; this.waiting = ""; this.root.style.display = ""; this.render(); }
+
+  // ------------------------------------------------------------------ the line to the server
+
+  private go(screen: Screen, ask: () => void): void {
+    this.screen = screen;
+    this.note = "";
+    this.sure = "";
+    if (this.conn?.connected) ask();
+    else {
+      this.first = ask;
+      this.waiting = "Connecting to the server...";
+      this.conn ??= this.connect();
+    }
+    this.render();
+  }
+
+  private connect(): Connection {
+    const c = new Connection(serverUrl(), { get: () => { try { return localStorage.getItem(TOKEN); } catch { return null; } }, set: (t) => { try { localStorage.setItem(TOKEN, t); } catch { /* a new guest each time */ } } });
+    const on = (c.on = {} as Connection["on"]);
+    onOptions(() => c.hide(OPTIONS.noSpectators));
+    on.status = (why) => { this.waiting = why ?? ""; this.render(); };
+    on.ready = (m) => {
+      this.online = m.online;
+      this.waiting = m.resume ? "Going back to your game..." : "";
+      const ask = this.first;
+      this.first = undefined;
+      if (!m.resume) ask?.();
+      this.render();
+    };
+    on.no = (why, fatal) => {
+      this.note = why;
+      this.waiting = "";
+      if (fatal) { this.conn = undefined; this.screen = "main"; } else if (this.screen === "spectate") this.conn?.send({ m: "players" });
+      this.render();
+    };
+    on.left = (why) => { this.lobby = undefined; if (this.screen === "lobby") this.screen = "coop"; this.note = why ?? ""; this.render(); };
+    on.chars = (m) => { this.mode = m.mode; this.chars = m.list; this.render(); };
+    on.rooms = (m) => { this.rooms = m.list; this.render(); };
+    on.scores = (m) => { this.scores = m.list; this.render(); };
+    on.players = (m) => { this.players = m.list; if (this.screen === "spectate") this.render(); };
+    on.lobby = (m) => {
+      if (this.screen !== "lobby") { this.ready = false; this.screen = "lobby"; }
+      this.lobby = m;
+      this.waiting = "";
+      this.render();
+    };
+    on.start = (g) => { this.hide(); this.host.online(g, c); };
+    return c;
+  }
+
+  private openCoop(): void { this.go("coop", () => this.conn!.send({ m: "rooms" })); }
+  private openSpectate(): void { this.go("spectate", () => this.conn!.send({ m: "players" })); }
+  private watch(id: string): void {
+    this.waiting = "Looking for them in the dungeon...";
+    this.note = "";
+    this.conn!.send({ m: "watch", id });
+    this.render();
+  }
+  private openPublic(mode: Public): void {
+    if (this.mode !== mode) this.chars = undefined;
+    this.mode = mode;
+    this.go(mode, () => this.conn!.send({ m: "chars", mode }));
+  }
+
+  private play(what: { id?: string; char?: NewChar }): void {
+    this.waiting = "Entering the dungeon...";
+    this.note = "";
+    this.conn!.send({ m: "play", mode: this.mode, code: this.code.trim() || undefined, ...what });
+    this.render();
+  }
+
+  // ------------------------------------------------------------------ screens
+
+  private render(): void {
+    if (this.root.style.display === "none") return;
+    this.picker.remember(this.root);
+    const typed = document.activeElement as HTMLInputElement | null, focus = typed?.tagName === "INPUT" && typed.type !== "range" ? { id: typed.id, at: typed.selectionStart } : undefined;
+    const body = this.waiting ? `<div class="wait">${esc(this.waiting)}</div><div class="start"><button data-go="main">Cancel</button></div>` : this.draw();
+    this.root.innerHTML = `<h1>MEGACRAWL</h1>${this.note ? `<div class="note">${esc(this.note)}</div>` : ""}${body}`;
+    this.bind();
+    if (!focus) return;
+    const el = document.getElementById(focus.id) as HTMLInputElement | null;
+    el?.focus();
+    if (el && focus.at !== null) el.setSelectionRange(focus.at, focus.at);
+  }
+
+  private main(): string {
+    const D = DATA.items, c = this.host.cont, n = (x: object) => Object.keys(x).length;
+    const counts = `${n(DATA.monsters)} monsters · ${n(DATA.spells)} spells · ${n(D.weapons) + n(D.armour) + n(D.potions) + n(D.scrolls) + n(D.wands) + n(D.jewellery)} item types · ${DATA.unrands.length} unrandarts · ${DATA.vaults.length} vaults`;
+    const button = (go: string, text: string) => `<button data-go="${go}">${label(go, text)}</button>`;
+    return `<div class="sub">Dungeon Crawl Stone Soup 0.34, in real-time 3D · ${counts}</div>
+      ${c ? `<div class="menu"><button id="cont" class="wide">${label("continue", `Continue: ${esc(c.summary.name)} the ${esc(c.summary.title)} <small>level ${c.summary.xl}, ${esc(c.summary.place)}, ${c.summary.hardcore ? "Hardcore" : "Normal"}</small>`)}</button></div>` : ""}
+      <div class="menu two">${button("normal", "Single Player Normal")}${button("hardcore", "Single Player Hardcore")}</div>
+      <div class="menu three">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("pvp", "PvP Public Hardcore")}</div>
+      <div class="menu three">${button("spectate", "Spectate")}${button("options", "Options")}${button("help", "Help")}</div>`;
+  }
+
+  private solo(): string {
+    const about = this.hardcore ? "Death is permanent." : "When you die, you drop your gold and everything you don't have equipped, and wake on the first floor.";
+    return `<div class="sub">Single Player ${this.hardcore ? "Hardcore" : "Normal"}. ${about}${this.host.cont ? " <b>Starting a new character replaces your saved game.</b>" : ""}</div>
+      ${this.picker.html(`<button id="go">Enter the Dungeon</button><button data-go="main">Back</button>`)}`;
+  }
+
+  private coop(): string {
+    const rooms = this.rooms?.length ? `<table class="list">${this.rooms.map((r) => `<tr><td class="code">${r.code}</td><td>${esc(r.members.join(", "))}</td><td class="dim">${r.hardcore ? "Hardcore" : "Normal"} · ${esc(r.place)} · ${ago(r.played)}</td>
+      <td><button data-enter="${r.code}">Continue</button> <button data-del="${r.code}">${this.sure === r.code ? "Really leave for good?" : "Leave for good"}</button></td></tr>`).join("")}</table>` : `<div class="dim">${this.rooms ? "You have no rooms yet." : "..."}</div>`;
+    return `<div class="sub">PvE Private Co-op: up to four friends, or bots, in a dungeon of their own. Nobody can hurt each other.</div>
+      <div class="box"><h3>Start a new room</h3><div class="start"><button data-create="0">Normal</button><button data-create="1">Hardcore</button><span class="dim">In Hardcore the dead start over at level 1, and it ends when all are dead.</span></div></div>
+      <div class="box"><h3>Join a room</h3><div class="start"><input id="code" maxlength="8" placeholder="Room code" value="${esc(this.code)}" autocomplete="off"><button id="join">Join</button></div></div>
+      <div class="box"><h3>Your rooms</h3>${rooms}</div>
+      <div class="start"><button data-go="main">Back</button></div>`;
+  }
+
+  private lobbyHtml(l: Lobby): string {
+    const seats = l.seats.map((s) => `<tr><td>${esc(s.name || "...")}${s.you ? " (you)" : ""}${s.host ? ' <span class="dim">host</span>' : ""}${s.bot ? ' <span class="dim">bot</span>' : ""}</td><td class="dim">${esc(s.title ?? "choosing a character")}</td><td>${!s.online ? '<span class="dim">not here</span>' : l.started && s.ready ? "playing" : s.ready ? '<span class="rec">ready</span>' : "not ready"}${s.bot ? ` <button data-dropbot="${esc(s.bot)}">Remove</button>` : ""}</td></tr>`).join("");
+    const host = l.seats.find((s) => s.you)?.host, all = l.seats.every((s) => s.ready);
+    const go = this.ready ? `<button id="unready">Change character</button>` : `<button id="ready">${l.started ? "Join the others" : "Ready"}</button>`;
+    const begin = host && !l.started ? `<button id="begin"${all ? "" : " disabled"}>Start the game</button>` : "";
+    return `<div class="sub">Room code <b class="code big">${l.code}</b> <button id="copy">Copy</button> ${l.hardcore ? "Hardcore" : "Normal"}. ${l.started ? "The others are already in the dungeon." : "Give the code to your friends. The game starts when everybody is ready."}</div>
+      <div class="box"><table class="list">${seats}</table>${l.started ? "" : `<div class="start"><button id="addbot" style="white-space: nowrap"${l.seats.length >= 4 ? " disabled" : ""}>Add a bot</button><span class="dim">Played by the computer, with a character at random. You can also add one later, in the party screen (P).</span></div>`}</div>
+      ${this.ready ? `<div class="start">${go}${begin}<button data-go="leave">Leave</button></div>${host ? "" : `<div class="dim">Waiting for the host to start the game.</div>`}` : this.picker.html(`${go}${begin}<button data-go="leave">Leave</button>`)}`;
+  }
+
+  private public(): string {
+    const m = MODES[this.mode], now = this.online?.[this.mode] ?? 0;
+    const list = this.chars?.length ? `<table class="list">${this.chars.map((c) => `<tr><td>${esc(c.name)}</td><td class="dim">level ${c.xl} ${esc(c.title)} · ${esc(c.place)} · ${ago(c.played)}</td>
+      <td><button data-play="${c.id}">Play</button> <button data-del="${c.id}">${this.sure === c.id ? "Really delete?" : "Delete"}</button></td></tr>`).join("")}</table>` : `<div class="dim">${this.chars ? "You have no characters here yet." : "..."}</div>`;
+    return `<div class="sub">${m.title}. ${m.about}<br>${now ? `${now} ${now === 1 ? "player is" : "players are"} in there now.` : "Nobody is in there at the moment."}</div>
+      <div class="box"><h3>Your characters</h3>${list}</div>
+      <div class="start"><button data-go="new">New character</button><input id="code" maxlength="8" placeholder="Invite code (optional)" value="${esc(this.code)}" autocomplete="off">${this.mode === "pvp" ? `<button data-go="scores">Leaderboard</button>` : ""}<button data-go="main">Back</button></div>
+      <div class="dim">Without a code you join the fullest room with a free place. Online characters are kept apart from single player, and can be played in any room of this kind.</div>`;
+  }
+
+  private newChar(): string {
+    return `<div class="sub">${MODES[this.mode].title}: a new character</div>${this.picker.html(`<button id="go">Enter the Dungeon</button><button data-go="${this.mode}">Back</button>`)}`;
+  }
+
+  private scoreList(): string {
+    const rows = (this.scores ?? []).map((s) => `<tr class="${s.you ? "you" : ""}"><td>${s.rank}</td><td>${esc(s.name)}</td><td class="dim">${esc(s.title)}</td><td>${s.xl}</td><td>${s.depth}</td><td>${s.runes}</td><td>${s.kills}</td><td><b>${s.points}</b></td><td class="dim">${s.alive ? "alive" : ""}</td></tr>`).join("");
+    return `<div class="sub">PvP Public Hardcore: leaderboard</div><div class="box"><table class="list scores"><tr class="dim"><td></td><td>Name</td><td></td><td>Level</td><td>Deepest</td><td>Runes</td><td>Players killed</td><td>Score</td><td></td></tr>${rows || `<tr><td colspan="9" class="dim">Nobody yet.</td></tr>`}</table></div>
+      <div class="info">Points come from experience, depth, runes (1000 each) and killing other players, more for strong ones. Killing the same player again is worth a quarter of the time before.</div>
+      <div class="start"><button data-go="pvp">Back</button></div>`;
+  }
+
+  private playerList(): string {
+    const rows = (this.players ?? []).map((p) => `<tr><td>${esc(p.name)}</td><td class="dim">${esc(p.title)}</td><td>${p.xl}</td><td>${esc(p.place)}</td><td class="dim">${KINDS[p.mode]}${p.mode === "coop" && p.hardcore ? " (Hardcore)" : ""}${p.room ? ` · room ${esc(p.room)}` : ""}</td><td>${p.watched || ""}</td>
+      <td><button data-watch="${esc(p.id)}">Spectate</button></td></tr>`).join("");
+    return `<div class="sub">Spectate: see the dungeon through the eyes of somebody who is playing online.</div>
+      <div class="box"><table class="list players"><tr class="dim"><td>Player</td><td>Character</td><td>Level</td><td>Floor</td><td>Server</td><td>Spectators</td><td></td></tr>
+      ${rows || `<tr><td colspan="7" class="dim">${this.players ? "Nobody who can be watched is playing at the moment." : "..."}</td></tr>`}</table></div>
+      <div class="dim">Players can turn this off for themselves in the options. They see how many are watching them.</div>
+      <div class="start"><button data-go="main">Back</button></div>`;
+  }
+
+  private optionList(): string { return `<div class="sub">Options</div><div class="box">${optionsHtml()}</div><div class="start"><button data-go="main">Back</button></div>`; }
+
+  private helpText(): string {
+    const keys = [["WASD", "move"], ["Mouse", "look (click the picture first)"], ["Left click", "attack"], ["1-9, 0", "action bar: spells, abilities, potions, scrolls"], ["Wheel, right click", "choose and use a slot of the action bar"], ["Shift", "explore by itself"], ["> <", "travel to the stairs, or take them"],
+      ["E", "stairs, doors, chests, altars, shops"], ["F", "throw or shoot"], ["R", "rest"], ["I", "inventory"], ["Z", "spells and abilities"], ["M", "skills"], ["C", "character"], ["Alt", "large map"], ["P", "party (with others)"], ["Enter", "write to the others, or the name of a spell to cast it"], ["V", "hold to speak, also to cast a spell by its name"], ["Esc", "options, main menu"], ["F1", "all keys"]];
+    return `<div class="sub">Find runes in the branches of the dungeon, take the Orb of Zot from its depths, and carry it out alive.</div>
+      <div class="box"><table class="list keys">${keys.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</table></div>
+      <div class="box"><h3>Playing with others</h3><div class="text">Time never stops and never runs faster. To rest you sit down (R): you recover ten times as fast, but whoever attacks you then finds you helpless. You can't rest within five seconds of a fight.
+Everybody near a kill gets its full experience; things belong to whoever picks them up first.
+P shows the others: follow somebody who is near, or teleport to them if you aren't fighting.
+<b>Private Co-op:</b> exploring by itself (Shift) starts when everybody has agreed, and all follow whoever asked first, until somebody moves. You can add bots, before the game or during it (P); they always agree.
+<b>PvP:</b> up to level 1 nobody can harm you. In a party you share experience, but your blows still hurt each other. Teleporting takes ten seconds, and both have to keep still. Who leaves stays in the dungeon for another half minute.</div></div>
+      <div class="start"><button data-go="main">Back</button></div>`;
+  }
+
+  private draw(): string {
+    switch (this.screen) {
+      case "main": return this.main();
+      case "solo": return this.solo();
+      case "coop": return this.coop();
+      case "lobby": return this.lobby ? this.lobbyHtml(this.lobby) : this.coop();
+      case "pve": case "pvp": return this.public();
+      case "new": return this.newChar();
+      case "scores": return this.scoreList();
+      case "spectate": return this.playerList();
+      case "options": return this.optionList();
+      case "help": return this.helpText();
+    }
+  }
+
+  // ------------------------------------------------------------------ clicks
+
+  private bind(): void {
+    const R = this.root, on = (sel: string, fn: (el: HTMLElement) => void) => R.querySelectorAll<HTMLElement>(sel).forEach((el) => (el.onclick = () => fn(el)));
+    this.picker.bind(R);
+    bindOptions(R);
+    on("[data-go]", (el) => this.goTo(el.dataset.go!));
+    on("#cont", () => { this.hide(); this.host.cont!.onContinue(); });
+    on("#go", () => {
+      const c = this.picker.choice;
+      if (this.screen === "solo") { this.hide(); this.host.solo(c, this.hardcore); } else this.play({ char: c });
+    });
+    on("[data-create]", (el) => this.conn?.send({ m: "create", hardcore: el.dataset.create === "1" }));
+    on("[data-enter]", (el) => this.conn?.send({ m: "enter", code: el.dataset.enter! }));
+    on("#join", () => { if (this.code.trim()) this.conn?.send({ m: "enter", code: this.code }); });
+    on("#ready", () => { this.conn?.send({ m: "pick", char: this.picker.choice }); this.conn?.send({ m: "ready", on: true }); this.ready = true; this.render(); });
+    on("#unready", () => { this.conn?.send({ m: "ready", on: false }); this.ready = false; this.render(); });
+    on("#begin", () => this.conn?.send({ m: "begin" }));
+    on("#addbot", () => this.conn?.send({ m: "addbot" }));
+    on("[data-dropbot]", (el) => this.conn?.send({ m: "dropbot", id: el.dataset.dropbot! }));
+    on("#copy", () => void navigator.clipboard?.writeText(this.lobby?.code ?? ""));
+    on("[data-watch]", (el) => this.watch(el.dataset.watch!));
+    on("[data-play]", (el) => this.play({ id: el.dataset.play! }));
+    on("[data-del]", (el) => {
+      const id = el.dataset.del!;
+      if (this.sure !== id) { this.sure = id; this.render(); return; }
+      this.sure = "";
+      this.conn?.send({ m: "delete", id });
+      this.conn?.send(this.screen === "coop" ? { m: "rooms" } : { m: "chars", mode: this.mode });
+    });
+    const code = R.querySelector<HTMLInputElement>("#code");
+    if (code) {
+      code.oninput = () => { this.code = code.value = code.value.toUpperCase(); };
+      code.onkeydown = (e) => { if (e.key === "Enter" && this.screen === "coop") R.querySelector<HTMLElement>("#join")?.click(); };
+    }
+  }
+
+  private goTo(where: string): void {
+    this.note = this.waiting = this.sure = "";
+    this.first = undefined;
+    switch (where) {
+      case "normal": case "hardcore": this.hardcore = where === "hardcore"; this.screen = "solo"; break;
+      case "coop": this.openCoop(); return;
+      case "pve": case "pvp": this.openPublic(where); return;
+      case "leave": this.conn?.quit(); this.lobby = undefined; this.openCoop(); return;
+      case "spectate": this.openSpectate(); return;
+      case "scores": this.go("scores", () => this.conn!.send({ m: "scores" })); return;
+      case "main": if (!this.conn?.connected) { this.conn?.close(); this.conn = undefined; } this.screen = "main"; break;
+      default: this.screen = where as Screen;
+    }
+    this.render();
+  }
+}

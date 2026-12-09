@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MegaCrawl — Dungeon Crawl Stone Soup in real-time 3D</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hurt"></div>
+    <div id="hud" class="hidden">
+      <div id="stats"></div>
+      <div id="statuses"></div>
+          <canvas id="minimap" width="240" height="210"></canvas>
+      <div id="place"></div>
+      <div id="crosshair">+</div>
+      <div id="target"></div>
+      <div id="castbar" class="hidden"><div></div><span></span></div>
+      <div id="lowhp" class="hidden">LOW HITPOINT WARNING</div>
+      <div id="pickups"></div>
+      <div id="party"></div>
+      <div id="watched"></div>
+      <div id="prompt"></div>
+      <div id="messages"></div>
+      <div id="quickbar"></div>
+      <div id="voices"></div>
+      <div id="understood"></div>
+    </div>
+    <div id="scribbles"></div>
+    <input id="chat" class="hidden" type="text" placeholder="Say something to everybody (Enter: send, Esc: cancel)" autocomplete="off" spellcheck="false" />
+    <div id="overlay" class="hidden"></div>
+    <div id="buffs"></div>
+  <div id="bufftip" class="hidden"></div>
+  <div id="actionlabel"></div>
+    <div id="actionbar"></div>
+    <div id="netstatus" class="hidden"></div>
+    <div id="spectating" class="hidden"></div>
+    <div id="paused" class="hidden">Paused — click to play (Esc: options and main menu)</div>
+    <div id="title">
+      <div id="loading">Loading the dungeon...</div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+# setup.sh puts the domain in. HTTPS certificates come by themselves once the domain points here.
+DOMAIN {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8787 {
+		# While the server restarts, wait for it instead of showing an error.
+		lb_try_duration 15s
+	}
+}

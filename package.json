@@ -1,0 +1,33 @@
+{
+  "name": "megacrawl",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A 3D real-time first-person take on Dungeon Crawl Stone Soup 0.34",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "extract": "python tools/extract.py",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "server": "tsx watch --clear-screen=false --ignore server-data server/index.ts",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --external:better-sqlite3 --outfile=server-dist/server.js",
+    "start": "node server-dist/server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^20.19.43",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}

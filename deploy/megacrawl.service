@@ -1,0 +1,29 @@
+[Unit]
+Description=MegaCrawl game server
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+User=megacrawl
+WorkingDirectory=/opt/megacrawl/current
+Environment=NODE_ENV=production PORT=8787 HOST=127.0.0.1 TRUST_PROXY=1 DATA_DIR=/var/lib/megacrawl
+EnvironmentFile=-/etc/megacrawl.env
+ExecStart=/usr/bin/node --max-old-space-size=1200 server-dist/server.js
+# SIGTERM makes it save everything first.
+TimeoutStopSec=30
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+StateDirectory=megacrawl
+StateDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

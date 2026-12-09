@@ -1,0 +1,522 @@
+import { AudioDirector } from "./audio/director";
+import { SOUND } from "./audio/sound";
+import { DATA, loadData } from "./data";
+import { planDungeon } from "./dungeon/population";
+import { loadPictures } from "./files";
+import { Game } from "./game/game";
+import { resetIdentification } from "./game/items";
+import { Player } from "./game/player";
+import { Renderer } from "./render/renderer";
+import { Hud, Overlays, describeLook } from "./ui/hud";
+import { Input } from "./ui/input";
+import { Title, comeBack } from "./ui/title";
+import { ActionBar } from "./ui/actionbar";
+import { Chat } from "./ui/chat";
+import { initActionBar } from "./game/actionbar";
+import { AutoExplore } from "./game/explore";
+import { respawn } from "./game/respawn";
+import { deleteSave, loadSave, saveGame } from "./game/save";
+import { tileX, tileY } from "./game/actor";
+import { act } from "./game/commands";
+import type { Connection } from "./net/client";
+import { NetGame } from "./net/mirror";
+import { F } from "./dungeon/feature";
+import { loadDungeonTiles, loadTiles } from "./ui/tiles";
+import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
+
+async function boot(): Promise<void> {
+  const loading = document.getElementById("loading")!;
+  try {
+    await loadData((m) => (loading.textContent = m));
+    await loadPictures();
+    await loadTiles();
+    loading.textContent = "Loading dungeon tiles...";
+    await loadDungeonTiles();
+  } catch (e) {
+    loading.textContent = String(e);
+    return;
+  }
+  const save = await loadSave();
+  const title = new Title({
+    solo(choice, hardcore) {
+      resetIdentification();
+      const player = new Player(choice.name, DATA.species[choice.species], DATA.jobs[choice.job], choice.weapon);
+      initActionBar(player);
+      const game = new Game(player, planDungeon());
+      game.hardcore = hardcore;
+      startGame(game);
+    },
+    online: (game, conn) => startGame(game, conn),
+    cont: save ? {
+      summary: save.summary,
+      onContinue: async () => { try { startGame(await save.load()); } catch (e) { title.show(`Couldn't load the saved game: ${e}`); } },
+    } : undefined,
+  });
+}
+
+/** `conn`: the game runs on a server, and `game` is the picture of it. */
+function startGame(game: Game, conn?: Connection): void {
+  {
+    const player = game.player;
+    const canvas = document.getElementById("view") as HTMLCanvasElement;
+    const renderer = new Renderer(canvas, game);
+    const hud = new Hud(game);
+    hud.attach(game);
+    const overlays = new Overlays(game, hud);
+    const input = new Input(canvas);
+    /** Only looking through the eyes of somebody else. */
+    const watching = game instanceof NetGame && !!game.watching;
+    input.free = watching;
+    document.body.classList.toggle("spectator", watching);
+    void SOUND.init();
+    const audio = new AudioDirector(game);
+    audio.ambience.surroundings = () => renderer.surroundings;
+    overlays.onOpen = () => audio.ui("ui_open");
+    // Back to the game: the mouse is taken again, rather than waiting for a click on the view.
+    overlays.onClose = () => { audio.ui("ui_close"); queueMicrotask(() => { if (!overlays.open && !game.over && !watching) input.capture(); }); };
+    overlays.onAction = () => audio.ui("ui_select");
+    overlays.onError = () => audio.ui("ui_error");
+    game.hooks.openShop = (s) => overlays.showShop(s);
+    game.hooks.openAltar = (god) => overlays.showGod(god, true);
+    game.hooks.choose = (title, opts, cb) => overlays.select(title, opts, (v) => cb(typeof v === "string" ? v : undefined));
+    game.hooks.askTarget = (kind, scroll) => overlays.askReadTarget(kind, scroll);
+    const actionBar = new ActionBar(game);
+    actionBar.onError = () => audio.ui("ui_error");
+    actionBar.onAssign = () => audio.ui("ui_select");
+    const explore = new AutoExplore(game);
+    const net = game instanceof NetGame && conn ? together(game, conn, overlays, explore) : undefined;
+    const chat = new Chat(game, watching ? undefined : net && conn, renderer, {
+      heard: () => audio.ui("ui_select"),
+      // Alone, the world waits until you have found the word.
+      typing: (on) => { if (!net && !autoPaused) game.paused = on; },
+      mayCast: () => { if (overlays.open || game.over) return false; explore.stop(); return true; },
+    });
+    if (net) net.chat = chat;
+    const sounds = game.hooks.sfx;
+    game.hooks.sfx = (e) => { if (e.k === "talk" && e.m && chat.isMuted(e.m.uid)) return; sounds?.(e); if (e.k === "talk") chat.creature(e); };
+    const prevHurt = game.hooks.playerHurt;
+    game.hooks.playerHurt = (d) => { prevHurt?.(d); explore.stop(); };
+    // A monster interrupting autoexplore pauses the game (like Crawl's --more--) until a key or click.
+    const pausedBanner = document.getElementById("paused")!;
+    if (net) pausedBanner.textContent = "Click to play (the game goes on without you; Esc: options and main menu, P: party)";
+    const pausedText = pausedBanner.textContent ?? "";
+    let autoPaused = false;
+    const resumeAutoPause = () => {
+      autoPaused = false;
+      game.paused = false;
+      pausedBanner.textContent = pausedText;
+      input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
+    };
+    const autoPause = (text: string) => {
+      if (net || overlays.open || game.over) return;
+      autoPaused = true;
+      game.paused = true;
+      explore.stop();
+      input.lmbPressed = input.rmbPressed = false;
+      pausedBanner.textContent = text;
+    };
+    explore.onStop = (reason) => {
+      net?.stopped();
+      if (reason !== "monster") return;
+      const m = game.visibleHostiles()[0];
+      const who = m ? m.name(false) : "A monster";
+      if (net) { game.msg(`${who[0].toUpperCase()}${who.slice(1)} comes into view.`, "yellow"); return; }
+      autoPause(`${who[0].toUpperCase()}${who.slice(1)} comes into view. Paused: press any key or click to continue.`);
+    };
+    // Dropping into the low-HP state (same 25% threshold as the warning banner) pauses once; re-arms after healing.
+    let wasLow = false;
+    const checkLowHp = () => {
+      const p = game.player;
+      const low = p.hp > 0 && p.hp < p.maxHp * 0.25;
+      if (low && !wasLow) autoPause(`LOW HITPOINT WARNING (${p.hp}/${p.maxHp}). Paused: press any key or click to continue.`);
+      wasLow = low;
+    };
+    window.addEventListener("wheel", (e) => {
+      if (watching || overlays.open || game.over || !(input.locked || debug)) return;
+      if (renderer.outside.on) { renderer.outside.zoom(e.deltaY); return; }
+      actionBar.wheel(e.deltaY > 0 ? 1 : -1);
+    }, { passive: true });
+    // Autosave: on every level change, every 30 s of play, and when the tab is hidden or closed.
+    // Normal Mode: you lie there for a moment and then wake at the entrance.
+    let waking = 0;
+    const wake = () => {
+      clearTimeout(waking);
+      waking = 0;
+      if (!respawn(game)) return;
+      pausedBanner.textContent = pausedText;
+      input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
+      autosave();
+    };
+    const autosave = () => { if (!net && !game.over) void saveGame(game).catch((e) => console.warn("save failed", e)); };
+    const prevLevel = game.hooks.levelChanged;
+    let levels = 0;
+    game.hooks.levelChanged = () => {
+      levels++;
+      prevLevel?.();
+      autosave();
+      // The new level is there: the blur stays until it draws smoothly.
+      if (isBusy()) arrivedNow(); else busy("Loading...", true);
+    };
+    // Taking the stairs: the view blurs first, and the level is made once that has been drawn.
+    const takeStairs = game.useStairs.bind(game);
+    let stairsPending = false;
+    game.useStairs = () => {
+      if (stairsPending || game.over) return;
+      stairsPending = true;
+      busy();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        stairsPending = false;
+        const was = levels;
+        takeStairs();
+        // Not taken after all (no runes, say), or the server didn't move us.
+        if (!net) { if (levels === was) unbusy(); } else setTimeout(() => { if (levels === was) unbusy(); }, 3000);
+      }));
+    };
+    busy("Loading...", true);
+    let lastSave = game.time;
+    setInterval(() => { if (game.time - lastSave >= 30 && !overlays.open && !game.visibleHostiles().length) { lastSave = game.time; autosave(); } }, 5000);
+    // Leaving while dead doesn't undo the death.
+    const leave = () => { if (waking) wake(); else autosave(); };
+    document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
+    window.addEventListener("pagehide", leave);
+    autosave();
+    (window as unknown as { megacrawl: unknown }).megacrawl = { game, renderer, hud, overlays, audio, sound: SOUND, input, actionBar, explore, data: DATA };
+    canvas.addEventListener("click", () => void SOUND.init());
+
+    const debug = new URLSearchParams(location.search).has("debug");
+    // Esc opens the options, from where you can also go to the main menu. While the mouse is captured browsers keep the key
+    // to themselves and only release the mouse; some then send the key as well, which mustn't close the menu again.
+    let menuAt = -Infinity;
+    const openMenu = () => {
+      if (overlays.open || (game.over && !watching)) return;
+      if (autoPaused) resumeAutoPause();
+      if (!(net && explore.following)) explore.stop();
+      overlays.show("options");
+    };
+    /** Esc closed a menu. The browser won't give the mouse back for Esc (it isn't a gesture), so it waits for the next
+     * key or click; until then nothing is paused, and the lock let go of on the way isn't a call for the main menu. */
+    let escClosed = -1e9, resting = false;
+    document.addEventListener("pointerlockchange", () => {
+      if (input.locked) resting = false;
+      // Esc while typing: only that ends.
+      if (!input.locked && chat.typing) { chat.close(); return; }
+      // The mouse may come back as the menu closes and be let go again at once for that same Esc: still no pause.
+      if (performance.now() - escClosed < 600) { if (!input.locked && !overlays.open) resting = true; return; }
+      // Switching to another window releases the mouse too.
+      if (input.locked || overlays.open || !document.hasFocus()) return;
+      openMenu();
+      menuAt = performance.now();
+    });
+    overlays.resume = () => { overlays.close(); input.capture(); };
+    overlays.toMain = () => {
+      if (net) { net.quit(); return; }
+      void saveGame(game).then(() => location.reload(), (e) => overlays.select(`The game couldn't be saved (${e}). Leave anyway?`,
+        [{ key: "n", label: "Stay", value: "stay" }, { key: "y", label: "Leave without saving", value: "leave" }], (v) => { if (v === "leave") location.reload(); }));
+    };
+    // Autoexplore is a Shift *tap*, so Shift held for '>' / '<' doesn't trigger it.
+    let shiftTap = false;
+    /** X was pressed in the game, and not in a menu. */
+    let xDown = false;
+    input.onKeyUp = (e) => {
+      if (e.code === "KeyV") chat.hold(false);
+      if (e.key !== "Shift" || !shiftTap) return;
+      shiftTap = false;
+      if (overlays.open || game.over || !(input.locked || debug)) return;
+      if (explore.active) explore.stop(net ? undefined : "You stop exploring.");
+      else if (net) net.travel("explore");
+      else explore.start();
+    };
+    input.onKey = (e) => {
+      if (e.key !== "Shift") shiftTap = false;
+      if (e.key === "Escape" && (!overlays.open || performance.now() - menuAt < 250)) { openMenu(); return; }
+      if (e.key === "Escape" && overlays.open) { escClosed = performance.now(); resting = true; }
+      else if (resting && !overlays.open && !input.locked) { resting = false; input.capture(); }
+      if (autoPaused) { resumeAutoPause(); return; }
+      if (e.code === "KeyS" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        if (!net && !game.over) void saveGame(game).then(() => game.msg("Game saved.", "lightgrey"), (err) => game.msg(`Save failed: ${err}`, "lightred"));
+        return;
+      }
+      if (overlays.handleKey(e)) return;
+      if (watching && e.code === "KeyQ" && !overlays.open) { net?.list(); return; }
+      // Talking interrupts nothing.
+      if (!watching && !e.ctrlKey && !e.metaKey && !e.altKey && !game.over) {
+        if (e.code === "KeyV") { chat.hold(true); return; }
+        if (e.code === "KeyY" && chat.allow()) return;
+        if (e.key === "Enter" || e.code === "KeyT") { e.preventDefault(); input.keys.clear(); chat.open(); return; }
+      }
+      // Like Crawl, any keypress interrupts autoexplore.
+      if (explore.active && e.key !== "Shift") explore.stop();
+      if (e.code === "KeyN") {
+        game.msg(SOUND.toggleMute() ? "Sound muted." : "Sound on.", "darkgrey");
+        return;
+      }
+      if (e.code === "Minus" || e.code === "Equal" || e.code === "NumpadAdd" || e.code === "NumpadSubtract") {
+        const v = SOUND.changeVolume(e.code === "Minus" || e.code === "NumpadSubtract" ? -0.1 : 0.1);
+        game.msg(`Volume ${Math.round(v * 100)}%.`, "darkgrey");
+        return;
+      }
+      if (watching) { if (e.key === "Alt") { hud.bigMap = !hud.bigMap; hud.drawMinimap(); } return; }
+      if (game.over) return;
+      if (e.key === "^") { overlays.showGod(game.player.god ?? "", false); return; }
+      const menuKeys = ["KeyI", "KeyZ", "KeyM", "KeyC", "F1", "KeyH", "Tab", "AltLeft", "AltRight", "KeyQ", "KeyU", "KeyP"];
+      if (!input.locked && !debug && !menuKeys.includes(e.code)) return;
+      const g = game;
+      switch (e.code) {
+        case "KeyI": overlays.show("inventory"); break;
+        case "KeyZ": overlays.show("spells"); break;
+        case "KeyM": overlays.show("skills"); break;
+        case "KeyC": overlays.show("character"); break;
+        case "F1": case "KeyH": overlays.show("help"); break;
+        case "KeyQ": overlays.show("inventory", (i) => i.cls === "potion"); break;
+        case "KeyX": xDown = true; break;
+        case "KeyU": overlays.show("inventory", (i) => i.cls === "wand" || i.cls === "misc" || i.cls === "talisman"); break;
+        case "KeyP": if (net) overlays.show("party"); break;
+        case "KeyE": g.interact(); break;
+        case "KeyG": g.pickUp(); break;
+        case "Comma": if (!e.shiftKey) g.pickUp(); break;
+        case "KeyF": g.fireQuiver(); break;
+        case "KeyO": if (!g.closeDoorNear()) g.msg("There's no open door nearby.", "darkgrey"); break;
+        case "ShiftLeft": case "ShiftRight": shiftTap = true; break;
+        case "KeyL": describeLook(g); break;
+        case "Tab": overlays.show("inventory"); break;
+        case "AltLeft": case "AltRight": hud.bigMap = !hud.bigMap; hud.drawMinimap(); break;
+        case "KeyR":
+          if (net) act(g, { k: "rest" });
+          else if (g.timeScale > 1) { g.timeScale = 1; g.msg("You stop resting.", "lightgrey"); }
+          else if (g.visibleHostiles().length) g.msg("You cannot rest with enemies nearby!", "lightred");
+          else if (g.player.hp >= g.player.maxHp && g.player.mp >= g.player.maxMp) g.msg("You are already fully rested.", "darkgrey");
+          else { g.timeScale = 10; g.msg("You start resting.", "lightgrey"); }
+          break;
+        default:
+          if (/^Digit[0-9]$/.test(e.code)) {
+            const n = Number(e.code.slice(5));
+            actionBar.activate(n === 0 ? 9 : n - 1);
+          }
+      }
+      // '>' / '<': take the stairs you're on, otherwise travel to the nearest known ones.
+      if (e.key === ">" || e.key === "<") {
+        const f = g.level.get(tileX(g.player), tileY(g.player));
+        const down = e.key === ">";
+        const onShaft = g.level.traps.get(g.level.idx(tileX(g.player), tileY(g.player)))?.type === "shaft";
+        const onIt = down ? f === F.STAIRS_DOWN || f === F.BRANCH_DOWN || onShaft : f === F.STAIRS_UP || f === F.BRANCH_UP || f === F.EXIT_DUNGEON;
+        if (onIt) g.useStairs();
+        else if (net) net.travel(down ? "down" : "up");
+        else explore.start(down ? "down" : "up");
+      }
+    };
+
+    let last = performance.now();
+    let gameOverShown = false;
+    const frame = (now: number) => {
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+      busyFrame(now - last);
+      last = now;
+      const p = game.player;
+      let moving = false;
+      const active = input.locked || debug || watching;
+      const out = renderer.outside;
+      if (!input.down("KeyX")) xDown = false;
+      if (!(out.on = out.on && xDown && active && !overlays.open) && xDown && active && !overlays.open && !game.over) {
+        // On a staircase its arch is at your back: you are seen from the front.
+        const f = game.level.get(tileX(p), tileY(p)), stairs = [F.STAIRS_UP, F.STAIRS_DOWN, F.BRANCH_UP, F.BRANCH_DOWN, F.EXIT_DUNGEON].includes(f);
+        out.enter(p.yaw + (stairs ? 2.6 : 0), p.pitch);
+      }
+      document.body.classList.toggle("outside", out.shows);
+      const look = (mx: number, my: number) => {
+        if (out.on) { out.turn(mx, my); return; }
+        // Asleep or held fast, you can't so much as turn your head.
+        if (p.status.has("paralysed") && (p.status.get("paralysed") ?? 0) > 0) return;
+        p.yaw -= mx;
+        p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch - my));
+      };
+      pausedBanner.classList.toggle("hidden", !autoPaused && !waking && (active || overlays.open || !!game.over || resting));
+      if (watching) {
+        input.consumeMouse();
+        moving = (game as NetGame).walks;
+      } else if (autoPaused) {
+        // Look around freely; a click resumes (and is swallowed so it doesn't attack).
+        const [mx, my] = input.consumeMouse();
+        look(mx, my);
+        game.updateAim(p.yaw);
+        if (input.lmbPressed || input.rmbPressed) resumeAutoPause();
+      } else if (!overlays.open && !game.over && active) {
+        const [mx, my] = input.consumeMouse();
+        look(mx, my);
+        game.updateAim(p.yaw);
+        const fw = (input.down("KeyW", "ArrowUp") ? 1 : 0) - (input.down("KeyS", "ArrowDown") ? 1 : 0);
+        const st = (input.down("KeyD", "ArrowRight") ? 1 : 0) - (input.down("KeyA", "ArrowLeft") ? 1 : 0);
+        if (fw || st) {
+          explore.stop();
+          const rx = Math.cos(p.yaw), ry = -Math.sin(p.yaw);
+          let vx = fw * game.aimX + st * rx, vy = fw * game.aimY + st * ry;
+          const len = Math.hypot(vx, vy);
+          vx /= len; vy /= len;
+          game.movePlayer(vx, vy, dt);
+          moving = true;
+          if (game.timeScale > 1) game.timeScale = 1;
+        }
+        if (input.lmb) { explore.stop(); game.playerAttack(); }
+        if (explore.active) {
+          explore.update(dt);
+          moving = explore.active && game.exploreFast;
+        }
+        if (input.rmbPressed) {
+          explore.stop();
+          if (!actionBar.activateSelected()) game.fireQuiver();
+        } else if (input.rmb && !p.actionBar[p.actionSel]) game.fireQuiver();
+        input.rmbPressed = false;
+      } else {
+        input.consumeMouse();
+        // With others you walk on while you look at your things.
+        if (net && !game.over && explore.active && explore.following) explore.update(dt);
+      }
+      if (net || active || overlays.open || game.over) game.update(dt);
+      net?.frame(dt);
+      if (!autoPaused) checkLowHp();
+      renderer.render(dt, moving);
+      chat.frame();
+      hud.update(dt);
+      actionBar.update(dt);
+      audio.update(net || (active && !overlays.open) ? dt : 0);
+      if (game.over === "dead" && !game.hardcore) {
+        if (!waking) {
+          explore.stop();
+          pausedBanner.textContent = watching ? `${p.playerName} has died, killed by ${p.deathCause || "something"}, and will wake on the first floor...` : `You have died, killed by ${p.deathCause || "something"}. You will wake on the first floor...`;
+          waking = net ? 1 : window.setTimeout(wake, 3000);
+        }
+      } else if (net && waking && !game.over) {
+        // The server has woken you.
+        waking = 0;
+        pausedBanner.textContent = pausedText;
+        input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
+      } else if (!net && game.over && !gameOverShown) {
+        gameOverShown = true;
+        void deleteSave();
+        setTimeout(() => overlays.show("gameover"), game.over === "dead" ? 1500 : 300);
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+}
+
+/** How many seconds you wait for bots to get well or catch up, before you go on without. */
+const BOT_WAIT = 20;
+
+/** What is different with other players: the server's questions, following, travelling as a group, and leaving. */
+function together(game: NetGame, conn: Connection, overlays: Overlays, explore: AutoExplore) {
+  const mode = game.world.rules!.mode, banner = document.getElementById("netstatus")!;
+  const watching = game.watching, home = watching ? "spectate" : mode;
+  // Loading the page again goes back into the game.
+  comeBack(watching ? `watch:${watching}` : "resume");
+  const away = (to: string) => { comeBack(to); location.reload(); };
+  overlays.party = {
+    following: () => explore.following,
+    follow: (uid) => { explore.follow(uid); },
+    leave: () => { conn.quit(); away(mode); },
+    again: () => away(`coop:${game.code}`),
+    addBot: () => conn.send({ m: "addbot" }),
+    dropBot: (id) => conn.send({ m: "dropbot", id }),
+    ping: () => conn.ping,
+    muted: (uid) => !!it.chat?.isMuted(uid),
+    mute: (uid) => it.chat?.mute(uid),
+  };
+  conn.on = {
+    status: (why) => { banner.textContent = why ?? ""; banner.classList.toggle("hidden", !why); },
+    ask: (m) => overlays.select(m.title, m.opts, (v) => conn.send({ m: "say", id: m.id, v: typeof v === "string" ? v : undefined })),
+    target: (m) => overlays.askReadTarget(m.kind, game.player.inventory.find((i) => i.uid === m.scroll)),
+    shop: (m) => overlays.showShop(m.shop),
+    altar: (m) => overlays.showGod(m.god, true),
+    chat: (m) => it.chat?.say(m.uid, m.name, m.text),
+    words: (m) => it.chat?.spoken(m.uid, m.text),
+    voice: (d) => it.chat?.voice(d),
+    end: (m) => {
+      overlays.ended = m;
+      comeBack(m.over === "dead" && m.again ? `coop:${game.code}` : mode);
+      setTimeout(() => overlays.show("gameover"), m.over === "dead" ? 1800 : 300);
+    },
+    left: (why) => { if (!overlays.ended) over(why ?? "You have left the game."); },
+    no: (why, fatal) => { if (fatal || watching) over(why); else game.msg(why, "lightred"); },
+    // Put back into the room as somebody else: that takes a fresh page.
+    start: (g) => { if (g !== game) location.reload(); },
+  };
+  const over = (why: string) => {
+    comeBack(home);
+    banner.classList.add("hidden");
+    overlays.select(why, [{ key: "m", label: watching ? "Back to the list of players" : "Main menu", value: "menu" }], () => location.reload());
+  };
+  game.onSelf = () => { overlays.stale = true; };
+  game.onShop = (s) => overlays.shopChanged(s);
+
+  explore.leader = (uid) => game.mates.find((m) => m.uid === uid && !m.over);
+  // People are waited for until they are there and well. Bots catch up by themselves: they only get some time to rest, and only
+  // while exploring, for some can't (they see a plant, say, or don't heal).
+  let patience = BOT_WAIT, waitAt = 0;
+  explore.wait = () => {
+    const p = game.player, late = game.mates.filter((m) => m.uid !== p.uid && !m.over && !m.away
+      && (m.level !== game.level.key ? !m.bot : m.hp < m.maxHp || m.mp < m.maxMp || m.sitting || Math.hypot(m.x + 0.5 - p.px, m.y + 0.5 - p.py) > 6));
+    const dt = Math.max(0, Math.min(1, game.time - waitAt)), people = late.filter((m) => !m.bot);
+    waitAt = game.time;
+    if (!late.length) patience = BOT_WAIT;
+    const bots = !explore.goal && patience > 0 && late.length > people.length;
+    if (bots) patience -= dt;
+    const who = bots ? late : people;
+    game.held = who.map((m) => m.name).join(", ");
+    return who.length > 0;
+  };
+  const sign = document.getElementById("spectating")!;
+  if (watching) {
+    sign.classList.remove("hidden");
+    sign.innerHTML = `Spectating <b></b><button>Stop</button><small></small>`;
+    sign.querySelector("b")!.textContent = `${game.player.playerName} the ${game.player.species.name} ${game.player.job.name}`;
+    sign.querySelector("button")!.onclick = () => it.list();
+  }
+  let convoy = false, begun = 0, bar = "", barT = 0;
+  const it = {
+    chat: undefined as Chat | undefined,
+    /** To the main menu. */
+    quit(): void { conn.quit(); away("main"); },
+    /** Enough of watching: somebody else, perhaps. */
+    list(): void { conn.quit(); away("spectate"); },
+    /** Explore or go to the stairs: in a private group only all together. */
+    travel(goal: "explore" | "down" | "up"): void {
+      if (mode === "coop") act(game, { k: "convoy", goal });
+      else explore.start(goal === "explore" ? null : goal);
+    },
+    /** Walking by itself has ended, for whatever reason. */
+    stopped(): void {
+      game.held = "";
+      if (!convoy) return;
+      convoy = false;
+      if (game.convoy) act(game, { k: "halt" });
+    },
+    frame(dt: number): void {
+      if (watching) {
+        conn.tick();
+        const text = `${game.watched > 1 ? `${game.watched} spectators · ` : ""}Q: list of players · Alt: map · Esc: options`, small = sign.querySelector("small")!;
+        if (small.textContent !== text) small.textContent = text;
+        return;
+      }
+      const c = game.convoy;
+      if (c?.going && c.id !== begun) {
+        begun = c.id;
+        // What ends here is the last journey, not this one.
+        convoy = false;
+        explore.stop();
+        if (c.leader === game.player.uid) { explore.start(c.goal === "explore" ? null : c.goal); explore.leading = explore.active; } else explore.follow(c.leader, true);
+        convoy = explore.active;
+        if (!convoy) act(game, { k: "halt" });
+      } else if (!c?.going && convoy) { convoy = false; explore.stop(); }
+      conn.tick();
+      overlays.refresh();
+      if ((barT -= dt) > 0) return;
+      barT = 1;
+      const p = game.player, now = JSON.stringify([p.actionBar, p.actionSel]);
+      if (now !== bar) { if (bar) act(game, { k: "bar", slots: p.actionBar, sel: p.actionSel, seen: [...p.barSeen] }); bar = now; }
+    },
+  };
+  return it;
+}
+
+void boot();

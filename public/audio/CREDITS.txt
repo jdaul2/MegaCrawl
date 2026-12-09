@@ -1,0 +1,20 @@
+The sounds of MegaCrawl
+
+CC0 / public domain:
+  Kenney  - RPG Audio, Impact Sounds, Interface Sounds          https://kenney.nl
+  OpenGameArt.org:
+    loopable-dungeon-ambience, dark-ambiences, ambient-horror,
+    80-cc0-rpg-sfx, 80-cc0-creature-sfx, rpg-sound-pack, magic-spell-sfx,
+    ice-spells, big-scary-troll-sounds, teleport-spell,
+    150-combat-sound-effects (with sounds by lentikula, Kenney, Kronbits and Cosmo Myzrail Gorynych),
+    cure-magic, 3-dark-magic-spells, ice-breakingshattering, 100-cc0-sfx-2, 25-cc0-bang-firework-sfx,
+    fantasy-sound-effects-tinysized-sfx, fantasy-weapons-and-apparel-sfx-library, 37-hitspunches,
+    8-wet-squish-slurp-impacts, 75-cc0-breaking-falling-hit-sfx, swishes-sound-pack,
+    15-vocal-male-strainhurtpainjump-sounds, grunts-male-death-and-pain, female-hurt-grunts-groans,
+    80-cc0-creture-sfx-2, zombies-sound-pack, goblins-sound-pack
+
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), changed here: cut, mixed to mono and evened out in loudness:
+  "JC Sounds - Fantasy SFX Pack Vol 1" by JC Sounds    https://opengameart.org/content/jc-sounds-fantasy-sfx-pack-vol-1
+  "8 Magic Attacks" by leohpaz                         https://opengameart.org/content/8-magic-attacks
+
+CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-itch/
+megacrawl-itch.zip
+server-dist/
+server-data/
+_src/
+__pycache__/

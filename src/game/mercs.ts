@@ -1,0 +1,173 @@
+// Mercenaries: adventurers for hire in Private Co-op, found near shops or about the dungeon, where they fight whatever comes
+// at them. They are as strong as the floor they are on asks. Pressed twice with E, one joins your group for gold and is from
+// then on a bot like the others (bot.ts), as long as the group isn't full; but who dies in your pay is gone for good.
+// Attacked before that, they are enemies like others.
+import { DATA } from "../data";
+import { isSolid } from "../dungeon/feature";
+import { absDepth } from "../dungeon/population";
+import { MERC, isMerc, tileX, tileY } from "./actor";
+import { randomCharacter } from "./bot";
+import type { Game } from "./game";
+import { newItem } from "./items";
+import { Monster } from "./monster";
+import { rand, random2, randomRange } from "../rng";
+import { talkOn } from "./talk";
+import { PRIVATE } from "./world";
+
+export { isMerc };
+
+/** Who can be met, and as what they are seen until they are hired. */
+const LOOKS: Record<string, string> = {
+  SP_HUMAN: "MONS_HUMAN", SP_DEEP_ELF: "MONS_ELF", SP_MOUNTAIN_DWARF: "MONS_DWARF", SP_GNOLL: "MONS_GNOLL", SP_KOBOLD: "MONS_KOBOLD", SP_MERFOLK: "MONS_MERFOLK", SP_MINOTAUR: "MONS_MINOTAUR",
+  SP_NAGA: "MONS_NAGA", SP_SPRIGGAN: "MONS_SPRIGGAN", SP_TENGU: "MONS_TENGU", SP_TROLL: "MONS_TROLL", SP_ONI: "MONS_ONI", SP_DEMONSPAWN: "MONS_DEMONSPAWN", SP_BASE_DRACONIAN: "MONS_DRACONIAN",
+  SP_BARACHI: "MONS_BARACHI", SP_ARMATAUR: "MONS_ARMATAUR", SP_FORMICID: "MONS_FORMICID",
+};
+/** How far from where they were met they go of their own accord. */
+const HOME = 4;
+
+/** What one of them is, kept with them so that it lasts: a character to be, and where they belong. */
+export interface Hire { name: string; species: string; job: string; weapon?: string; xl: number; price: number }
+
+/** The gold they ask: more for more experience. */
+export const priceOf = (xl: number): number => Math.round((30 + 45 * xl + 4 * xl * xl) / 5) * 5;
+
+/** As experienced as the floor asks: a little more than its depth. */
+export function levelFor(branch: string, depth: number): number {
+  return Math.max(1, Math.min(27, Math.round(absDepth(branch, depth) * 1.4) + random2(3) - 1));
+}
+
+export function hireOf(m: Monster): Hire | undefined {
+  if (!isMerc(m)) return undefined;
+  const sp = Object.keys(DATA.species)[m.marks.get("merc_sp") ?? -1], job = Object.keys(DATA.jobs)[m.marks.get("merc_job") ?? -1], xl = m.marks.get("merc_xl") ?? 1, w = m.marks.get("merc_w");
+  if (!sp || !job) return undefined;
+  return { name: m.customName!.slice(0, -MERC.length), species: sp, job, weapon: w === undefined ? undefined : w < 0 ? "unarmed" : Object.keys(DATA.items.weapons)[w], xl, price: priceOf(xl) };
+}
+
+/** Somebody to be met at (x, y). `taken`: names that are in use. */
+export function makeMerc(g: Game, x: number, y: number, taken: string[]): Monster | undefined {
+  const l = g.level;
+  let c = randomCharacter(taken);
+  for (let i = 0; i < 20 && !DATA.monsters[LOOKS[c.species] ?? ""]; i++) c = randomCharacter(taken);
+  const def = DATA.monsters[LOOKS[c.species] ?? ""];
+  if (!def) return undefined;
+  const xl = levelFor(l.branch, l.depth), m = new Monster(def, x, y);
+  m.team = "neutral";
+  m.state = "wander";
+  m.customName = c.name + MERC;
+  m.placedByVault = true;
+  m.maxHp = m.hp = Math.max(m.maxHp, 12 + 9 * xl);
+  m.marks.set("hd", Math.max(def.hd, xl));
+  m.marks.set("merc_sp", Object.keys(DATA.species).indexOf(c.species));
+  m.marks.set("merc_job", Object.keys(DATA.jobs).indexOf(c.job));
+  m.marks.set("merc_xl", xl);
+  m.marks.set("merc_hx", x);
+  m.marks.set("merc_hy", y);
+  if (c.weapon) m.marks.set("merc_w", c.weapon === "unarmed" ? -1 : Object.keys(DATA.items.weapons).indexOf(c.weapon));
+  if (c.weapon?.startsWith("WPN_")) m.inv.weapon = Object.assign(newItem("weapon", c.weapon), { plus: Math.floor(xl / 5) });
+  l.placeMonster(m, x, y);
+  return m;
+}
+
+/** On a new floor of a Private Co-op world: now and then somebody near a shop, or about the place, perhaps among enemies. */
+export function placeMercs(g: Game): void {
+  const l = g.level;
+  if (g.world.rules?.mode !== "coop" || PRIVATE.includes(l.branch) || l.branch === "BRANCH_ZOT" && l.depth >= 5) return;
+  const n = rand() < 0.35 ? (rand() < 0.25 ? 2 : 1) : 0, taken = [...g.world.games.map((o) => o.player.playerName), ...l.monsters.flatMap((m) => (m.customName ? [m.customName.split(" ")[0]] : []))];
+  const free = (x: number, y: number) => l.inBounds(x, y) && !isSolid(l.get(x, y)) && !l.monsterAt(x, y) && !l.traps.has(l.idx(x, y)) && l.stairs.every((s) => Math.hypot(s.x - x, s.y - y) > 4);
+  const near = (cx: number, cy: number, r: number) => {
+    for (let i = 0; i < 40; i++) { const x = cx + random2(2 * r + 1) - r, y = cy + random2(2 * r + 1) - r; if (free(x, y) && l.los(cx, cy, x, y)) return [x, y] as const; }
+    return undefined;
+  };
+  const shops = [...l.shops.values()], foes = l.monsters.filter((m) => m.team === "hostile" && !m.isFirewood() && !m.def.unique);
+  for (let i = 0; i < n; i++) {
+    const r = rand(), s = shops[random2(shops.length)], f = foes[random2(foes.length)];
+    const at = (s && r < 0.6 ? near(s.x, s.y, 3) : f && r < 0.85 ? near(f.tx, f.ty, 4) : undefined) ?? l.randomFloor((x, y) => free(x, y));
+    if (!at) continue;
+    const m = makeMerc(g, at[0], at[1], taken);
+    if (m) taken.push(m.customName!.split(" ")[0]);
+  }
+}
+
+/** Nothing to fight: they pace about where they were met, hail whoever comes by, and step out of their way. Returns energy spent. */
+export function mercIdle(g: Game, m: Monster, step: (x: number, y: number) => number): number {
+  const l = g.level, p = g.player, hx = m.marks.get("merc_hx") ?? m.tx, hy = m.marks.get("merc_hy") ?? m.ty;
+  m.state = "wander";
+  const d = Math.hypot(p.px - m.px, p.py - m.py), sees = g.seen.has(m.uid);
+  const free = (x: number, y: number) => l.inBounds(x, y) && !isSolid(l.get(x, y)) && !l.monsterAt(x, y) && !l.traps.has(l.idx(x, y)) && !(x === tileX(p) && y === tileY(p));
+  // In your way: they make room.
+  if (d < 1.3) {
+    let best: [number, number] | undefined, far = d;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = m.tx + dx, y = m.ty + dy, f = Math.hypot(x + 0.5 - p.px, y + 0.5 - p.py);
+      if ((dx || dy) && free(x, y) && f > far) { far = f; best = [x, y]; }
+    }
+    if (best) return step(best[0], best[1]);
+  }
+  // Somebody comes by: they have something to say to them, and wait to hear back.
+  if (sees && d < 5.5) {
+    if (!m.marks.get("merc_met")) { if (talkOn(g, m, "mercHail")) m.marks.set("merc_met", 1); }
+    else if (g.time > (m.marks.get("merc_chat") ?? 0)) { m.marks.set("merc_chat", g.time + randomRange(25, 50)); talkOn(g, m, "mercIdle"); }
+    m.marks.set("merc_rest", g.time + 2);
+    return 0;
+  }
+  if (Math.hypot(m.tx - hx, m.ty - hy) > HOME) return step(hx, hy);
+  // Pacing about: somewhere near, a while there, and on again.
+  const gx = m.marks.get("merc_gx"), gy = m.marks.get("merc_gy");
+  if (gx !== undefined && gy !== undefined && (m.tx !== gx || m.ty !== gy)) {
+    const s = free(gx, gy) ? step(gx, gy) : 0;
+    if (s) return s;
+    m.marks.delete("merc_gx");
+  }
+  if (g.time < (m.marks.get("merc_rest") ?? 0)) return 0;
+  m.marks.set("merc_rest", g.time + randomRange(3, 9));
+  for (let i = 0; i < 12; i++) {
+    const x = hx + random2(2 * HOME + 1) - HOME, y = hy + random2(2 * HOME + 1) - HOME;
+    if (free(x, y) && Math.hypot(x - hx, y - hy) <= HOME && l.los(hx, hy, x, y)) { m.marks.set("merc_gx", x); m.marks.set("merc_gy", y); break; }
+  }
+  if (sees && rand() < 0.15) talkOn(g, m, "mercIdle");
+  return 0;
+}
+
+/** They mend as people do, rather than as monsters (which don't). */
+export function mercMend(m: Monster, dt: number): void {
+  if (m.hp >= m.maxHp) { m.marks.delete("merc_mend"); return; }
+  const r = (m.marks.get("merc_mend") ?? 0) + dt * Math.max(1, m.maxHp / 60), whole = Math.floor(r);
+  m.hp = Math.min(m.maxHp, m.hp + whole);
+  m.marks.set("merc_mend", r - whole);
+}
+
+/** The one for hire you stand by and face. */
+export function mercInReach(g: Game, reach = 2.4): Monster | undefined {
+  const p = g.player;
+  let best: Monster | undefined, score = Infinity;
+  for (const o of g.level.monsters) {
+    if (!isMerc(o) || !o.alive() || !g.seen.has(o.uid)) continue;
+    const dx = o.px - p.px, dy = o.py - p.py, d = Math.hypot(dx, dy);
+    if (d > reach) continue;
+    const s = d - (d > 0.01 ? (dx * g.aimX + dy * g.aimY) / d : 1);
+    if (s < score) { score = s; best = o; }
+  }
+  return best;
+}
+
+const asked = new WeakMap<Game, { uid: number; at: number }>();
+
+/** E by one for hire: the first time they say what they ask, the second time they come along if they can. */
+export function offerMerc(g: Game, m: Monster): void {
+  const h = hireOf(m), name = m.customName ? m.customName.split(" ")[0] : m.name(true);
+  if (!h) return;
+  const what = `${name}, a level ${h.xl} ${DATA.species[h.species]?.name ?? ""} ${DATA.jobs[h.job]?.name ?? ""}`.replace(/ +/g, " ");
+  const a = asked.get(g);
+  if (!a || a.uid !== m.uid || g.time - a.at > 10) {
+    asked.set(g, { uid: m.uid, at: g.time });
+    g.msg(`${what}, will join your group for ${h.price} gold. Press E again to hire them.${g.player.gold < h.price ? ` You have ${g.player.gold}.` : ""}`, "yellow");
+    return;
+  }
+  asked.delete(g);
+  if (g.player.gold < h.price) { g.msg(`You can't afford ${name}: ${h.price} gold, and you have ${g.player.gold}.`, "lightred"); return; }
+  const no = g.world.hire ? g.world.hire(g, h, tileX(m), tileY(m)) : "Nobody can be hired here.";
+  if (no) { g.msg(no, "lightred"); return; }
+  g.player.gold -= h.price;
+  g.removeMonster(m);
+  g.msg(`You hire ${what}, for ${h.price} gold. Should they die, they won't be back.`, "lightgreen");
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy MegaCrawl's database to another machine
+
+[Service]
+Type=oneshot
+Environment=DATA_DIR=/var/lib/megacrawl
+EnvironmentFile=-/etc/megacrawl.env
+ExecStart=/opt/megacrawl/bin/backup.sh

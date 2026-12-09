@@ -1,0 +1,592 @@
+// Creatures that speak: to you, to each other and to themselves. Whoever has something to say about what has just happened
+// says it, as their kind, their character and what they know of you would have it; the words are in lines.ts. While nobody has
+// noticed you they chat among themselves. Runs with the game, so in a shared one everybody hears the same.
+import { DATA } from "../data";
+import { F } from "../dungeon/feature";
+import type { Level } from "../dungeon/level";
+import { type Mood, feelingOf } from "../net/mood";
+import { type Actor, friendly, hasStatus, hostileTo, isMerc } from "./actor";
+import type { Game } from "./game";
+import { incantation, powersOf } from "./incant";
+import { giveOrders } from "./orders";
+import { isKeeper, shopOf } from "./keepers";
+import { itemPrice, shopItemName } from "./shops";
+import { EPITHETS, MATE_TOPICS, RULES, type Register, type Rule, SYLLABLES, type Situation, TOPICS, type Topic } from "./lines";
+import type { Monster } from "./monster";
+import type { Player } from "./player";
+import { rand, random2, randomRange } from "../rng";
+import { cap } from "./combat";
+import { type Actor as VoiceActor, BODY, SPOKEN, actorFor, clipKey, clipOf, dialect, partOf, ways } from "./voiced";
+
+/** How somebody sounds: whose recordings they speak with, and how much higher and faster. The larger they are, the deeper. */
+export interface VoiceSpec { actor: VoiceActor; rate: number; kind: string }
+/** What somebody says: as it is written, and as it is heard. */
+export interface Words { text: string; heard: string }
+
+type Trait = "bold" | "craven" | "cruel" | "weary" | "sly" | "jolly";
+const TRAITS: Trait[] = ["bold", "craven", "cruel", "weary", "sly", "jolly"];
+
+/** All that a line can depend on. */
+export interface Ctx {
+  kind: string; reg: Register; trait: Trait;
+  /** Their own health and that of the player, 0 to 1. */
+  hp: number; foeHp: number;
+  foe: Player;
+  /** Others of their side nearby, whoever is nearest first. */
+  mates: Monster[];
+  /** Who of theirs was killed here last, and how many in all. */
+  dead?: string; fallen: number;
+  /** The player is far stronger; of their own people; has no weapon; casts spells. */
+  much: boolean; kin: boolean; bare: boolean; caster: boolean;
+  weapon: string; mine: string;
+  god: string; runes: number; place: string; depth: number;
+  /** They ran from the player before; they have just been woken. */
+  fled: boolean; woken: boolean;
+  enemies: number;
+  /** Their own shop is of this sort. */
+  sells: string;
+  has(s: string): boolean; foeHas(s: string): boolean;
+}
+
+interface Stage {
+  t: number; check: number;
+  /** Until when somebody speaks, and how important that is. */
+  busy: number; rank: number; by?: Monster;
+  /** When somebody may say something that isn't urgent. */
+  next: number;
+  /** When a bot last said something. */
+  mates: number;
+  later: { at: number; g: Game; f: () => void }[];
+  talk?: { a: Monster; b: Monster; lines: Words[]; i: number; ok?: (m: Monster) => boolean };
+  /** When to look again whether bots rest together. */
+  rest: number;
+  used: string[];
+  dead: { name: string; kind: string; team: string }[];
+}
+interface Memory { last: number; greeted?: number; met: boolean; fled: boolean; worst: number; /** Has spoken of its end, or had the chance to. */ grave?: boolean }
+
+const stages = new WeakMap<Level, Stage>(), memories = new WeakMap<Monster, Memory>();
+const stageOf = (l: Level): Stage => {
+  let s = stages.get(l);
+  if (!s) stages.set(l, s = { t: 0, check: 0, busy: 0, rank: 0, next: 4, mates: -99, later: [], used: [], dead: [], rest: 2 });
+  return s;
+};
+const memoryOf = (m: Monster): Memory => {
+  let x = memories.get(m);
+  if (!x) memories.set(m, x = { last: -99, met: false, fled: false, worst: 1 });
+  return x;
+};
+
+/** Whoever has less of their health left is gravely hurt. */
+const GRAVE = 0.4;
+/** How far a voice carries, in tiles. */
+const EARSHOT = 13;
+/** What interrupts what, and how likely it is to be said at all. */
+const WEIGHT: Partial<Record<Situation, [number, number]>> = {
+  notice: [3, 0.85], again: [3, 0.8], gloat: [2, 0.4], hurt: [2, 0.5], dying: [4, 1], flee: [3, 0.8], beg: [2, 1], lastwords: [4, 1], avenge: [4, 0.85], shaken: [4, 0.9], triumph: [5, 1], noise: [4, 1], racket: [4, 1], missed: [1, 0.12], lost: [2, 0.6],
+  mercHail: [3, 0.95], mercIdle: [1, 0.7],
+  allyWorry: [4, 1], allyHurt: [3, 0.6], allyCheer: [2, 0.35], allyMourn: [4, 0.9], allyFight: [2, 0.5],
+  mateThanks: [2, 1], mateBuy: [2, 1], matePray: [3, 1], mateKneel: [2, 0.8], mateChest: [2, 0.8], mateGear: [1, 0.4], mateDrink: [1, 0.8],
+};
+
+// ------------------------------------------------------------------ who they are
+
+const KINDS: [RegExp, string][] = [
+  [/orc\b|orcula/i, "orc"], [/goblin/i, "goblin"], [/kobold/i, "kobold"], [/gnoll/i, "gnoll"], [/ogre|troll|giant|cyclops|ettin|titan|juggernaut|\boni\b/i, "ogre"], [/deep elf|\belf\b/i, "elf"], [/dwarf/i, "dwarf"],
+  [/merfolk|siren|nymph/i, "merfolk"], [/naga|serpent/i, "naga"], [/draconian/i, "draconian"], [/centaur|yaktaur|minotaur|satyr|faun/i, "centaur"], [/spriggan|halfling/i, "spriggan"], [/tengu/i, "tengu"],
+];
+const UNIQUE_KINDS: Record<string, string> = {
+  Ijyb: "goblin", Robin: "goblin", Pikel: "kobold", Sonja: "kobold", Urug: "orc", Nergalle: "orc", Saint: "orc", Grum: "gnoll", Erolcha: "ogre", Snorg: "ogre", Chuck: "ogre", Polyphemus: "ogre", Antaeus: "ogre", Lodul: "ogre", Parghit: "ogre", Pargi: "ogre", Grunn: "gnoll",
+  Dowan: "elf", Duvessa: "elf", Fannar: "elf", Jorgrun: "dwarf", Wiglaf: "dwarf", Ilsuiw: "merfolk", Vashnia: "naga", Aizul: "naga", Xtahua: "draconian", Bai: "draconian", Tiamat: "draconian", Nessos: "centaur", Asterion: "centaur", Agnes: "spriggan", Sojobo: "tengu",
+};
+const REGISTER: Record<string, Register> = { orc: "rough", goblin: "rough", kobold: "rough", gnoll: "rough", ogre: "brute", elf: "high", naga: "high", undead: "high", demon: "high", holy: "high", draconian: "high" };
+/** Which of them you belong to. */
+const KIN: Record<string, string> = {
+  SP_HUMAN: "human", SP_MINOTAUR: "centaur", SP_DEEP_ELF: "elf", SP_MOUNTAIN_DWARF: "dwarf", SP_MERFOLK: "merfolk", SP_TROLL: "ogre", SP_OGRE: "ogre", SP_ONI: "ogre", SP_NAGA: "naga", SP_KOBOLD: "kobold", SP_SPRIGGAN: "spriggan",
+  SP_TENGU: "tengu", SP_MUMMY: "undead", SP_REVENANT: "undead", SP_DEMONSPAWN: "demon", SP_GNOLL: "gnoll", SP_BASE_DRACONIAN: "draconian", SP_HILL_ORC: "orc",
+};
+
+/** A number that belongs to them, the same whoever asks. */
+const seed = (m: Monster, k: number): number => {
+  let h = Math.imul((m.avatarOf ? [...m.def.name].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7) : m.uid) + 77, 2654435761) ^ Math.imul(k + 1, 1597334677);
+  h = Math.imul(h ^ (h >>> 15), 2246822519);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+};
+
+export function kindOf(m: Monster): string {
+  if (m.avatarOf) return KIN[m.avatarOf.player.species.id] ?? "human";
+  if (isMerc(m)) return KIN[Object.keys(DATA.species)[m.marks.get("merc_sp") ?? -1] ?? ""] ?? "human";
+  const d = m.def, name = d.name, u = d.unique ? UNIQUE_KINDS[name.split(" ")[0]] : undefined;
+  if (u) return u;
+  for (const [re, k] of KINDS) if (re.test(name)) return k;
+  return d.holiness.includes("undead") ? "undead" : d.holiness.includes("demonic") ? "demon" : d.holiness.includes("holy") ? "holy" : "human";
+}
+
+/** They have a body like people, and a mind to speak with. People speak for themselves, but bots don't. */
+export function speaks(m: Monster): boolean {
+  const d = m.def;
+  if (m.avatarOf) return !!m.avatarOf.bot;
+  if (isMerc(m)) return true;
+  return d.intelligence === "human" && d.flags.includes("speaks") && /^humanoid|^naga|^centaur/.test(d.shape) && !/^silent|statue|golem|tesseract|dynamo|cannon|mortar|toe$|cob$/.test(d.name);
+}
+const able = (m: Monster) => speaks(m) && m.alive() && !["silenced", "paralysed", "petrified"].some((s) => hasStatus(m, s));
+
+/** Nobody but themselves uses it. */
+export function ownName(m: Monster): string {
+  if (m.avatarOf) return m.def.name;
+  if (m.customName) return m.customName.split(" ")[0];
+  if (m.def.unique) { const w = m.def.name.split(" "); return /^(Crazy|Saint)$/.test(w[0]) ? w[1] : /^(Killer|Cloud|Head)$/.test(w[0]) ? m.def.name : w[0]; }
+  const [a, b] = SYLLABLES[kindOf(m)] ?? SYLLABLES.human;
+  return a[Math.floor(seed(m, 1) * a.length)] + b[Math.floor(seed(m, 2) * b.length)];
+}
+
+/** Those who sound higher or lower than others who share their voice. */
+const THROATS: Record<string, number> = { kobold: 1.08, spriggan: 1.12, tengu: 1.08, gnoll: 1.06, dwarf: 0.93, centaur: 0.94, draconian: 0.94, holy: 0.96 };
+export function voiceSpec(m: Monster): VoiceSpec {
+  const kind = kindOf(m), f = m.def.flags, female = f.includes("female") || /siren|nymph/.test(m.def.name) || ((!m.def.unique || !!m.avatarOf) && !f.includes("male") && seed(m, 3) < (kind === "merfolk" ? 0.6 : 0.35)), actor = actorFor(kind, female);
+  // Women among those who have only a man's voice: a little higher.
+  const rate = (m.sizeScale() / BODY[actor]) ** -0.4 * (THROATS[kind] ?? 1) * (female && actor !== "woman" && f.includes("female") ? 1.12 : 1) * (0.95 + seed(m, 5) * 0.1);
+  return { kind, actor, rate: Math.max(0.72, Math.min(1.35, rate)) };
+}
+
+// ------------------------------------------------------------------ what they know
+
+const weaponName = (w: { cls: string; sub: string } | null | undefined): string => (!w ? "" : w.cls === "weapon" ? DATA.items.weapons[w.sub]?.name ?? "" : w.cls === "staff" ? "staff" : "").toLowerCase();
+const apart = (a: Actor, b: Actor) => Math.hypot(a.px - b.px, a.py - b.py);
+
+function context(g: Game, m: Monster): Ctx {
+  const p = g.player, l = g.level, st = stageOf(l), kind = kindOf(m), ours = friendly(p, m);
+  const mates = l.monsters.filter((o) => o !== m && o.alive() && o.team === m.team && speaks(o) && o.state !== "asleep" && apart(o, m) < 7).sort((a, b) => apart(a, m) - apart(b, m));
+  const gone = st.dead.filter((d) => d.team === m.team && (ours || d.kind === kind || mates.some((o) => kindOf(o) === d.kind)));
+  return {
+    kind, reg: REGISTER[kind] ?? "plain", trait: TRAITS[Math.floor(seed(m, 7) * TRAITS.length)], hp: m.hp / Math.max(1, m.maxHp), foeHp: p.hp / Math.max(1, p.maxHp), foe: p, mates,
+    dead: gone[gone.length - 1]?.name, fallen: gone.length,
+    much: p.xl >= m.def.hd + 6, kin: KIN[p.species.id] === kind, bare: !p.equip.weapon, caster: p.spells.length >= 4, weapon: weaponName(p.equip.weapon), mine: weaponName(m.inv.weapon),
+    god: p.god ?? "", runes: p.runes.length, place: l.branch, depth: g.depthLevel(), fled: memoryOf(m).fled, woken: g.time - (m.marks.get("woke_t") ?? -99) < 3,
+    enemies: g.visibleHostiles().length, sells: shopOf(l, m)?.type ?? "", has: (s) => hasStatus(m, s), foeHas: (s) => hasStatus(p, s),
+  };
+}
+
+const NUMBERS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const count = (n: number) => NUMBERS[n] ?? "dozens";
+const SIDES = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+const side = (dx: number, dy: number) => SIDES[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
+
+/** The way to the nearest stairs down, as far as the player has seen the level. */
+function wayDown(g: Game): string {
+  const l = g.level, p = g.player;
+  let best = Infinity, way = "I don't know this place any better than you do.";
+  for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) {
+    if (l.get(x, y) !== F.STAIRS_DOWN || !l.explored[l.idx(x, y)]) continue;
+    const dx = x + 0.5 - p.px, dy = y + 0.5 - p.py, d = Math.hypot(dx, dy);
+    if (d < best) { best = d; way = d < 3 ? "The stairs? You're almost standing on them." : `There were stairs to the ${side(dx, dy)}.`; }
+  }
+  return way;
+}
+
+const GOODS: Record<string, string> = { weapon: "weapons", "antique weapon": "antique weapons", armour: "armour", "antique armour": "antique armour", antiques: "antiques", jewellery: "jewellery", book: "books", distillery: "potions", scroll: "scrolls", general: "a bit of everything" };
+
+function slot(word: string, g: Game, m: Monster, c: Ctx, you?: Monster): string {
+  const names = EPITHETS[g.player.species.id] ?? [g.player.species.name.toLowerCase()];
+  switch (word) {
+    case "foe": return names[c.reg === "high" || c.reg === "plain" ? 0 : random2(names.length)];
+    case "friend": return c.mates[0] ? ownName(c.mates[0]) : "";
+    case "you": return you ? ownName(you) : "";
+    case "name": return ownName(m);
+    case "goods": return GOODS[c.sells] ?? "";
+    case "ware": case "price": {
+      const s = shopOf(g.level, m), it = s?.stock[Math.floor(g.time / 20) % Math.max(1, s.stock.length)];
+      return !s || !it ? "" : word === "price" ? String(itemPrice(it, s)) : shopItemName(it, s).replace(/^([+-]\d+|\d+) /, (_, n: string) => (/[+-]/.test(n) ? "" : `${n} `));
+    }
+    case "dead": return c.dead ?? "";
+    case "fallen": return count(c.fallen);
+    case "many": return count(c.mates.length + 1);
+    case "enemies": return count(c.enemies);
+    case "weapon": return c.weapon;
+    case "mine": return c.mine;
+    case "god": return c.god;
+    case "way": return wayDown(g);
+    case "wrongway": return `to the ${SIDES[random2(8)]}`;
+    default: return "";
+  }
+}
+
+/** The words themselves; undefined if something that is needed for them isn't there. */
+function fill(line: string, g: Game, m: Monster, c: Ctx, you?: Monster): Words | undefined {
+  let ok = true;
+  const all = ways(line), chosen = all[random2(all.length)], instead = SPOKEN[line] ?? chosen;
+  const put = (t: string) => t.replace(/\{(\w+)\}/g, (_, w: string) => {
+    const v = slot(w.toLowerCase(), g, m, c, you);
+    if (!v) { ok = false; return ""; }
+    return w[0] === w[0].toUpperCase() ? cap(v) : v;
+  }).replace(/\b([Aa]) (?=[aeio])/g, "$1n ");
+  const full = put(chosen), spoken = instead === chosen ? full : put(instead);
+  if (!ok) return undefined;
+  // Whoever hears "my friend" shouldn't read another word; but a name that is only left out can be read.
+  const heard = dialect(spoken, c.reg), shown = partOf(instead, line) || instead === chosen ? full : spoken;
+  return { text: m.def.unique && !m.avatarOf ? shown : dialect(shown, c.reg), heard };
+}
+
+function pick<T extends { w: number }>(all: T[]): T {
+  let x = rand() * all.reduce((a, b) => a + b.w, 0), i = 0;
+  while (i < all.length - 1 && (x -= all[i].w) > 0) i++;
+  return all[i];
+}
+
+function remember(st: Stage, t: string): void {
+  st.used.push(t);
+  if (st.used.length > 90) st.used.splice(0, 30);
+}
+
+/** What Crawl itself has its characters say, by situation. */
+const OWN: Partial<Record<Situation, string>> = { lastwords: "killed", triumph: "triumphant", flee: "fleeing", beg: "fleeing", notice: "", again: "", taunt: "", gloat: "", allyIdle: "friendly", allyFight: "friendly" };
+
+/** A line for the moment: of all rules that apply, rather those that ask for more. */
+export function lineFor(g: Game, m: Monster, on: Situation): (Words & { mood: Mood }) | undefined {
+  const c = context(g, m), st = stageOf(g.level), fits = new Set<string>([c.reg, c.kind, c.trait]), fresh = (t: string) => !st.used.includes(t), key = OWN[on];
+  const own = m.def.unique && !m.avatarOf && key !== undefined ? DATA.speech[m.def.name]?.[key]?.filter(fresh) : undefined;
+  if (own?.length && rand() < 0.8) {
+    const line = own[random2(own.length)], all = ways(line), t = all[random2(all.length)];
+    remember(st, line);
+    return { text: t, heard: t, mood: feelingOf(t).mood };
+  }
+  const all: { w: number; r: Rule; text: string }[] = [], brutes = c.reg === "brute" && RULES.some((r) => r.on === on && r.who === "brute");
+  for (const r of RULES) {
+    if (r.on !== on) continue;
+    const who = r.who?.split(" ");
+    if (who && !who.some((x) => fits.has(x)) || r.is && !r.is(c)) continue;
+    // The slow ones have a way of talking that isn't everybody's.
+    if (brutes && !who?.some((x) => x === "brute" || x === c.kind)) continue;
+    const w = (r.is ? 4 : 1) * (!who ? 1 : who.includes(c.kind) ? 2.5 : who.includes(c.trait) ? 2 : 1.6);
+    for (const text of r.say) all.push({ w: (w / Math.sqrt(r.say.length)) * (fresh(text) ? 1 : 0.02), r, text });
+  }
+  for (let tries = 0; tries < 12 && all.length; tries++) {
+    const o = pick(all), said = fill(o.text, g, m, c);
+    all.splice(all.indexOf(o), 1);
+    if (!said) continue;
+    remember(st, o.text);
+    return { ...said, mood: o.r.mood ?? feelingOf(said.text).mood };
+  }
+  return undefined;
+}
+
+// ------------------------------------------------------------------ saying it
+
+export function utter(g: Game, m: Monster, { text, heard }: Words, mood: Mood, rank: number, to?: Actor | null): void {
+  const st = stageOf(g.level), voice = voiceSpec(m), clip = clipKey(heard), secs = (clipOf(voice.actor, clip)?.[2] ?? 0.7 + text.length / 13.5) / voice.rate + 0.1;
+  st.busy = st.t + secs;
+  st.rank = rank;
+  st.next = Math.max(st.next, st.busy + randomRange(3, 8));
+  st.by = m;
+  memoryOf(m).last = st.t;
+  const loud = text.includes("!") || mood === "angry", verb = text.endsWith("?") ? "asks" : mood === "scared" ? "cries" : loud ? (REGISTER[voice.kind] === "brute" ? "roars" : "shouts") : text.includes("...") ? "mutters" : "says";
+  for (const v of g.floor?.games ?? [g]) {
+    const d = apart(v.player, m);
+    if (d > EARSHOT) continue;
+    if (v.seen.has(m.uid)) v.msg(`${cap(m.name(true))} ${verb}, "${text}"`, friendly(v.player, m) ? "lightgreen" : "lightcyan");
+    else if (d < 10) v.msg(`You hear a voice: "${text}"`, "darkgrey");
+  }
+  g.sfx({ k: "talk", m, text, mood, to: to ?? null, x: m.px, y: m.py, secs, loud, voice, clip });
+}
+
+/** Something has happened that they may want to say something about. */
+export function talkOn(g: Game, m: Monster, on: Situation, to: Actor | undefined = g.player): boolean {
+  const [rank, chance] = WEIGHT[on] ?? [1, 1];
+  // Nobody chats while time flies; but whoever finds you then ends that.
+  if (!able(m) || (g.timeScale > 1 && rank < 3)) return false;
+  const st = stageOf(g.level), x = memoryOf(m), again = on === "notice" && x.met;
+  if (on === "notice") x.met = true;
+  if (on === "flee") x.fled = true;
+  if ((st.t < st.busy && rank <= st.rank) || st.t - x.last < (rank >= 3 ? 1.5 : 6) || rand() > (m.avatarOf ? BOT_CHANCE[on] ?? chance : m.def.unique ? Math.max(chance, 0.9) : chance)) return false;
+  if (m.avatarOf && st.t - st.mates < (on === "matePray" ? 3 : on.startsWith("mate") ? 8 : rank >= 4 ? 6 : 35)) return false;
+  if (apart(g.player, m) > EARSHOT) return false;
+  const line = lineFor(g, m, again ? "again" : on);
+  if (!line) return false;
+  st.talk = undefined;
+  utter(g, m, line, line.mood, rank, to);
+  if (m.avatarOf) { st.mates = st.t; if (to) m.avatarOf.bot?.heed(to); }
+  // Now and then another one has something to say to that.
+  const pal = on === "allyIdle" && m.avatarOf && rand() < 0.25 ? g.level.monsters.find((o) => o !== m && o.avatarOf && able(o) && apart(o, m) < 7) : undefined;
+  if (pal) st.later.push({ g, at: st.busy + 0.4, f: () => {
+    const back = able(pal) && st.t >= st.busy && !g.visibleHostiles().length ? lineFor(g, pal, "allyReOther") : undefined;
+    if (back) { utter(g, pal, back, back.mood, 1, m); st.mates = st.t; }
+  } });
+  return true;
+}
+
+/** Bots are always there, so they say less than others do. */
+const BOT_CHANCE: Partial<Record<Situation, number>> = { allyCheer: 0.12, allyFight: 0.3, allyHurt: 0.8 };
+
+/** Somebody a bot can speak to: the nearest person. */
+function listener(b: Game): Game | undefined {
+  const far = (o: Game) => apart(o.player, b.player);
+  return b.floor?.games.filter((o) => !o.bot && !o.over && far(o) < EARSHOT).sort((x, y) => far(x) - far(y))[0];
+}
+
+/** A bot has something to say about what it does. */
+export function botTalk(b: Game, on: Situation): boolean {
+  const v = listener(b), m = b.world.seats.get(b)?.avatar;
+  return !!v && !!m && v.world.run(v, () => talkOn(v, m, on));
+}
+
+/** Somebody who keeps a shop has something to say to a customer, at once. Time may stand still meanwhile. */
+export function shopTalk(g: Game, m: Monster, on: Situation): void {
+  if (!able(m) || (on === "shopBrowse" && rand() < 0.4) || (on === "shopBought" && rand() < 0.3)) return;
+  const line = lineFor(g, m, on);
+  if (line) utter(g, m, line, line.mood, 4, g.player);
+}
+
+/** Somebody has been hurt, by so much, and lives. */
+export function talkHurt(g: Game, m: Monster, dmg: number): void {
+  if (!speaks(m)) return;
+  const st = stageOf(g.level), x = memoryOf(m), now = m.hp / Math.max(1, m.maxHp), was = x.worst, ours = friendly(g.player, m);
+  x.worst = now;
+  if (now > 0.6) x.grave = false;
+  if (ours && now < 0.25 && was >= 0.25) talkOn(g, m, "allyHurt");
+  // The last thing they may get to say. They are cut off when they die, so it can't wait until then.
+  else if (!ours && now < GRAVE && !x.grave) {
+    x.last = Math.min(x.last, st.t - 2);
+    x.grave = (!m.def.unique && rand() > 0.85) || talkOn(g, m, rand() < 0.5 ? "lastwords" : "dying");
+  }
+  else if (dmg > m.maxHp * 0.25 && now < 0.8) talkOn(g, m, ours ? "allyHurt" : "hurt");
+}
+
+/** Somebody has died: what the others say to it. The dead themselves are silent. */
+export function talkDeath(g: Game, m: Monster, killer: Actor | null): void {
+  const p = g.player, l = g.level, st = stageOf(l), known = speaks(m) && m.summonedFor <= 0;
+  if (known) { st.dead.push({ name: ownName(m), kind: kindOf(m), team: m.team }); if (st.dead.length > 40) st.dead.shift(); }
+  if (st.talk && (st.talk.a === m || st.talk.b === m)) st.talk = undefined;
+  // They are cut off, so others may speak.
+  if (st.by === m) { st.busy = Math.min(st.busy, st.t); st.rank = 0; st.by = undefined; }
+  if (m.isFirewood() || g.timeScale > 1 || apart(p, m) > EARSHOT) return;
+  const near = l.monsters.filter((o) => o !== m && able(o) && o.state !== "asleep" && apart(o, m) < 8 && l.los(o.tx, o.ty, m.tx, m.ty));
+  const mourner = known ? near.find((o) => o.team === m.team && (kindOf(o) === kindOf(m) || friendly(p, o) || rand() < 0.4)) : undefined;
+  if (mourner) {
+    const last = near.filter((o) => o.team === m.team).length === 1, on = friendly(p, mourner) ? "allyMourn" : mourner.hp < mourner.maxHp * 0.4 || (last && rand() < 0.5) ? "shaken" : "avenge";
+    st.later.push({ g, at: Math.max(st.t + 0.6, st.rank === 4 ? st.busy + 0.1 : 0), f: () => talkOn(g, mourner, on, killer ?? undefined) });
+  } else if (hostileTo(p, m)) {
+    const pal = near.find((o) => friendly(p, o));
+    if (pal) st.later.push({ g, at: st.t + 0.7, f: () => talkOn(g, pal, "allyCheer") });
+  }
+}
+
+/** Trumpets out of nowhere: nobody is heard over them, and then those nearby wonder what that was. */
+export function talkNoise(g: Game): void {
+  const l = g.level, p = g.player, st = stageOf(l), said = new Set<Monster>();
+  st.talk = undefined;
+  st.busy = Math.max(st.busy, st.t + 1.6);
+  st.rank = 3;
+  st.by = undefined;
+  const next = (at: number) => st.later.push({ g, at, f: () => {
+    if (st.t < st.busy) { next(st.busy + 0.2); return; }
+    const near = l.monsters.filter((m) => !said.has(m) && able(m) && hostileTo(p, m) && !isKeeper(m) && m.state !== "asleep" && apart(m, p) < EARSHOT).sort((a, b) => apart(a, p) - apart(b, p));
+    const m = near.find((o) => talkOn(g, o, o.foeUid !== undefined && g.time - o.lastSawFoe < 1 ? "racket" : "noise"));
+    if (!m) return;
+    said.add(m);
+    if (said.size < 3) next(st.busy + 0.3 + rand() * 0.5);
+  } });
+  next(st.busy + 0.1);
+}
+
+/** The player has been hurt. */
+export function talkWound(g: Game, dmg: number, from: Actor | undefined): void {
+  const p = g.player;
+  if (p.hp <= 0 && g.world.shared) {
+    const st = stageOf(g.level), pal = g.floor?.games.find((o) => o !== g && o.bot && !o.over && g.world.allies(g, o) && apart(o.player, p) < 9);
+    if (pal) { st.dead.push({ name: p.playerName, kind: KIN[p.species.id] ?? "human", team: "player" }); st.later.push({ g: pal, at: st.t + 1, f: () => { botTalk(pal, "allyMourn"); } }); }
+  }
+  if (g.bot && p.hp > 0 && p.hp < p.maxHp * 0.25 && p.hp + dmg >= p.maxHp * 0.25) botTalk(g, "allyHurt");
+  if (from && !from.isPlayer) {
+    if (p.hp <= 0) { talkOn(g, from as Monster, "triumph"); return; }
+    if (dmg >= p.maxHp * 0.15) talkOn(g, from as Monster, "gloat");
+  }
+  if (p.hp > 0 && p.hp < p.maxHp * 0.35 && p.hp + dmg >= p.maxHp * 0.35) {
+    const pal = g.level.monsters.find((o) => able(o) && friendly(p, o) && apart(o, p) < 8);
+    if (pal) talkOn(g, pal, "allyWorry");
+  }
+}
+
+// ------------------------------------------------------------------ as time goes by
+
+/** Two of them find something to talk about. */
+export function converse(g: Game, a: Monster, b: Monster): boolean { return discuss(g, a, b, TOPICS, "#", stageOf(g.level).used); }
+
+/** `used`: the topics and ways of them talked about, the oldest first. Companions talk while `ok`. */
+function discuss(g: Game, a: Monster, b: Monster, topics: Topic[], tag: string, used: string[], ok?: (m: Monster) => boolean): boolean {
+  const st = stageOf(g.level), ca = context(g, a), cb = context(g, b), mine = new Set<string>([ca.reg, ca.kind, ca.trait]), theirs = new Set<string>([cb.reg, cb.kind, ca.trait]), all: { w: number; id: string; lines: Words[] }[] = [];
+  const brute = ca.reg === "brute" || cb.reg === "brute";
+  topics.forEach((t, n) => {
+    if (!t.who && brute) return;
+    // Companions: with one of few words, both talk that way.
+    if (ok ? t.who === "brute" && !brute : t.who && !t.who.split(" ").some((x) => mine.has(x) && theirs.has(x))) return;
+    if (t.is && !t.is(ca, cb)) return;
+    for (let v = 0; v < t.turns[0].length; v++) {
+      const id = `${tag}${n}.${v}`, lines = t.turns.map((turn, i) => (i % 2 ? fill(turn[v], g, b, cb, a) : fill(turn[v], g, a, ca, b)));
+      // What has been said isn't said again for a long time.
+      if (!used.includes(id) && lines.every((x): x is Words => !!x)) all.push({ w: (t.who ? 2 : 1) * (t.is ? 2.5 : 1), id, lines });
+    }
+  });
+  // Companions who have said it all start again.
+  if (!all.length) { if (ok && used.length) { used.length = 0; return discuss(g, a, b, topics, tag, used, ok); } return false; }
+  const o = pick(all);
+  used.push(o.id);
+  if (used.length > 90) used.splice(0, 30);
+  st.talk = { a, b, lines: o.lines, i: 0, ok };
+  goOn(g, st);
+  return true;
+}
+
+/** When bots last talked while resting, and about what: by world. */
+const rested = new WeakMap<object, { at: number; used: string[] }>();
+
+/** Banter that is about sitting down, for those who have. */
+const SEATED = /\b(sit|sits|sitting|rest|resting|rested)\b/i;
+let standing: Topic[] | undefined;
+/** How long bots stand about in one place, or go without a fight, before they talk as if resting. */
+const STILL_SECS = 20, CALM_SECS = 150;
+
+/** Bots who rest together talk now and then: the longer since the last time, the likelier. So do those who have stood about
+ * for a while, or not had a fight in a long time; about what isn't sitting down. */
+function restTalk(g: Game, st: Stage): boolean {
+  const easy = (o: Game) => !!o.bot && !o.over && o.level === g.level && !o.world.run(o, () => o.visibleHostiles().length);
+  const resting = (o: Game) => easy(o) && (o.sitting?.phase === "sit" || !o.sitting && (o.bot!.stillFor() > STILL_SECS || o.bot!.calmFor() > CALM_SECS));
+  const bots = g.world.games.filter(resting);
+  if (bots.length < 2) return false;
+  const now = bots[0].time, r = rested.get(g.world) ?? { at: now, used: [] };
+  rested.set(g.world, r);
+  // Sitting together they talk sooner than those only standing about.
+  const seats = bots.every((o) => o.sitting?.phase === "sit"), wait = seats ? 45 : 100, ramp = seats ? 600 : 1200;
+  if (rand() >= Math.min(0.5, Math.max(0, now - r.at - wait) / ramp)) return false;
+  const a = bots[random2(bots.length)], b = bots.filter((o) => o !== a && apart(o.player, a.player) < 5).sort((x, y) => apart(x.player, a.player) - apart(y.player, a.player))[0], v = b && listener(a);
+  if (!b || !v) return false;
+  const seated = !!a.sitting && !!b.sitting, still = (m: Monster) => able(m) && !!m.avatarOf && (seated ? !!m.avatarOf.sitting : easy(m.avatarOf));
+  standing ??= MATE_TOPICS.filter((t) => !t.turns.flat(2).some((s) => SEATED.test(s)));
+  return v.world.run(v, () => {
+    const of = (o: Game) => v.level.monsters.find((m) => m.avatarOf?.bot === o.bot);
+    const ma = of(a), mb = of(b);
+    if (!ma || !mb || !discuss(v, ma, mb, seated ? MATE_TOPICS : standing!, "@", r.used, still)) return false;
+    r.at = now;
+    st.mates = st.t;
+    return true;
+  });
+}
+
+/** Awake, and knows of nobody to fight. */
+const calm = (m: Monster) => able(m) && m.state === "wander" && m.foeUid === undefined && m.team === "hostile";
+
+function goOn(g: Game, st: Stage): void {
+  const t = st.talk!, who = t.i % 2 ? t.b : t.a, to = t.i % 2 ? t.a : t.b;
+  const ok = t.ok ?? calm;
+  if (!ok(t.a) || !ok(t.b) || apart(t.a, t.b) > 5.5) { st.talk = undefined; return; }
+  const said = t.lines[t.i++];
+  utter(g, who, said, feelingOf(said.text).mood, 0, to);
+  // They stand still for it.
+  for (const m of [t.a, t.b]) m.marks.set("chat_until", g.time + st.busy - st.t + 1);
+  if (t.i >= t.lines.length) { st.talk = undefined; st.next = st.busy + randomRange(14, 30); }
+}
+
+/** Run once a step for each level with players on it. */
+export function talkTick(g: Game, dt: number): void {
+  const st = stageOf(g.level);
+  st.t += dt;
+  for (const x of st.later.filter((o) => o.at <= st.t)) {
+    st.later.splice(st.later.indexOf(x), 1);
+    if (x.g.level === g.level) x.g.world.run(x.g, x.f);
+  }
+  if ((st.check -= dt) > 0) return;
+  st.check = 0.3;
+  if (g.timeScale > 1) { st.talk = undefined; return; }
+  if (st.talk) { if (st.t > st.busy + 0.25) goOn(g, st); return; }
+  if (st.t >= st.busy && (st.rest -= 0.3) <= 0) { st.rest = 2; if (restTalk(g, st)) return; }
+  if (st.t < Math.max(st.busy, st.next)) return;
+  const games = g.floor?.games ?? [g], near = g.level.monsters.filter((m) => able(m) && games.some((v) => !v.over && apart(v.player, m) < EARSHOT - 1));
+  if (!near.length) { st.next = st.t + 1; return; }
+  const m = near[random2(near.length)], v = m.avatarOf ? listener(m.avatarOf) : g.world.viewFor(g, m);
+  if (!v) { st.next = st.t + 1; return; }
+  v.world.run(v, () => idle(v, st, m, near));
+}
+
+/** Nothing in particular has happened, but they may have something to say. */
+function idle(v: Game, st: Stage, m: Monster, near: Monster[]): void {
+  const p = v.player, d = apart(p, m), say = (on: Situation, chance: number) => { if (rand() < chance && !talkOn(v, m, on)) st.next = st.t + 1; };
+  if (m.state === "asleep" && !m.avatarOf) { if (d < 8) say("dream", 0.02); return; }
+  if (shopOf(v.level, m)) {
+    const x = memoryOf(m);
+    if (d < 5 && v.canSee(m)) {
+      if (st.t - (x.greeted ?? -999) > 150) { if (talkOn(v, m, "shopGreet")) x.greeted = st.t; } else say("shopHawk", 0.25);
+      st.next = Math.max(st.next, st.t + 2);
+    }
+    return;
+  }
+  if (m.avatarOf) {
+    if (v.visibleHostiles().length) say("allyFight", 0.15);
+    else { if (d < 8) say("allyIdle", 0.05); st.next = Math.max(st.next, st.t + 5); }
+    return;
+  }
+  if (friendly(p, m)) {
+    if (v.visibleHostiles().length) say("allyFight", 0.4);
+    else if (d < 6) { say("allyIdle", 0.12); st.next = Math.max(st.next, st.t + 4); }
+    return;
+  }
+  if (!hostileTo(p, m)) return;
+  const sees = m.foeUid !== undefined && v.time - m.lastSawFoe < 1;
+  if (m.state === "flee") say("beg", 0.6);
+  else if (m.state === "hunt") { if (!sees) say("search", 0.5); else if (m.foeUid === p.uid) say("taunt", 0.5); }
+  else if (calm(m)) {
+    const pal = near.find((o) => o !== m && calm(o) && ownName(o) !== ownName(m) && apart(o, m) < 4.5 && v.level.los(o.tx, o.ty, m.tx, m.ty));
+    if (pal) converse(v, m, pal);
+    else if (d < 9) { say("mutter", 0.12); st.next = Math.max(st.next, st.t + 3); }
+  }
+}
+
+// ------------------------------------------------------------------ what you say
+
+/** What the player may mean, and what enemies and friends answer. */
+const MEANT: [RegExp, Situation, Situation][] = [
+  [/\b(where|which way|how do i get|stairs|exit|way (out|down|up))\b/, "reWhere", "allyReWhere"],
+  [/\b(who are you|your name|what are you|who's there)\b/, "reWho", "reWho"],
+  [/\b(mercy|spare|peace|truce|friends?|surrender|please|don't (kill|hurt)|stop)\b/, "reMercy", "allyReOther"],
+  [/\b(sorry|apolog\w*|forgive)\b/, "reSorry", "allyReOther"],
+  [/\b(thanks?|thank you|well done|good (job|work)|nice)\b/, "reThanks", "allyReThanks"],
+  [/\b(ha(ha)+|hehe|lol|funny)\b/, "reLaugh", "allyReOther"],
+  [/\b(attack|follow|come on|wait|stay|help|run|charge|get (him|her|it|them))\b/, "reOther", "allyReOrder"],
+  [/\b(kill|die|dead|destroy|crush|coward|fool|idiot|stupid|ugly|hate|fight|scum|bastard|fuck\w*|shit)\b/, "reThreat", "allyReOther"],
+  [/\b(hello|hi|hey|greetings|good (morning|day|evening)|hail|yo)\b/, "reGreet", "allyReGreet"],
+];
+
+const AT_SHOP: Record<string, Situation> = { reWhere: "allyReWhere", reWho: "shopWho", reGreet: "shopGreet", reThanks: "shopThanks", reThreat: "shopThreat" };
+
+/** The player has said or written something; whoever is near answers. The name of a spell is none of their business. */
+export function talkTo(g: Game, text: string): void {
+  const p = g.player, l = g.level, st = stageOf(l), low = text.toLowerCase().replace(/[‘’]/g, "'");
+  if (hasStatus(p, "silenced") || g.over || incantation(text, powersOf(p), false)) return;
+  // An order: the bot says it will, if it says anything.
+  const told = giveOrders(g, text);
+  if (told !== undefined) {
+    if (!told || !able(told)) return;
+    st.mates = st.t;
+    told.avatarOf?.bot?.heed(p);
+    st.later.push({ g, at: st.t + 0.4 + rand() * 0.4, f: () => {
+      const line = able(told) ? lineFor(g, told, "allyReOrder") : undefined;
+      if (line) utter(g, told, line, line.mood, 4, p);
+    } });
+    return;
+  }
+  const all = l.monsters.filter((m) => able(m) && (m.state !== "asleep" || !!m.avatarOf) && apart(m, p) < 9 && l.los(m.tx, m.ty, Math.floor(p.px), Math.floor(p.py))).sort((a, b) => apart(a, p) - apart(b, p));
+  // Whoever is called by name answers, from further away too.
+  const named = l.monsters.find((m) => m.avatarOf && able(m) && apart(m, p) < EARSHOT && low.split(/[^a-z']+/).includes(ownName(m).toLowerCase()));
+  const m = named ?? all.find((o) => o === g.aimTarget) ?? all[0];
+  if (!m) return;
+  const ours = friendly(p, m), hit = MEANT.find(([re]) => re.test(low)), on: Situation = isKeeper(m) ? (/\b(buy|sell|price|cheap\w*|discount|expensive|how much|gold)\b/.test(low) ? "shopHaggle" : AT_SHOP[hit?.[1] ?? ""] ?? "shopOther") : m.state === "wander" && !ours ? "whosThere" : hit ? hit[ours ? 2 : 1] : ours ? "allyReOther" : "reOther";
+  // Bots don't have to have the last word, least of all when people talk to each other.
+  if (m.avatarOf && !named) {
+    const people = g.world.games.filter((o) => !o.bot && !o.over).length;
+    if (st.t - st.mates < 5 || rand() > (people > 1 ? (hit ? 0.4 : 0.1) : hit ? 1 : 0.6)) return;
+  }
+  if (m.avatarOf) { st.mates = st.t; m.avatarOf.bot?.heed(p); }
+  st.talk = undefined;
+  st.later.push({ g, at: st.t + 0.5 + rand() * 0.5, f: () => {
+    const line = able(m) ? lineFor(g, m, on) : undefined;
+    if (line) utter(g, m, line, line.mood, 4, p);
+  } });
+}

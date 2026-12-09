@@ -1,0 +1,6 @@
+[Unit]
+Description=See whether MegaCrawl answers
+
+[Service]
+Type=oneshot
+ExecStart=/opt/megacrawl/bin/check.sh
