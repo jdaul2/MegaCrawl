@@ -5,7 +5,7 @@ import { F, isSolid } from "../dungeon/feature";
 import { stairFacing } from "../dungeon/stairs";
 import { oneChanceIn, rand, random2, weighted } from "../rng";
 import { type Actor, addStatus, hasStatus, hostileTo, isMerc, tileX, tileY } from "./actor";
-import { mercIdle, mercMend } from "./mercs";
+import { hiredAct, mercIdle, mercMend } from "./mercs";
 import { acReduce, applyAttackFlavour, applyBrand, attackVerb, cap, monAttackDamage, monToHit, testHit } from "./combat";
 import type { Game } from "./game";
 import { afterBlock } from "./gear";
@@ -193,6 +193,10 @@ function act(g: Game, m: Monster, grace: boolean): number {
 
   // Allies follow the player
   if (m.team === "player") {
+    if (m.marks.get("hired")) {
+      const done = hiredAct(g, m, (x, y, toPlayer) => stepToward(g, m, x, y, toPlayer));
+      if (done !== undefined) return done;
+    }
     const d = Math.hypot(p.px - m.px, p.py - m.py);
     if (d > 2.5) return stepToward(g, m, tileX(p), tileY(p), true);
     return 0;

@@ -15,6 +15,8 @@ export interface BranchPlan {
   runesToEnter: number;
   /** Timed portal branches (Crawl's portal vaults): in Hardcore Mode the entrance closes after `secs` seconds spent on its level. */
   portal?: { secs: number; label: string; colour: number; noise: string; toll?: number };
+  /** The dungeon's mysteries (game/mysteries.ts), kept on the Dungeon's plan. */
+  lore?: unknown;
   /** Label of the gate leading here (Hell, Pandemonium, the Abyss). */
   gate?: string;
   /** Where you return to when leaving (set when the entrance is placed, or when you're banished). */

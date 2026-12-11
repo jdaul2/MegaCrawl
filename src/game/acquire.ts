@@ -7,7 +7,7 @@ import { cap } from "./combat";
 import type { Game } from "./game";
 import { ID, type Item, type ItemClass, forceArtefact, itemName, makeArmour, makeJewellery, makeWeapon, newItem } from "./items";
 import { mutEquipBlock, mutLevel, mutOnRead } from "./mutations";
-import { type Player, slotForArmour } from "./player";
+import { type Player, armourBlock, slotForArmour } from "./player";
 
 const CLASSES: ItemClass[] = ["weapon", "armour", "jewellery", "staff", "book", "talisman"];
 const GOOD_GODS = ["Zin", "the Shining One", "Elyvilon"];
@@ -38,10 +38,9 @@ export function acquirable(p: Player, it: Item): boolean {
       return !(mutLevel(p, "MUT_MISSING_HAND") && p.isTwoHanded(it.sub));
     }
     case "armour": {
-      const a = DATA.items.armour[it.sub], slot = slotForArmour(it.sub), ps = SIZES.indexOf(p.size());
+      const a = DATA.items.armour[it.sub], slot = slotForArmour(it.sub);
       if (!a || !slot) return false;
-      if (slot === "body" && (ps < SIZES.indexOf(a.fitMin) || ps > SIZES.indexOf(a.fitMax))) return false;
-      if (slot === "boots" && (it.sub === "ARM_BARDING") !== ["Naga", "Armataur"].includes(p.species.name)) return false;
+      if (armourBlock(p, it.sub)) return false;
       return !(slot === "offhand" && it.sub !== "ARM_ORB" && mutLevel(p, "MUT_MISSING_HAND"));
     }
     case "staff": return talent(p, DATA.items.staves[it.sub]?.skill ?? "") >= 0;

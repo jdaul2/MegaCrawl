@@ -3,7 +3,21 @@ import { SOUND } from "../audio/sound";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low" };
+export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", server: "" };
+
+/** The game's own server: the one this build was made for, or the one that served the page. */
+export function defaultServer(): string {
+  const own = import.meta.env.VITE_SERVER as string | undefined;
+  if (own) return own;
+  const u = new URL("ws", location.href);
+  u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  u.search = u.hash = "";
+  return u.href;
+}
+/** A server's address as it may be written: ws:// or wss://, and a host. */
+export const goodServer = (s: string): boolean => { try { const u = new URL(s); return (u.protocol === "ws:" || u.protocol === "wss:") && !!u.host; } catch { return false; } };
+/** Where online play goes: the one in the options if it is a proper address, else the game's own. */
+export const serverUrl = (): string => (goodServer(OPTIONS.server.trim()) ? OPTIONS.server.trim() : defaultServer());
 try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>;
   for (const k of Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]) if (typeof s[k] === typeof OPTIONS[k]) (OPTIONS as Record<string, unknown>)[k] = s[k];
@@ -47,6 +61,9 @@ export function optionsHtml(): string {
     <h3>Cast spells by saying their names</h3>
     ${choice("incant", "Type the name, or say it aloud", o.incant, [["local", "Both, on this device"], ["online", "Both, online service"], ["typed", "Only typed"], ["off", "Off"]])}
     <div class="hint">"Online service": if this device can't recognise speech, your browser sends what you say to the company that makes it, such as Google or Microsoft. Others who can hear you see what was understood above your head.</div>
+    <h3>Online server</h3>
+    <label><span>Server address</span><input type="text" data-opt="server" spellcheck="false" autocomplete="off" placeholder="${esc(defaultServer())}" value="${esc(o.server)}"><button type="button" data-reset-server>Reset to default</button></label>
+    <div class="hint" data-server-hint>${serverHint(o.server)}</div>
   </div>`;
 }
 
@@ -56,10 +73,26 @@ export function setOption(k: keyof typeof OPTIONS, v: unknown): void {
   for (const w of watchers) w();
 }
 
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+function serverHint(s: string): string {
+  const t = s.trim();
+  if (!t) return `The game's own server: ${esc(defaultServer())}. Write another address here to play on a server somebody else runs. It is used the next time you go online.`;
+  return goodServer(t) ? `Online play goes to ${esc(t)}, from the next time you go online. "Reset to default" goes back to the game's own server.`
+    : `<span style="color:#ff8080">That isn't a server address: it starts with wss:// (or ws://), like ${esc(defaultServer())}. Until it is one, the game's own server is used.</span>`;
+}
+
 export function bindOptions(root: HTMLElement): void {
+  const reset = root.querySelector<HTMLButtonElement>("[data-reset-server]");
+  if (reset) reset.onclick = () => {
+    setOption("server", "");
+    const box = root.querySelector<HTMLInputElement>("[data-opt=server]"), hint = root.querySelector("[data-server-hint]");
+    if (box) box.value = "";
+    if (hint) hint.innerHTML = serverHint("");
+  };
   root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-opt]").forEach((el) => {
     el.oninput = () => {
-      const k = el.dataset.opt!, v = el instanceof HTMLSelectElement ? el.value : el.type === "checkbox" ? el.checked : Number(el.value);
+      const k = el.dataset.opt!, v = el instanceof HTMLSelectElement || el.type === "text" ? el.value : el.type === "checkbox" ? el.checked : Number(el.value);
+      if (k === "server") { setOption("server", (v as string).trim()); const hint = root.querySelector("[data-server-hint]"); if (hint) hint.innerHTML = serverHint(v as string); return; }
       if (k === "volume") { SOUND.changeVolume((v as number) - SOUND.volume); const m = root.querySelector<HTMLInputElement>("[data-opt=muted]"); if (m) m.checked = false; }
       else if (k === "muted") { if (SOUND.muted !== v) SOUND.toggleMute(); }
       else setOption(k as keyof typeof OPTIONS, v);

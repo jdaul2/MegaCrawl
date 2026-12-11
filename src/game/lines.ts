@@ -14,6 +14,10 @@ export type Situation =
   | "allyIdle" | "allyFight" | "allyWorry" | "allyHurt" | "allyCheer" | "allyMourn"
   /** Those for hire: to whoever comes by, and while they wait. */
   | "mercHail" | "mercIdle"
+  /** Somebody reads a scroll or drinks a potion where they can see it; friends see it too. */
+  | "seeRead" | "seeDrink" | "allySeeRead" | "allySeeDrink"
+  /** What they've heard about the puzzles, scenes and mysteries of this floor and the dungeon; the weather blowing in; the moon outside at night. */
+  | "rumor" | "weather" | "moon"
   /** Bots, about what they do: given something, buying, joining a god, praying to theirs, opening a chest, putting on what they found, drinking from a fountain. */
   | "mateThanks" | "mateBuy" | "matePray" | "mateKneel" | "mateChest" | "mateGear" | "mateDrink"
   /** Answers to what you say. */
@@ -328,6 +332,93 @@ export const RULES: Rule[] = [
   { on: "allyReOrder", who: "brute", say: ["Okay, boss!", "Me do!"] },
   { on: "allyReOther", mood: "thoughtful", say: ["If you say so.", "I was just thinking the same.", "Is that wise?"] },
   { on: "allyReOther", who: "brute", say: ["Boss smart.", "Me trust boss."] },
+
+  // ------------------------------------------------------------------ somebody reads a scroll or drinks a potion in front of them
+  { on: "seeRead", who: "plain", say: ["Stop it reading!", "Don't let it finish that scroll!", "What's on that paper?", "Magic words won't save you."] },
+  { on: "seeRead", who: "rough", say: ["Oi! Grab that scroll!", "It's reading! Get it!", "Paper won't help you, {foe}."] },
+  { on: "seeRead", who: "brute", say: ["Paper! Me eat paper!", "Little marks no help you."] },
+  { on: "seeRead", who: "high", say: ["A scroll? You must be desperate.", "Read all you like. It changes nothing."] },
+  { on: "seeRead", who: "goblin", say: ["Scroll! I want that scroll!"] },
+  { on: "seeRead", who: "undead", say: ["Words on paper. I wrote such things, once."] },
+  { on: "seeDrink", who: "plain", say: ["It's drinking something!", "Drink up. It won't save you.", "What was in that bottle?"] },
+  { on: "seeDrink", who: "rough", say: ["Knock the bottle out of its hand!", "Oi! Share that!", "Drink up, {foe}. Last one you'll get."] },
+  { on: "seeDrink", who: "brute", say: ["Me thirsty too!", "Drink not save you!"] },
+  { on: "seeDrink", who: "high", say: ["Potions. Always potions.", "Drink. I will wait."] },
+  { on: "seeDrink", who: "goblin", say: ["Was that the good stuff? Give us some!"] },
+  { on: "seeDrink", who: "undead", say: ["Thirst. I remember thirst."] },
+  { on: "allySeeRead", say: ["What did that one do?", "Careful with those.", "Let's hope you read it right."] },
+  { on: "allySeeRead", who: "brute", say: ["Paper do magic?"] },
+  { on: "allySeeDrink", say: ["Better?", "Easy. Don't drink the lot.", "Hope that was the right bottle."] },
+  { on: "allySeeDrink", who: "brute", say: ["Me want some."] },
+
+  // ------------------------------------------------------------------ rumours: what they've heard about this floor, and the dungeon
+  // A puzzle room on this floor.
+  { on: "rumor", is: (c) => c.here.has("weights"), say: ["There's a door near here with scales on it. It wants a weight, and it's fussy about it."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("weights"), say: ["Door round here wants feeding. Rocks, gold, whatever's heavy."] },
+  { on: "rumor", is: (c) => c.here.has("silence"), say: ["Somewhere on this floor there's a door that only opens if you can keep quiet."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("silence"), say: ["There's a door here that hates noise. Tiptoe, they say."] },
+  { on: "rumor", is: (c) => c.here.has("darkness"), say: ["There's a door on this floor with writing you can only read in the dark."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("darkness"), say: ["Some words are written for the dark. There is a door here that knows that."] },
+  { on: "rumor", is: (c) => c.here.has("mirrors"), say: ["There are mirrors on this floor. Turn them right and the light finds the lock."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("mirrors"), say: ["Someone set mirrors in the walls here. Light is the key, if you can bend it."] },
+  { on: "rumor", is: (c) => c.here.has("offering"), say: ["There's an altar on this floor that wants something you've worn. Not just anything."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("offering"), say: ["Altar round here wants a gift. Something off your own back."] },
+  { on: "rumor", is: (c) => c.here.has("echoes"), say: ["There are bells on this floor. Ring them back the way you hear them."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("echoes"), say: ["The bells here sing a little tune. Answer it, and the door listens."] },
+  { on: "rumor", is: (c) => c.here.has("twolevers"), say: ["Two levers on this floor, too far apart for one pair of hands. You'll want a friend for that."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("twolevers"), say: ["Two levers. Pull them both at once. Good luck doing it on your own."] },
+  { on: "rumor", is: (c) => c.here.has("sundial"), say: ["There's a room here where the light comes in from somewhere. Follow where it falls."] },
+  { on: "rumor", is: (c) => c.here.has("liars"), say: ["Statues on this floor that talk in riddles. One of them lies. Maybe more."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("liars"), say: ["The statues here speak, but not all of them speak the truth."] },
+  { on: "rumor", is: (c) => c.here.has("drowned"), say: ["There's a flooded room on this floor. Somewhere there's a valve to drain it."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("drowned"), say: ["Room full of water round here. Turn the wheel and it all drains away."] },
+  { on: "rumor", is: (c) => c.here.has("observatory"), say: ["There's an old observatory on this floor. The rings still turn, if you know which stars."] },
+  // Something that happened here.
+  { on: "rumor", is: (c) => c.here.has("rope"), say: ["Somebody tried to climb down the outside of this floor. Off a balcony, on a rope.", "There's a rope off one of the ledges here. I wouldn't trust it."] },
+  { on: "rumor", is: (c) => c.here.has("ledge"), say: ["There's one sat out on a ledge on this floor. Waiting for rescue, still."] },
+  { on: "rumor", is: (c) => c.here.has("laststand"), say: ["A whole band made their last stand somewhere on this floor. It didn't end well."] },
+  { on: "rumor", is: (c) => c.here.has("camp"), say: ["Somebody camped near here. The fire's long cold."] },
+  { on: "rumor", is: (c) => c.here.has("kitchen"), say: ["Goblins keep a kitchen on this floor. Don't ask what's in the pot."] },
+  { on: "rumor", who: "goblin", is: (c) => c.here.has("kitchen"), say: ["Smell that? Stew. Don't ask what's in it."] },
+  { on: "rumor", is: (c) => c.here.has("barred"), say: ["There's a door barred from the inside on this floor. Something out here wanted in. Badly."] },
+  { on: "rumor", is: (c) => c.here.has("library"), say: ["There's a library here that went under. Pages everywhere, still wet."] },
+  { on: "rumor", is: (c) => c.here.has("statues"), say: ["There's a garden of statues on this floor. Some of them look surprised."] },
+  { on: "rumor", is: (c) => c.here.has("chalk"), say: ["Someone drew on the walls here in chalk. Little pictures. A child's, almost."] },
+  { on: "rumor", is: (c) => c.here.has("tavern"), say: ["There's an old tavern down here, believe it or not. Nobody's poured a drink in years."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("tavern"), say: ["There's a tavern on this floor! Dry as a bone, mind."] },
+  { on: "rumor", is: (c) => c.here.has("giant"), say: ["There are ribs on this floor as big as a house. Whatever it was, something killed it."] },
+  { on: "rumor", who: "brute", is: (c) => c.here.has("giant"), say: ["Big bones here. Bigger than me."] },
+  { on: "rumor", is: (c) => c.here.has("barrier"), say: ["There's a wall of force on this floor, and something behind it knocks back."] },
+  { on: "rumor", is: (c) => c.here.has("piles"), say: ["Heaps of gear on this floor. Whoever owned it isn't coming back for it."] },
+  { on: "rumor", is: (c) => c.here.has("shrine"), say: ["There's a little shrine here with an empty bowl. It's waiting for something."] },
+  // A mystery that runs through the dungeon, with a piece of it here.
+  { on: "rumor", is: (c) => c.here.has("mappiece"), say: ["Someone found a scrap of an old map on this floor. The Cartographer's, they said."] },
+  { on: "rumor", is: (c) => c.here.has("xmark"), say: ["There's an X scratched into the floor somewhere here. Who marks a spot, down here?"] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("xmark"), say: ["X marks the spot, eh? There's one on this floor. Bring a shovel."] },
+  { on: "rumor", is: (c) => c.here.has("journal"), say: ["There are pages from somebody's journal on this floor. Read them, if you find them."] },
+  { on: "rumor", is: (c) => c.here.has("bigbell"), say: ["There's a great bell on this floor. Ring it and the whole dungeon hears."] },
+  { on: "rumor", is: (c) => c.here.has("tablet"), say: ["There's a stone tablet here about bells. The order matters, so they say."] },
+  { on: "rumor", is: (c) => c.here.has("stars"), say: ["Someone painted stars on a ceiling on this floor. Look up now and then."] },
+  // Anywhere.
+  { on: "rumor", who: "plain high", say: ["They say a cartographer mapped this whole place, then hid the best of it.", "An adventurer came down not long ago. Left a trail of pages. Never came back up.", "There are great bells in this place. Ring them in the right order and a hidden stair opens.", "People painted stars down here, so they'd remember what the sky looked like.", "Some doors down here don't want keys. They want you to work them out."] },
+  { on: "rumor", who: "rough", say: ["Heard there's treasure buried down here. Some mapmaker's.", "There's bells down here. Ring 'em right and the walls open up. So I heard."] },
+  { on: "rumor", who: "brute", say: ["Big bell somewhere. Me want ring it."] },
+
+  // ------------------------------------------------------------------ the weather, blowing in from outside
+  { on: "weather", is: (c) => c.weather === "rain", say: ["Rain? Down here? There must be a way out to the sky nearby.", "Hear that? Rain. I'd almost forgotten the sound."] },
+  { on: "weather", who: "high", is: (c) => c.weather === "rain", say: ["Even the sky weeps for this place."] },
+  { on: "weather", who: "brute", is: (c) => c.weather === "rain", say: ["Water fall from sky. Me hate it."] },
+  { on: "weather", is: (c) => c.weather === "storm", say: ["That's thunder. Somewhere above us there's a storm.", "Listen to that wind."] },
+  { on: "weather", who: "rough", is: (c) => c.weather === "storm", say: ["Storm's coming in. Stay off the ledges."] },
+  { on: "weather", is: (c) => c.weather === "snow", say: ["Snow, blowing in from outside. Feel how cold it's got.", "Snow. It's quiet when it snows."] },
+  { on: "weather", who: "high", is: (c) => c.weather === "snow", say: ["Snow. How it hushes everything."] },
+  { on: "weather", is: (c) => c.weather === "fog", say: ["Mist is coming in from outside. Stay close.", "Can't see a thing in this fog."] },
+  { on: "weather", say: ["The weather's turned, out there."] },
+  { on: "moon", say: ["Don't look at the moon too long. I swear it looks back.", "That moon has a face tonight. I don't like it.", "Is it me, or did the moon just move?", "I've never seen the moon look like that.", "Keep away from the windows. The moon's watching."], mood: "scared" },
+  { on: "moon", who: "high", say: ["The moon watches. It always has. Tonight it doesn't trouble to hide it.", "Do not meet its eye."], mood: "thoughtful" },
+  { on: "moon", who: "rough", say: ["Keep your head down. Moon's out, and it's watching.", "Something wrong with that moon. Don't look at it."], mood: "scared" },
+  { on: "moon", who: "brute", say: ["Moon got face. Moon staring. Me no like.", "Moon look at me again."], mood: "scared" },
+  { on: "weather", who: "brute", say: ["Sky angry. Hear it?"] },
 ];
 
 /** What two of them talk about while they think they are alone. They take turns; `is` and `who` are about the first. */

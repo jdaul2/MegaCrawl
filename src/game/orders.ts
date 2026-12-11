@@ -7,6 +7,7 @@ import type { Bot, Order } from "./bot";
 import type { Game } from "./game";
 import { type Item, baseName, itemName } from "./items";
 import type { Monster } from "./monster";
+import { hiredHere, mercCanUse, mercTakes } from "./mercs";
 
 type Kind = "list" | "loot" | "give" | "drop" | "equip" | "take" | "stay" | "follow";
 
@@ -90,13 +91,73 @@ function pointedAt(g: Game, all: { item: Item; x: number; y: number }[]): Item |
   return top;
 }
 
-/** If it was an order to a bot: who answers it (they say they will), or null if they answer in writing. Runs in the speaker's view. */
+const firstName = (m: Monster) => words((m.customName ?? "").toLowerCase())[0];
+
+/** Orders to mercenaries you have paid (outside Private Co-op, where they are bots): the same as to bots, as far as they go. */
+function orderHired(g: Game, low: string, kind: Kind, hit: RegExp, ms: Monster[], named: boolean): Monster | null | undefined {
+  const p = g.player, m = ms[0], name = firstName(m) ? m.customName!.split(" ")[0] : m.name(true);
+  const after = low.slice(low.search(hit) + (low.match(hit)?.[0].length ?? 0));
+  const said = words(after).filter((w) => !NOT_THE_THING.has(w) && !ms.some((o) => firstName(o) === w));
+  const every = EVERYTHING.test(after);
+  const tell = (s: string, c = "yellow") => { g.msg(s, c); return null; };
+  const kit = (o: Monster) => [o.inv.weapon, o.inv.armour, o.inv.missile].filter((i): i is Item => !!i);
+  const slotOf = (o: Monster, it: Item) => (["weapon", "armour", "missile"] as const).find((k) => o.inv[k] === it)!;
+  switch (kind) {
+    case "stay":
+      for (const o of ms) { o.marks.set("merc_stay", 1); o.marks.set("merc_sx", o.tx); o.marks.set("merc_sy", o.ty); o.marks.delete("merc_fetch"); }
+      return m;
+    case "follow":
+      for (const o of ms) for (const k of ["merc_stay", "merc_fetch"]) o.marks.delete(k);
+      return m;
+    case "list": {
+      const things = kit(m).map((i) => itemName(i, { article: true }));
+      return tell(things.length ? `${name} carries ${things.join(", ")}.` : `${name} carries nothing but the clothes on their back.`, "lightgrey");
+    }
+    case "loot": return tell(`${name} won't haul loot for you. They were paid to fight.`, "darkgrey");
+    case "take": case "equip": {
+      const near = g.level.items.filter(({ x, y }) => g.level.explored[g.level.idx(x, y)] && Math.hypot(x + 0.5 - p.px, y + 0.5 - p.py) < 9 && g.level.los(tileX(p), tileY(p), x, y));
+      const it = said.length ? best(near.map((f) => f.item), said)[0] : pointedAt(g, near);
+      if (!it) return named ? tell(`${name} doesn't see ${said.length ? "any such thing" : "what you mean"}.`, "darkgrey") : undefined;
+      if (!mercCanUse(it)) return tell(`${name} has no use for ${itemName(it, { article: true })}.`, "darkgrey");
+      m.marks.delete("merc_stay");
+      m.marks.set("merc_fetch", it.uid);
+      m.marks.set("merc_fetch_t", g.time + 30);
+      return m;
+    }
+    case "give": case "drop": {
+      const these = every && !said.length ? kit(m) : said.length ? (every ? kit(m).filter((i) => fit(i, said) >= 0.5) : best(kit(m), said).slice(0, 1)) : [];
+      if (!these.length) return named || said.length ? tell(`${name} has ${said.length ? "no such thing" : "nothing to spare"}.`, "darkgrey") : undefined;
+      for (const it of these) {
+        m.inv[slotOf(m, it)] = undefined;
+        if (kind === "drop" || !p.addItem(it)) g.level.dropItem(it, kind === "drop" ? m.tx : tileX(p), kind === "drop" ? m.ty : tileY(p));
+        if (it.cls === "weapon") m.marks.set("merc_w", -1);
+      }
+      g.msg(`${name} ${kind === "give" ? "hands you" : "drops"} ${these.map((i) => itemName(i, { article: true })).join(", ")}.`, "lightgrey");
+      return m;
+    }
+  }
+}
+
+/** If it was an order to a bot or a mercenary: who answers it (they say they will), or null if they answer in writing. Runs in the speaker's view. */
 export function giveOrders(g: Game, text: string): Monster | null | undefined {
   const low = text.toLowerCase().replace(/[‘’]/g, "'").replace(/\barmor\b/g, "armour");
   const hit = VERBS.find(([re]) => re.test(low));
   if (!hit) return undefined;
-  const kind = hit[1], bots = addressed(g, low, kind);
-  if (!bots.length) return undefined;
+  const kind = hit[1], bots = addressed(g, low, kind), all = words(low);
+  // Mercenaries you have paid: called by name, or the nearest when no bot is meant; "wait" and "follow" are for everyone.
+  const p = g.player, mercs = hiredHere(g), d = (o: Monster) => Math.hypot(o.px - p.px, o.py - p.py);
+  const namedMercs = mercs.filter((o) => all.includes(firstName(o))), namedBot = bots.some((o) => all.includes(callOf(o)));
+  if (namedMercs.length && !namedBot) return orderHired(g, low, kind, hit[0], namedMercs, true);
+  const short = !(["stay", "follow", "loot"].includes(kind) && all.length > 4);
+  if (mercs.length && short && (kind === "stay" || kind === "follow")) {
+    const r = orderHired(g, low, kind, hit[0], mercs, false);
+    if (!bots.length) return r;
+  }
+  if (!bots.length) {
+    const near = mercs.filter((o) => d(o) < 13).sort((a, b) => d(a) - d(b));
+    const aim = near.find((o) => o === g.aimTarget);
+    return near.length && short ? orderHired(g, low, kind, hit[0], aim ? [aim] : near.slice(0, 1), false) : undefined;
+  }
   const b = bots[0], bot = b.bot as Bot, name = b.player.playerName, mine = b.player.inventory;
   const named = words(low).includes(callOf(b));
   const after = low.slice(low.search(hit[0]) + (low.match(hit[0])?.[0].length ?? 0));

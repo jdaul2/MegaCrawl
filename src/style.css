@@ -308,3 +308,46 @@ body:has(#chat:not(.hidden)) #messages { bottom: 116px; }
 /* ---- the name of the thing on the floor you look at ---- */
 #loottag { position: fixed; z-index: 4; display: none; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap; font-size: 12px; color: #e8e8e8; background: rgba(20, 20, 24, 0.72); border: 1px solid #8a8a90; border-radius: 3px; padding: 1px 6px; text-shadow: 0 1px 2px #000; }
 body.outside #loottag { display: none !important; }
+
+/* ---- a spectator sees the menu the player has open, without touching it ---- */
+#overlay.looking .panel * { pointer-events: none; }
+#overlay.looking .looking-at { color: var(--accent); font-size: 13px; margin-bottom: 6px; }
+
+/* ---- main menu: version, what's new, credits, terms ---- */
+#title .foot { margin: 14px 0 8px; color: #999; font-size: 13px; }
+#title .foot a, #title .box a { color: #9fd0ff; cursor: pointer; text-decoration: none; }
+#title .foot a:hover, #title .box a:hover { text-decoration: underline; }
+#title .foot .dim, #title .changes .dim { color: #777; }
+#title .changes .change { padding: 6px 0; border-bottom: 1px solid #2a2a3a; font-size: 13px; }
+#title .changes .change:last-child { border-bottom: none; }
+#title .changes ul { margin: 4px 0 0 18px; padding: 0; color: #bbb; }
+#title .changes li { margin: 2px 0; }
+.options input[type=text] { flex: 1; min-width: 260px; background: #14141f; color: #eee; border: 1px solid #555; padding: 4px 6px; font: inherit; }
+
+/* Four buttons in a row of the main menu, and the leaderboards' tabs. */
+#title .menu.four button { font-size: 15px; gap: 8px; padding: 8px 6px; }
+#title .menu.four button img { width: 60px; height: 48px; }
+#title .tabs { display: flex; gap: 8px; justify-content: center; margin: 6px 0; flex-wrap: wrap; }
+#title .tabs button.on { border-color: var(--accent); color: var(--accent); background: #2a2a48; }
+/* Placing on a leaderboard. */
+.placed { border: 1px solid #c8a040; background: linear-gradient(#3a2e10, #1e180a); padding: 10px 14px; margin: 8px 0 10px; border-radius: 4px; line-height: 1.5; }
+.placed-head { color: #ffd700; font-size: 20px; font-weight: bold; letter-spacing: 1px; }
+
+/* The first words of a new game: over the view, without stopping it. */
+#intro { position: fixed; left: 50%; top: 16%; transform: translateX(-50%); z-index: 6; pointer-events: none; width: min(620px, 90vw); padding: 18px 26px 14px;
+  background: linear-gradient(rgba(24, 18, 10, 0.92), rgba(12, 10, 8, 0.92)); border: 1px solid #8a6a30; color: #e8dcc0; font-size: 16px; line-height: 1.55;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.7); animation: intro-in 1.2s ease-out; transition: opacity 0.9s; }
+#intro.gone { opacity: 0; }
+#intro .intro-head { color: #ffd77a; font-size: 21px; letter-spacing: 1px; margin-bottom: 6px; }
+#intro b { color: #ffe9a8; }
+#intro .intro-foot { color: #8a7a5a; font-size: 13px; text-align: center; margin-top: 8px; }
+@keyframes intro-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* The graveyard (ui/graves.ts). */
+#title .yard { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+#title .stone { width: 128px; padding: 12px 8px 10px; text-align: center; font-size: 11px; line-height: 1.35; background: linear-gradient(#4a4a4e, #333336); border: 1px solid #5c5c62; border-radius: 44px 44px 4px 4px; box-shadow: inset 0 2px 6px rgba(0,0,0,0.5); }
+#title .stone .rune { font: bold 30px Georgia, serif; color: #c9c2a8; text-shadow: 0 -1px 0 #222, 0 1px 0 #6a6a6e; margin-bottom: 4px; }
+#title .stone .who { color: #e6e2d4; font-size: 13px; }
+#title #graveword { text-transform: uppercase; letter-spacing: 2px; }
+/* Something read: a note, a page, a tablet (game.read). */
+.reading { max-width: 560px; margin: 6px auto 14px; font: 17px/1.6 Georgia, "Times New Roman", serif; color: #e8dcc0; white-space: pre-line; }

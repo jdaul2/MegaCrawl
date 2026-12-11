@@ -49,10 +49,18 @@ import {
 import { genMods } from "./items";
 import { type Floor, World } from "./world";
 import { isKeeper, keeperAhead, meansIt, provoke, shopInReach, staffShops, tickShops } from "./keepers";
-import { isMerc, mercInReach, offerMerc, placeMercs } from "./mercs";
+import { type Hired, hiredOf, isMerc, mercInReach, offerMerc, placeMercs } from "./mercs";
+import { HYDRATED_REGEN, blessFountains, drinkFountain, fountainNear } from "./fountains";
+import { leverInReach, placeSecretRoom, pullLever } from "./secrets";
+import { tickWeather } from "./weather";
+import { tickArrivals } from "./arrivals";
+import { noiseHeard, pieceInReach, placePuzzleRoom, placeScenes, shotInto, struck, tickPieces, usePiece } from "./setpieces";
+import { placeMysteries } from "./mysteries";
 import { type VoiceSpec, shopTalk, talkDeath, talkHurt, talkOn, talkTick, talkWound } from "./talk";
 import type { Mood } from "../net/mood";
 import { type Recall, SIT_REGEN, type Sitting, standUp, tickSocial } from "./social";
+import { crumble } from "./dig";
+import { type WaypointCast, placeWaypoint, tickWaypoint, touchWaypoint, waypointNear, waypointOf } from "./waypoints";
 import type { IdState } from "./items";
 import { apostleYields, beoghOnDeath, beoghOnLeaveLevel, enterCrucible } from "./religion_ext";
 
@@ -62,6 +70,9 @@ export interface Message {
   t: number;
   count: number;
 }
+
+/** The menu a player has open, as those who watch them are shown it (see Overlays.mirror). */
+export interface MenuShown { k: string; bag?: string; sel?: number; x?: number; y?: number; god?: string; altar?: 1; title?: string; opts?: string[]; info?: string }
 
 export interface Effect {
   kind: "burst" | "flash" | "ring" | "fx";
@@ -108,7 +119,15 @@ export type SfxEvent = { by?: number } & (
   /** A blast of trumpets, heard from afar. */
   | { k: "horn"; x: number; y: number }
   | { k: "pickup"; item: Item }
-  | { k: "use"; what: "quaff" | "read" | "wield" | "wear" | "zap"; sub?: string }
+  | { k: "trapGo"; x: number; y: number; trap: string }
+  | { k: "lever"; x: number; y: number; doorX: number; doorY: number }
+  /** A cell of wall gives way, to digging or a blast: falling stone and dust. `f`: the wall it was. */
+  | { k: "crumble"; x: number; y: number; f: F }
+  /** Something done to a piece of a puzzle or a scene (see setpieces.ts). */
+  | { k: "piece"; x: number; y: number; what: string }
+  /** A bell rung: its pitch, 0 (lowest) to 4, or below 0 for the great bells (see mysteries.ts). */
+  | { k: "bell"; x: number; y: number; pitch: number }
+  | { k: "use"; what: "quaff" | "read" | "wield" | "wear" | "zap" | "slurp" | "heal"; sub?: string }
   | { k: "stairs" }
   | { k: "chest"; chest: Chest }
   /** Scenery is struck by something moving along (dx, dy). */
@@ -131,7 +150,11 @@ export interface RenderHooks {
   vfx?: (e: SfxEvent) => void;
   /** An item (snapshot as picked up, before stack merging) entered the pack. */
   pickedUp?: (item: Item) => void;
+  /** Something written was read: a note, a page, a tablet. Shown in a box as well as the log. */
+  read?: (text: string) => void;
   openShop?: (shop: Shop) => void;
+  /** Show the waypoints you can travel to from the one you are at. */
+  openWaypoints?: () => void;
   /** A line for the message log. */
   said?: (text: string, colour: string) => void;
   /** A scroll wants to know what to work on (or which item of its offer you take). */
@@ -152,8 +175,8 @@ const ARRIVAL_SAFE_SECONDS = 2.0;
 const CAST_TIME_MULT: Record<string, number> = { SPELL_SANDBLAST: 1.5 };
 const PLAYER_RADIUS = 0.28;
 
-/** Measured Pace: seconds without an enemy in sight before it starts, and at most how many stacks (1% faster each). */
-const PACE_AFTER = 5, PACE_STACKS = 20;
+/** Measured Pace: seconds without an enemy in sight before it starts, at most how many stacks (1% faster each), and seconds to build them all. */
+const PACE_AFTER = 5, PACE_STACKS = 40, PACE_BUILD = 20;
 
 export class Game {
   player: Player;
@@ -177,12 +200,12 @@ export class Game {
   /** Incremented by every player action; channelled spells end when it changes. */
   actSerial = 0;
   lastPlayerCell = -1;
-  /** Trap handling: the cell the player last stood on, how long they've pushed into a trap, and the trap they chose to enter. */
+  /** The cell the player last stood on, so a trap goes off once on entering it. */
   lastTrapCell = -1;
-  trapPushT = 0;
-  trapOk = -1;
   /** Time is fast-forwarded by autoexplore (not resting), so don't treat it as a rest. */
   exploreFast = false;
+  /** What menu the player has open, for spectators; nothing to do with the game. */
+  menu: MenuShown | null = null;
   over: GameOver = null;
   /** Where you last died in Normal Mode and your things were left (level key and tile): an X on the map. */
   lastDeath?: { level: string; x: number; y: number };
@@ -195,7 +218,11 @@ export class Game {
   known?: IdState;
   sitting: Sitting | null = null;
   recall: Recall | null = null;
+  /** Travelling by waypoint (see waypoints.ts). */
+  waypointCast: WaypointCast | null = null;
   lastFight = -99;
+  /** When you were last hurt. */
+  lastHurt = -99;
   /** Their connection is gone, but they are still there. */
   away = false;
   /** Played by the computer. */
@@ -268,6 +295,12 @@ export class Game {
     if (!talkOn(this, m, "notice")) this.sfx({ k: "monShout", m });
   }
 
+  /** You read something written: in the log, and in a box of its own until put away. */
+  read(text: string, colour = "lightcyan"): void {
+    this.msg(text, colour);
+    this.hooks.read?.(text);
+  }
+
   msg(text: string, colour = "lightgrey"): void {
     this.hooks.said?.(text, colour);
     const last = this.messages[this.messages.length - 1];
@@ -307,17 +340,25 @@ export class Game {
     return placeName(this.level.branch, this.level.depth);
   }
 
-  enterLevel(branch: string, depth: number, via: { kind: "start" | "down" | "up" | "branchDown" | "branchUp" | "shaft" | "ally"; idx?: number; from?: string; x?: number; y?: number; /** On foot: enemies beside you can come after you. */ chased?: boolean }): void {
+  enterLevel(branch: string, depth: number, via: { kind: "start" | "down" | "up" | "branchDown" | "branchUp" | "shaft" | "ally" | "waypoint"; idx?: number; from?: string; x?: number; y?: number; /** On foot: enemies beside you can come after you. */ chased?: boolean }): void {
     const p = this.player;
     if (this.level) beoghOnLeaveLevel(this);
     // Allies near you follow, and enemies right beside you (as in Crawl)
-    const followers: Monster[] = [], left = this.level;
+    const followers: Monster[] = [], left = this.level, from = new Map<Monster, Level>();
     if (this.level) {
       for (const m of [...this.level.monsters]) {
         if (mine(p, m) && Math.hypot(m.px - p.px, m.py - p.py) < 2.6 && !m.stationary() || via.chased && pursues(this, m, branch)) {
           this.level.removeMonster(m);
           followers.push(m);
         }
+      }
+      // Those you have paid come wherever you go, from wherever they are: they're told where you went.
+      for (const lv of new Set([this.level, ...this.levels.values()])) for (const m of [...lv.monsters]) {
+        if (!m.marks.get("hired") || !mine(p, m) || !m.alive() || followers.includes(m)) continue;
+        lv.removeMonster(m);
+        for (const k of ["merc_stay", "merc_fetch", "merc_lost"]) m.marks.delete(k);
+        followers.push(m);
+        from.set(m, lv);
       }
     }
     const key = `${branch}:${depth}`;
@@ -328,6 +369,7 @@ export class Game {
       lvl = buildLevel(this.ctx, branch, depth);
       this.levels.set(key, lvl);
     }
+    placeWaypoint(lvl);
     this.level = lvl;
     const first = this.world.enter(this, lvl);
     let arrive: { x: number; y: number } | undefined;
@@ -346,6 +388,11 @@ export class Game {
       }
       case "ally": {
         const at = this.freeSpotNear(via.x!, via.y!, 4, true);
+        if (at) arrive = { x: at[0], y: at[1] };
+        break;
+      }
+      case "waypoint": {
+        const w = waypointOf(lvl), at = w && this.freeSpotNear(w[0], w[1], 3);
         if (at) arrive = { x: at[0], y: at[1] };
         break;
       }
@@ -379,22 +426,21 @@ export class Game {
     }
     const pursuers: Monster[] = [];
     for (const f of followers) {
-      const ally = mine(p, f), spot = landing(this, f, arrive.x, arrive.y) ?? (ally ? this.freeSpotNear(arrive.x, arrive.y, 3) : undefined);
+      const ally = mine(p, f), spot = landing(this, f, arrive.x, arrive.y) ?? (ally ? this.freeSpotNear(arrive.x, arrive.y, f.marks.get("hired") ? 8 : 3) : undefined);
       // No room: it stays where it was.
-      if (!spot) { left.placeMonster(f, f.tx, f.ty); continue; }
+      if (!spot) { (from.get(f) ?? left).placeMonster(f, f.tx, f.ty); continue; }
       lvl.placeMonster(f, spot[0], spot[1]);
       f.moveT = 1;
       if (!ally) { resumeHunt(this, f); pursuers.push(f); }
     }
     this.casting = null;
+    this.waypointCast = null;
     this.flow = null;
     this.flowTile = -1;
     this.seen.clear();
     this.arrivalTimer = ARRIVAL_SAFE_SECONDS;
     if (first) this.floor.wanderT = 90 + random2(90);
     this.lastTrapCell = lvl.idx(arrive.x, arrive.y);
-    this.trapOk = -1;
-    this.trapPushT = 0;
     if (via.kind !== "start") {
       const b = DATA.branches[branch];
       if (via.kind === "branchDown" && fresh) {
@@ -414,7 +460,7 @@ export class Game {
     }
     if (first) this.specialT = 45 + random2(45);
     staffShops(this);
-    if (fresh) placeMercs(this);
+    if (fresh) { placeMercs(this); blessFountains(this); placeSecretRoom(this); placePuzzleRoom(this); placeMysteries(this); placeScenes(this); }
     this.updateVisibility();
     afterlifeOnArrival(this);
     mutOnLevelEnter(this);
@@ -504,6 +550,9 @@ export class Game {
     for (const g of [...this.floor.games]) this.world.run(g, () => playerMagic(g));
     updateSpecial(this, dt);
     updateTraps(this, dt);
+    tickPieces(this, dt);
+    tickWeather(this);
+    tickArrivals(this, dt);
     tickShops(this);
     talkTick(this, dt);
     for (const e of this.effects) e.t += dt;
@@ -518,6 +567,7 @@ export class Game {
       if (p.hp <= 0 && !this.over) { p.hp = 1; this.damagePlayer(1, "another player", true); }
       tickSocial(this, dt);
     }
+    tickWaypoint(this, dt);
     if (this.teleportTimer > 0) {
       this.teleportTimer -= dt;
       if (this.teleportTimer <= 0) this.teleportPlayer();
@@ -571,6 +621,7 @@ export class Game {
       rr = mutRegen(this, rr);
       if (hasStatus(p, "trogs_hand")) rr += 300;
       rr *= formRegenMult(p);
+      if (hasStatus(p, "hydrated")) rr *= HYDRATED_REGEN;
       if (this.sitting?.phase === "sit") rr *= SIT_REGEN;
       p.regenHp += rr;
       while (p.regenHp >= 100) {
@@ -581,6 +632,7 @@ export class Game {
     let mr = 7 + Math.floor(p.maxMp / 2);
     if (p.hasJewel("AMU_MANA_REGENERATION")) mr += 40;
     mr = mutMPRegen(p, mr);
+    if (hasStatus(p, "hydrated")) mr *= HYDRATED_REGEN;
     if (this.sitting?.phase === "sit") mr *= SIT_REGEN;
     p.regenMp += mr;
     while (p.regenMp >= 100) {
@@ -600,11 +652,11 @@ export class Game {
   /** When you last saw an enemy, for Measured Pace. */
   private foeSeenAt = 0;
 
-  /** Measured Pace: with no enemy in sight for 5 seconds, a stack a second up to 20, each 1% faster on your feet. Seeing one ends it. */
+  /** Measured Pace: with no enemy in sight for 5 seconds, stacks build over 20 seconds up to 40, each 1% faster on your feet. Seeing one ends it. */
   measurePace(): void {
     const p = this.player;
     if (this.time < this.foeSeenAt || this.level.monsters.some((m) => this.seen.has(m.uid) && hostileTo(p, m) && m.alive() && !m.isFirewood())) this.foeSeenAt = this.time;
-    const stacks = Math.max(0, Math.min(PACE_STACKS, Math.floor(this.time - this.foeSeenAt - PACE_AFTER) + 1));
+    const stacks = Math.max(0, Math.min(PACE_STACKS, Math.ceil(((this.time - this.foeSeenAt - PACE_AFTER) * PACE_STACKS) / PACE_BUILD)));
     if (stacks > 0) p.status.set("measured_pace", stacks);
     else p.status.delete("measured_pace");
   }
@@ -789,7 +841,7 @@ export class Game {
       let moved = false;
       const tx0 = Math.floor(p.px), ty0 = Math.floor(p.py);
       for (let ty = ty0 - 1; ty <= ty0 + 1; ty++) for (let tx = tx0 - 1; tx <= tx0 + 1; tx++) {
-        if (!this.playerBlockedBy(l.get(tx, ty)) && !this.trapBlocks(tx, ty)) continue;
+        if (!this.playerBlockedBy(l.get(tx, ty))) continue;
         const cx = Math.max(tx, Math.min(p.px, tx + 1));
         const cy = Math.max(ty, Math.min(p.py, ty + 1));
         const dx = p.px - cx, dy = p.py - cy;
@@ -811,17 +863,6 @@ export class Game {
       }
     }
     return undefined;
-  }
-
-  /** A known trap cell the player hasn't chosen to enter acts like a wall (shafts and pressure plates don't). */
-  trapBlocks(x: number, y: number): boolean {
-    const l = this.level;
-    const t = trapAt(l, x, y);
-    if (!t || t.type === "shaft" || t.type === "plate" || (t.dormant ?? 0) > 0) return false;
-    const i = l.idx(x, y);
-    if (i === this.trapOk || !l.explored[i]) return false;
-    const p = this.player;
-    return !(tileX(p) === x && tileY(p) === y);
   }
 
   /** Move the player by an input vector (tile units/sec direction, already normalised). */
@@ -851,14 +892,7 @@ export class Game {
       const tx = Math.floor(p.px + ix * ahead), ty = Math.floor(p.py + iy * ahead);
       const f = l.get(tx, ty);
       if (f === F.DOOR || f === F.RUNED_DOOR) this.openDoor(tx, ty);
-      // Known traps hold you back; keep walking into one for a moment to step on it deliberately.
-      if (f === F.TRAP && this.trapBlocks(tx, ty)) {
-        const t = trapAt(l, tx, ty)!;
-        if (this.trapPushT === 0) this.msg(`There is a ${trapName(t)} here. Keep walking to step onto it.`, "yellow");
-        this.trapPushT += dt;
-        if (this.trapPushT > 0.6) this.allowTrap(l.idx(tx, ty));
-      } else this.trapPushT = 0;
-    } else this.trapPushT = 0;
+    }
     // Sub-step so fast movement can't tunnel through corners.
     const steps = Math.max(1, Math.ceil(speed / 0.1));
     for (let i = 0; i < steps; i++) {
@@ -874,21 +908,13 @@ export class Game {
     this.stepped();
   }
 
-  /** Step onto this trap when you next walk into it. */
-  allowTrap(cell: number): void { this.trapOk = cell; }
-
   /** What happens on entering a new cell. */
   protected stepped(): void {
     const p = this.player, l = this.level, cell = l.idx(tileX(p), tileY(p));
     if (cell !== this.lastTrapCell) {
       if (this.lastTrapCell >= 0) religionOnStep(this, this.lastTrapCell % l.w, Math.floor(this.lastTrapCell / l.w), tileX(p), tileY(p));
       this.lastTrapCell = cell;
-      if (cell !== this.trapOk) this.trapOk = -1;
-      if (l.traps.has(cell)) {
-        this.trapPushT = 0;
-        this.trapOk = -1;
-        triggerTrap(this, p, tileX(p), tileY(p));
-      }
+      if (l.traps.has(cell)) triggerTrap(this, p, tileX(p), tileY(p));
     }
   }
 
@@ -987,6 +1013,9 @@ export class Game {
     return true;
   }
 
+  /** Mercenaries you have hired, with you on this floor. */
+  hired(): Hired[] { return hiredOf(this); }
+
   pickUp(): void {
     const p = this.player;
     const here = this.level.itemsAt(tileX(p), tileY(p));
@@ -1022,14 +1051,21 @@ export class Game {
     const shop = shopInReach(this);
     if (shop?.open) { this.enterShop(shop.x, shop.y); return; }
     if (shop) { this.msg("This shop is closed.", "darkgrey"); return; }
-    if (f === F.FOUNTAIN) { this.msg("You drink from the fountain. It's water.", "lightblue"); return; }
     // look at adjacent features in front
     const fx = Math.floor(p.px + this.aimX * 0.9), fy = Math.floor(p.py + this.aimY * 0.9);
     const ff = this.level.get(fx, fy);
     if (ff === F.ALTAR) { this.kneelAt(fx, fy); return; }
     if (ff === F.DOOR || ff === F.RUNED_DOOR) { this.openDoor(fx, fy); return; }
     if (ff === F.OPEN_DOOR) { this.closeDoorNear(); return; }
-    if (ff === F.FOUNTAIN || ff === F.STATUE || ff === F.GRATE) {
+    const lever = leverInReach(this);
+    if (lever) { pullLever(this, lever[0], lever[1]); return; }
+    const piece = pieceInReach(this);
+    if (piece) { usePiece(this, piece); return; }
+    const gate = waypointNear(this);
+    if (gate) { touchWaypoint(this, gate[0], gate[1]); return; }
+    const well = fountainNear(this);
+    if (well) { drinkFountain(this, well[0], well[1]); return; }
+    if (ff === F.STATUE || ff === F.GRATE) {
       this.msg(`You see ${featProps(ff).name.replace(/^(?!an? )/, "a ")}.`, "lightgrey");
       return;
     }
@@ -1245,6 +1281,7 @@ export class Game {
         hitProp(this, id, (pr.x - p.px) / d, (pr.y - p.py) / d, "melee", p.attackCooldown > 1 ? 2 : 1);
       }
     }
+    if (!target && struck(this, reach)) return;
     if (!target) {
       const chest = chestInReach(this);
       if (chest) openChest(this, chest);
@@ -1617,6 +1654,7 @@ export class Game {
     p.mp -= before - eff;
     dmg = filterPlayerDamage(this, mutFilterDamage(this, eff));
     p.hp -= dmg;
+    if (dmg > 0) this.lastHurt = this.time;
     if (this.world.shared && dmg > 0) {
       this.lastFight = this.time;
       if (this.sitting) standUp(this, "You are hurt and scramble to your feet!");
@@ -1732,6 +1770,7 @@ export class Game {
   /** Within `sure` tiles nobody sleeps through it. */
   noise(x: number, y: number, radius: number, sure = -1): void {
     if (radius <= 0) return;
+    if (this.level.puzzles) noiseHeard(this, x, y, radius);
     for (const m of this.level.monsters) {
       const d = Math.max(Math.abs(m.tx - x), Math.abs(m.ty - y));
       if (d > radius) continue;
@@ -2107,11 +2146,13 @@ export class Game {
         const f = l.get(cx, cy);
         if (pr.flavour === "BEAM_DIGGING") {
           // The tunnel is already open (see dig.ts): throw up dust where the wall was.
-          if (pr.dug?.delete(l.idx(cx, cy))) this.effectBurst(cx + 0.5, cy + 0.5, 0x8a6a45, 0.6, "BEAM_FRAG");
+          if (pr.dug?.delete(l.idx(cx, cy))) crumble(this, cx, cy, l.wallFeat);
           if (pr.range <= 0) pr.dead = true;
           continue;
         }
-        if (isSolid(f) && f !== F.DEEP_WATER && f !== F.LAVA && f !== F.STATUE && f !== F.FOUNTAIN && f !== F.DRY_FOUNTAIN && f !== F.SHOP && f !== F.ABANDONED_SHOP || f === F.DOOR) {
+        // A bell or a lever it flies into rings or is pulled.
+        if (l.pieces && (cx !== Math.floor(ox) || cy !== Math.floor(oy)) && pr.team === "player" && shotInto(this, cx, cy)) { this.projectileEnd(pr, ox, oy); break; }
+        if (isSolid(f) && f !== F.DEEP_WATER && f !== F.LAVA && f !== F.STATUE && f !== F.FOUNTAIN && f !== F.BLESSED_FOUNTAIN && f !== F.DRY_FOUNTAIN && f !== F.SHOP && f !== F.ABANDONED_SHOP || f === F.DOOR) {
           this.projectileEnd(pr, ox, oy);
           break;
         }

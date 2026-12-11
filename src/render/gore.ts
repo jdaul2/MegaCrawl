@@ -53,7 +53,7 @@ function innardsOf(m: Monster): Innards {
     return solid(own);
   }
   if (/haunted armour|undying armoury/.test(n)) return make({ cols: [0x9098a4, 0xc0c8d4], hard: true, shatters: true, chunks: [{ shape: "scrap", cols: [0x8c94a0, 0xb0b8c4, 0x5c6068] }] });
-  if (is("plant")) return make({ cols: [0x4c7a24, 0x6c9c34, 0x305018], chunks: [{ shape: "scrap", cols: [0x4c8a28, 0x2f5c1c] }, { shape: "bone", cols: [0x6a4a28, 0x54391e] }] });
+  if (is("plant")) return make({ cols: [0x4c7a24, 0x6c9c34, 0x305018], chunks: [{ shape: "scrap", cols: [0x4c8a28, 0x2f5c1c] }, { shape: "scrap", cols: [0x6a4a28, 0x54391e] }] });
   if (d.glyph === "J" || d.shape === "blob" || /ooze|slime|slymdra/.test(n)) return make({ cols: shades(own), wet: true, shatters: true, chunks: [{ shape: "meat", cols: shades(own) }] });
   if (/skelet|skull|bone|lich$|halazid|Murray|ancient champion|antique champion/.test(n)) return make({ cols: BONE, shatters: true, chunks: [{ shape: "bone", cols: BONE }, { shape: "chip", cols: BONE }] });
   if (/mummy|Khufu|Menkaure/.test(n)) return make({ cols: [0xb8a478, 0x8c7a54], chunks: [{ shape: "scrap", cols: [0xc8b488, 0xa08c60] }, { shape: "bone", cols: BONE }] });

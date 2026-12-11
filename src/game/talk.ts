@@ -8,6 +8,8 @@ import { type Mood, feelingOf } from "../net/mood";
 import { type Actor, friendly, hasStatus, hostileTo, isMerc } from "./actor";
 import type { Game } from "./game";
 import { incantation, powersOf } from "./incant";
+import { wordsHeard } from "./setpieces";
+import { mysteryWords } from "./mysteries";
 import { giveOrders } from "./orders";
 import { isKeeper, shopOf } from "./keepers";
 import { itemPrice, shopItemName } from "./shops";
@@ -15,6 +17,7 @@ import { EPITHETS, MATE_TOPICS, RULES, type Register, type Rule, SYLLABLES, type
 import type { Monster } from "./monster";
 import type { Player } from "./player";
 import { rand, random2, randomRange } from "../rng";
+import { skyOver } from "../render/themes";
 import { cap } from "./combat";
 import { type Actor as VoiceActor, BODY, SPOKEN, actorFor, clipKey, clipOf, dialect, partOf, ways } from "./voiced";
 
@@ -45,6 +48,10 @@ export interface Ctx {
   enemies: number;
   /** Their own shop is of this sort. */
   sells: string;
+  /** What there is on this floor to have heard of: unsolved puzzles, scenes, pieces of mysteries. */
+  here: Set<string>;
+  /** The weather blowing in, if any. */
+  weather: string;
   has(s: string): boolean; foeHas(s: string): boolean;
 }
 
@@ -62,13 +69,15 @@ interface Stage {
   rest: number;
   used: string[];
   dead: { name: string; kind: string; team: string }[];
+  /** When somebody last passed on a rumour, or spoke of the weather. */
+  rumoured: number; aired: number; mooned: number;
 }
 interface Memory { last: number; greeted?: number; met: boolean; fled: boolean; worst: number; /** Has spoken of its end, or had the chance to. */ grave?: boolean }
 
 const stages = new WeakMap<Level, Stage>(), memories = new WeakMap<Monster, Memory>();
 const stageOf = (l: Level): Stage => {
   let s = stages.get(l);
-  if (!s) stages.set(l, s = { t: 0, check: 0, busy: 0, rank: 0, next: 4, mates: -99, later: [], used: [], dead: [], rest: 2 });
+  if (!s) stages.set(l, s = { t: 0, check: 0, busy: 0, rank: 0, next: 4, mates: -99, later: [], used: [], dead: [], rest: 2, rumoured: -99, aired: -99, mooned: -99 });
   return s;
 };
 const memoryOf = (m: Monster): Memory => {
@@ -84,7 +93,7 @@ const EARSHOT = 13;
 /** What interrupts what, and how likely it is to be said at all. */
 const WEIGHT: Partial<Record<Situation, [number, number]>> = {
   notice: [3, 0.85], again: [3, 0.8], gloat: [2, 0.4], hurt: [2, 0.5], dying: [4, 1], flee: [3, 0.8], beg: [2, 1], lastwords: [4, 1], avenge: [4, 0.85], shaken: [4, 0.9], triumph: [5, 1], noise: [4, 1], racket: [4, 1], missed: [1, 0.12], lost: [2, 0.6],
-  mercHail: [3, 0.95], mercIdle: [1, 0.7],
+  mercHail: [3, 0.95], mercIdle: [1, 0.7], seeRead: [2, 0.45], seeDrink: [2, 0.45], allySeeRead: [1, 0.3], allySeeDrink: [1, 0.3], rumor: [1, 1], weather: [1, 1], moon: [1, 1],
   allyWorry: [4, 1], allyHurt: [3, 0.6], allyCheer: [2, 0.35], allyMourn: [4, 0.9], allyFight: [2, 0.5],
   mateThanks: [2, 1], mateBuy: [2, 1], matePray: [3, 1], mateKneel: [2, 0.8], mateChest: [2, 0.8], mateGear: [1, 0.4], mateDrink: [1, 0.8],
 };
@@ -164,7 +173,16 @@ function context(g: Game, m: Monster): Ctx {
     much: p.xl >= m.def.hd + 6, kin: KIN[p.species.id] === kind, bare: !p.equip.weapon, caster: p.spells.length >= 4, weapon: weaponName(p.equip.weapon), mine: weaponName(m.inv.weapon),
     god: p.god ?? "", runes: p.runes.length, place: l.branch, depth: g.depthLevel(), fled: memoryOf(m).fled, woken: g.time - (m.marks.get("woke_t") ?? -99) < 3,
     enemies: g.visibleHostiles().length, sells: shopOf(l, m)?.type ?? "", has: (s) => hasStatus(m, s), foeHas: (s) => hasStatus(p, s),
+    here: hereOf(l), weather: l.weather && l.weather.until > g.time ? l.weather.kind : "",
   };
+}
+
+/** What could be talked of on a floor. */
+function hereOf(l: Game["level"]): Set<string> {
+  const s = new Set<string>(l.scenes ?? []);
+  for (const pz of l.puzzles ?? []) if (!pz.done) s.add(pz.kind);
+  for (const pc of l.pieces ?? []) s.add(pc.kind);
+  return s;
 }
 
 const NUMBERS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
@@ -506,6 +524,45 @@ export function talkTick(g: Game, dt: number): void {
   v.world.run(v, () => idle(v, st, m, near));
 }
 
+/** Now and then somebody passes on what they've heard; each floor has only so much to tell, and they don't go on about it. */
+function rumour(v: Game, st: Stage, m: Monster, chance: number): boolean {
+  if (rand() >= chance || st.t - st.rumoured < 40) return false;
+  if (!talkOn(v, m, "rumor")) return false;
+  st.rumoured = st.t;
+  return true;
+}
+
+/** Weather blowing in: somebody who can see it may say so, once in a while. At night, the moon. */
+function aired(v: Game, st: Stage, m: Monster): boolean {
+  return weathered(v, st, m) || mooned(v, st, m);
+}
+
+/** The moon with a face, outside: now and then somebody says what they make of it. */
+function mooned(v: Game, st: Stage, m: Monster): boolean {
+  if (st.t - st.mooned < 150 || rand() > 0.2 || !skyOver(v.level.branch, v.level.depth)?.moonFace) return false;
+  if (!talkOn(v, m, "moon")) return false;
+  st.mooned = st.t;
+  return true;
+}
+
+function weathered(v: Game, st: Stage, m: Monster): boolean {
+  const w = v.level.weather;
+  if (!w?.kind || w.until <= v.time || st.t - st.aired < 120 || rand() > 0.25) return false;
+  if (!talkOn(v, m, "weather")) return false;
+  st.aired = st.t;
+  return true;
+}
+
+/** Somebody reads a scroll or drinks a potion: the nearest who sees it may say something, enemies first. */
+export function talkSeeUse(g: Game, what: "read" | "drink"): void {
+  const p = g.player, l = g.level;
+  const sees = (m: Monster) => able(m) && m.state !== "asleep" && apart(m, p) < 9 && l.los(m.tx, m.ty, Math.floor(p.px), Math.floor(p.py));
+  const foes = l.monsters.filter((m) => hostileTo(p, m) && !isKeeper(m) && sees(m) && m.foeUid === p.uid).sort((a, b) => apart(a, p) - apart(b, p));
+  if (foes.length) { talkOn(g, foes[0], what === "read" ? "seeRead" : "seeDrink"); return; }
+  const pals = l.monsters.filter((m) => friendly(p, m) && !m.avatarOf && sees(m) && apart(m, p) < 6).sort((a, b) => apart(a, p) - apart(b, p));
+  if (pals.length) talkOn(g, pals[0], what === "read" ? "allySeeRead" : "allySeeDrink");
+}
+
 /** Nothing in particular has happened, but they may have something to say. */
 function idle(v: Game, st: Stage, m: Monster, near: Monster[]): void {
   const p = v.player, d = apart(p, m), say = (on: Situation, chance: number) => { if (rand() < chance && !talkOn(v, m, on)) st.next = st.t + 1; };
@@ -513,19 +570,19 @@ function idle(v: Game, st: Stage, m: Monster, near: Monster[]): void {
   if (shopOf(v.level, m)) {
     const x = memoryOf(m);
     if (d < 5 && v.canSee(m)) {
-      if (st.t - (x.greeted ?? -999) > 150) { if (talkOn(v, m, "shopGreet")) x.greeted = st.t; } else say("shopHawk", 0.25);
+      if (st.t - (x.greeted ?? -999) > 150) { if (talkOn(v, m, "shopGreet")) x.greeted = st.t; } else if (!rumour(v, st, m, 0.3)) say("shopHawk", 0.25);
       st.next = Math.max(st.next, st.t + 2);
     }
     return;
   }
   if (m.avatarOf) {
     if (v.visibleHostiles().length) say("allyFight", 0.15);
-    else { if (d < 8) say("allyIdle", 0.05); st.next = Math.max(st.next, st.t + 5); }
+    else { if (d < 8 && !aired(v, st, m) && !rumour(v, st, m, 0.015)) say("allyIdle", 0.05); st.next = Math.max(st.next, st.t + 5); }
     return;
   }
   if (friendly(p, m)) {
     if (v.visibleHostiles().length) say("allyFight", 0.4);
-    else if (d < 6) { say("allyIdle", 0.12); st.next = Math.max(st.next, st.t + 4); }
+    else if (d < 6) { if (!aired(v, st, m) && !rumour(v, st, m, 0.04)) say("allyIdle", 0.12); st.next = Math.max(st.next, st.t + 4); }
     return;
   }
   if (!hostileTo(p, m)) return;
@@ -535,7 +592,7 @@ function idle(v: Game, st: Stage, m: Monster, near: Monster[]): void {
   else if (calm(m)) {
     const pal = near.find((o) => o !== m && calm(o) && ownName(o) !== ownName(m) && apart(o, m) < 4.5 && v.level.los(o.tx, o.ty, m.tx, m.ty));
     if (pal) converse(v, m, pal);
-    else if (d < 9) { say("mutter", 0.12); st.next = Math.max(st.next, st.t + 3); }
+    else if (d < 9) { if (!rumour(v, st, m, 0.03)) say("mutter", 0.12); st.next = Math.max(st.next, st.t + 3); }
   }
 }
 
@@ -560,6 +617,7 @@ const AT_SHOP: Record<string, Situation> = { reWhere: "allyReWhere", reWho: "sho
 export function talkTo(g: Game, text: string): void {
   const p = g.player, l = g.level, st = stageOf(l), low = text.toLowerCase().replace(/[‘’]/g, "'");
   if (hasStatus(p, "silenced") || g.over || incantation(text, powersOf(p), false)) return;
+  if (wordsHeard(g, text) || mysteryWords(g, text)) return;
   // An order: the bot says it will, if it says anything.
   const told = giveOrders(g, text);
   if (told !== undefined) {

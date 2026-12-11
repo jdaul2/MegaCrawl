@@ -113,6 +113,7 @@ export class Member {
     };
     g.hooks.openShop = (shop) => { this.view!.shop = shop; this.after.push({ m: "shop", shop }); };
     g.hooks.openAltar = (god) => this.after.push({ m: "altar", god });
+    g.hooks.openWaypoints = () => this.after.push({ m: "waypoints" });
   }
 
   /** A new page shows the game: tell it everything. */

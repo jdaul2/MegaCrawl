@@ -1,5 +1,9 @@
 import { isKeeper, shopInReach } from "../game/keepers";
-import { isMerc, mercInReach } from "../game/mercs";
+import { type Hired, isMerc, mercInReach } from "../game/mercs";
+import { leverInReach, pulled } from "../game/secrets";
+import { pieceInReach, piecePrompt } from "../game/setpieces";
+import { fountainNear } from "../game/fountains";
+import { WAYPOINT_SECS, waypointName, waypointNear, wokenWaypoints } from "../game/waypoints";
 import { TRAP_HELP, trapAt, trapName } from "../game/traps";
 import { GXM, GYM, colourOf } from "../constants";
 import { DATA } from "../data";
@@ -8,7 +12,7 @@ import { placeName } from "../dungeon/population";
 import { SKILLS, hasStatus, hostileTo, tileX, tileY } from "../game/actor";
 import { chestInReach, chestName } from "../game/chests";
 import { act } from "../game/commands";
-import type { Game } from "../game/game";
+import type { Game, MenuShown } from "../game/game";
 import { ID, type Item, itemDescription, itemGlyph, itemName, skillName } from "../game/items";
 import { acquirementOffer } from "../game/acquire";
 import { type ReadResult, equipSlotsFor, isUsable } from "../game/itemuse";
@@ -17,6 +21,7 @@ import { EQUIP_SLOTS, expNeeded } from "../game/player";
 import { type InventoryHost, bindInventory, renderInventory } from "./inventory";
 import { abilityIcon, itemIcon, spellIcon, tileUrl } from "./tiles";
 import { DRAG } from "./dnd";
+import { itemColour } from "./itemcolour";
 import { abilityInfo, spellInfo } from "./info";
 import { playerAbilities } from "../game/abilities";
 import { syncActionBar } from "../game/actionbar";
@@ -24,6 +29,7 @@ import { type Shop, itemPrice, shopIdentifies, shopItemName } from "../game/shop
 import { spellFailure, spellPower } from "../game/spells";
 import { ABILITIES } from "../game/abilities";
 import { GOD_BY_NAME, altarGod, cantJoin, godDef, pietyDescription, pietyStars, xomMood } from "../game/religion";
+import { MODE_NAMES, PERIOD_NAMES } from "../game/world";
 import { mutLevel, mutationLines } from "../game/mutations";
 import { CURSES } from "../game/curses";
 import { SACRIFICES } from "../game/religion_ext";
@@ -38,6 +44,9 @@ const CSS: Record<string, string> = {
   lightcyan: "#90ffff", cyan: "#40c0c0", magenta: "#d050d0", lightmagenta: "#ff80ff", orange: "#ff9a40", brown: "#b07a30",
 };
 
+/** 1st, 2nd, 3rd, 4th... */
+const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
 function esc(s: string): string {
   return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 }
@@ -46,7 +55,7 @@ const STATUS_LABELS: Record<string, [string, string]> = {
   afterlife: ["Afterlife", "#c0e0ff"], hasted: ["Fast", "#80c0ff"], slowed: ["Slow", "#ff6060"], might: ["Might", "#ffff60"], berserk: ["Berserk", "#ff4040"],
   invisible: ["Invis", "#a0a0ff"], confused: ["Conf", "#ff60ff"], paralysed: ["Para", "#ff4040"], poison: ["Pois", "#60ff60"],
   brilliance: ["Brill", "#80ffff"], agility: ["Agi", "#80ffff"], resistance: ["Resist", "#80ffff"], flying: ["Fly", "#80ffff"],
-  measured_pace: ["Pace", "#c8ff90"],
+  measured_pace: ["Pace", "#c8ff90"], hydrated: ["Hydrated", "#60b8ff"],
   ozocubu: ["Ice Armour", "#a0e0ff"], swift: ["Swift", "#80c0ff"], corroded: ["Corr", "#ffff40"], weak: ["Weak", "#ff8040"],
   lignified: ["Tree", "#40c040"], exhausted: ["Exh", "#ff8040"], vulnerable: ["-Will", "#ff60ff"], silenced: ["Sil", "#c0c0c0"],
   protected: ["Prot", "#c0c0ff"], deflect: ["DMsl", "#c0c0ff"], netted: ["Net", "#ff8040"], fogged: ["Fog", "#c0c0c0"],
@@ -70,7 +79,7 @@ const STATUS_LABELS: Record<string, [string, string]> = {
 
 /** Icons for statuses: Crawl's spell ("spell:"), ability/invocation ("abil:") or potion ("item:") tiles. */
 const STATUS_ICONS: Record<string, string> = {
-  acrobat: "tile:gui/gui_mutations_acrobatic.png", measured_pace: "tile:gui/gui_startup_dungeon_sprint.png",
+  acrobat: "tile:gui/gui_mutations_acrobatic.png", measured_pace: "tile:gui/gui_startup_dungeon_sprint.png", hydrated: "tile:dngn/decor/blue_fountain.png",
   afterlife: "spell:DEATHS_DOOR", hasted: "item:POT_HASTE", slowed: "spell:SLOW", might: "item:POT_MIGHT", berserk: "item:POT_BERSERK_RAGE", invisible: "item:POT_INVISIBILITY",
   confused: "spell:CONFUSE", paralysed: "spell:PARALYSE", poison: "spell:VENOM_BOLT", brilliance: "item:POT_BRILLIANCE", agility: "spell:GAVOTTE",
   resistance: "item:POT_RESISTANCE", flying: "item:POT_ENLIGHTENMENT", enlightened: "item:POT_ENLIGHTENMENT", ozocubu: "spell:OZOCUBUS_ARMOUR",
@@ -91,6 +100,7 @@ const STATUS_ICONS: Record<string, string> = {
 
 /** Full names and effects, shown when hovering a buff or debuff icon. */
 const STATUS_INFO: Record<string, [string, string]> = {
+  hydrated: ["Hydrated", "You drank from a fountain: your health and magic come back 30% faster."],
   afterlife: ["Afterlife", "You have just died: you are invisible, and move, attack and cast half again as fast. It ends when you attack an enemy or reach floor 4."],
   hasted: ["Hasted", "You move, attack and cast half again as fast."],
   slowed: ["Slowed", "You move, attack and cast more slowly."],
@@ -107,7 +117,7 @@ const STATUS_INFO: Record<string, [string, string]> = {
   enlightened: ["Enlightened", "You float, and see invisible things."],
   ozocubu: ["Ozocubu's Armour", "Icy armour boosts your AC; it shatters when you move."],
   swift: ["Swift", "You move faster. You'll be sluggish when it ends."],
-  measured_pace: ["Measured Pace", "With no enemy in sight, you walk a little faster: 1% for each stack, a stack a second, up to 20%. It ends when you see an enemy."],
+  measured_pace: ["Measured Pace", "With no enemy in sight, you walk a little faster: 1% for each stack, building over 20 seconds, up to 40%. It ends when you see an enemy."],
   corroded: ["Corroded", "Your armour is weakened: -4 AC."],
   weak: ["Weakened", "Your melee attacks deal a third less damage."],
   lignified: ["Lignified", "You're a tree: you take half damage and are armoured, but can't move."],
@@ -196,7 +206,7 @@ function statusIconUrls(k: string): string[] {
 function fmtTime(sec: number): string {
   if (sec >= 99.5 * 60) return "";
   if (sec >= 60) return `${Math.round(sec / 60)}m`;
-  return sec >= 10 ? `${Math.round(sec)}` : sec >= 1 ? `${Math.ceil(sec)}` : sec.toFixed(1);
+  return `${Math.ceil(sec)}`;
 }
 
 export class Hud {
@@ -233,7 +243,7 @@ export class Hud {
   /** Brief toast near the lower centre of the screen; several stack and fade out on their own. */
   private showPickup(it: Item): void {
     const box = this.el("pickups");
-    const col = it.cls === "gold" ? "#ffd700" : it.cls === "rune" ? "#ff80ff" : it.art ? (it.art.unrand ? "#ffd060" : "#80e0ff") : "#e8e8e8";
+    const col = itemColour(it, this.game.player, { inPack: false });
     const text = it.cls === "gold" ? `+${it.quantity} gold` : itemName(it) + (it.art ? " (artefact)" : "");
     const icons = itemIcon(it);
     const div = document.createElement("div");
@@ -276,6 +286,7 @@ export class Hud {
     const g = this.game, net = g instanceof NetGame ? g : undefined, to = (uid: number) => net?.mates.find((m) => m.uid === uid)?.name ?? "an ally";
     const c = g.casting ? { ...g.casting, what: DATA.spells[g.casting.id].name }
       : g.recall ? { ...g.recall, colour: 0x6080ff, what: `Teleporting to ${to(g.recall.to)}` }
+      : g.waypointCast ? { ...g.waypointCast, colour: 0x60d0ff, what: `Travelling to ${waypointName(g.waypointCast.key)}` }
       : net?.incoming ? { ...net.incoming, colour: 0x6080ff, what: `${to(net.incoming.from)} is coming: keep still` } : undefined;
     const el = this.el("castbar");
     el.classList.toggle("hidden", !c);
@@ -300,6 +311,7 @@ export class Hud {
     if (g.timeScale > 1) statuses.push(`<span style="color:#80ff80">Resting</span>`);
     if (g.sitting) statuses.push(`<span style="color:#80ff80">${g.sitting.phase === "down" ? "Sitting down" : g.sitting.phase === "sit" ? "Resting (helpless if attacked)" : "Getting up"}</span>`);
     if (g instanceof NetGame) this.updateParty(g);
+    else { const bars = hiredBars(g.hired()); if (this.el("party").innerHTML !== bars) this.el("party").innerHTML = bars; }
     if (g.level.branch === "BRANCH_CRUCIBLE" && p.faith.crucibleDebt > 0) statuses.push(`<span style="color:#ff4020">Debt ${p.faith.crucibleDebt}</span>`);
     if (p.faith.duel) statuses.push(`<span style="color:#ffa040">Duel ${Math.max(0, Math.ceil(p.faith.duel.until - g.time))}s</span>`);
     this.el("statuses").innerHTML = statuses.join("");
@@ -309,7 +321,7 @@ export class Hud {
       ${this.bar(p.mp, p.maxMp, "#3050d0", `MP ${p.mp}/${p.maxMp}`)}
       ${this.bar(p.xpProgress(), 1, "#806020", `XL ${p.xl}  (${Math.floor(p.xpProgress() * 100)}% to next)`)}
       <div>AC <b>${p.armourClass()}</b>  EV <b>${p.evasion()}</b>  SH <b>${p.shield()}</b>   Str <b>${p.str()}</b> Int <b>${p.int()}</b> Dex <b>${p.dex()}</b></div>
-      <div>Wp: <span style="color:#fff">${w ? esc(itemName(w)) : "Unarmed"}</span></div>
+      <div>Wp: <span style="color:${w ? itemColour(w, p, { inPack: false }) : "#fff"}">${w ? esc(itemName(w)) : "Unarmed"}</span></div>
       <div>Gold ${p.gold}  Runes ${p.runes.length}${p.hasOrb ? '  <span style="color:#ffd700">ORB</span>' : ""}  Time ${Math.floor(g.time)}s</div>
       ${p.god ? `<div>God: <span style="color:${godDef(p.god)?.colour ?? "#fff"}">${esc(p.god)}</span> ${p.god === "Xom" ? `<span class="muted">(${xomMood(p.faith.piety)})</span>` : `<span style="color:#ffd060;letter-spacing:1px">${pietyStars(p)}</span>`}</div>` : ""}`;
     this.el("place").textContent = `${DATA.branches[g.level.branch]?.longName ?? ""} — ${placeName(g.level.branch, g.level.depth)}`;
@@ -324,13 +336,14 @@ export class Hud {
   /** The health of those who are with you: your group, or in public your party and whoever is on the same floor. */
   private updateParty(g: NetGame): void {
     const me = g.player.uid, pvp = !!g.world.rules?.pvp;
-    const who = g.mates.filter((m) => m.uid !== me && m.ally && (g.world.rules?.mode !== "pve" || m.level === g.level.key)).slice(0, 8);
+    const who = g.mates.filter((m) => m.uid !== me && m.ally && (!["pve", "hcpve"].includes(g.world.rules?.mode ?? "") || m.level === g.level.key)).slice(0, 8);
     const c = g.convoy, leader = c && g.mates.find((m) => m.uid === c.leader)?.name;
     const way = !c ? "" : c.going ? `<div class="convoy">${g.held ? `Waiting for ${esc(g.held)}.` : `Travelling with ${c.leader === me ? "you in front" : esc(leader ?? "")}.`} Move to stop.</div>`
       : c.ready.includes(me) ? `<div class="convoy">Waiting for the others to agree to ${c.goal === "explore" ? "explore" : "travel"}...</div>`
       : `<div class="convoy ask">${esc(leader ?? "")} wants to ${c.goal === "explore" ? "explore" : `go to the stairs ${c.goal}`}. ${c.goal === "explore" ? "Shift" : c.goal === "down" ? "&gt;" : "&lt;"} to agree.</div>`;
     this.el("party").innerHTML = who.map((m) => `<div class="mate${m.over ? " dead" : ""}"><span>${esc(m.name)} <i>${m.xl}</i>${m.away ? " (away)" : m.over ? " (dead)" : m.sitting ? " (resting)" : m.level !== g.level.key ? ` (${esc(m.place)})` : ""}</span>`
       + `<div class="hp"><div style="width:${Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100))}%"></div></div></div>`).join("")
+      + hiredBars(g.hired())
       + (pvp && g.invites.size ? `<div class="convoy ask">${esc([...g.invites].map((u) => g.mates.find((m) => m.uid === u)?.name ?? "Somebody").join(", "))} invites you to a party (P)</div>` : "") + way;
   }
 
@@ -368,7 +381,7 @@ export class Hud {
       }
       const gone = timed && max > 0 ? Math.max(0, Math.min(1, 1 - v / max)) : 0;
       e.sweep.style.background = gone > 0 ? `conic-gradient(rgba(0,0,0,0.68) 0turn ${gone}turn, transparent ${gone}turn 1turn)` : "";
-      e.time.textContent = timed ? fmtTime(v) : k === "measured_pace" ? String(v) : String(Math.max(1, Math.round(v / 4)));
+      e.time.textContent = timed ? fmtTime(v) : k === "measured_pace" ? String(Math.round(v)) : String(Math.max(1, Math.round(v / 4)));
       e.root.classList.toggle("expiring", timed && v < 3 && max >= 6);
     }
     if (this.buffHover) this.showBuffTip();
@@ -389,7 +402,7 @@ export class Hud {
     if (!k || !e) { tip.classList.add("hidden"); return; }
     const v = this.game.player.status.get(k) ?? 0;
     const info = STATUS_INFO[k] ?? (k.startsWith("form_") ? [`${k.slice(5)} form`, "You've taken on another form."] : [STATUS_LABELS[k]?.[0] ?? k, ""]);
-    const left = k === "poison" ? `strength ${Math.max(1, Math.round(v / 4))}` : k === "measured_pace" ? `${v} stack${v === 1 ? "" : "s"}: +${v}% speed` : fmtTime(v) ? `${fmtTime(v)}${v < 60 ? "s" : ""} left` : "";
+    const left = k === "poison" ? `strength ${Math.max(1, Math.round(v / 4))}` : k === "measured_pace" ? `${Math.round(v)} stack${Math.round(v) === 1 ? "" : "s"}: +${Math.round(v)}% speed` : fmtTime(v) ? `${fmtTime(v)}${v < 60 ? "s" : ""} left` : "";
     const col = DEBUFFS.has(k) ? "#ff7070" : "#80ff80";
     tip.innerHTML = `${left ? `<span class="t">${left}</span>` : ""}<b style="color:${col}">${esc(info[0])}</b>${info[1] ? esc(info[1]) : ""}`;
     tip.classList.remove("hidden");
@@ -431,6 +444,12 @@ export class Hud {
     else if (!st && f === F.ALTAR) parts.push(`You are standing at an altar of ${altarGod(g.level, tileX(p), tileY(p)) ?? "no god"}. Press E to kneel.`);
     const chest = chestInReach(g);
     if (chest && !st && !items.length) parts.push(`[E] Open ${chestName(chest)}`);
+    const lever = !st && !items.length ? leverInReach(g) : undefined;
+    const piece = !st && !items.length && !lever && !chest ? pieceInReach(g) : undefined;
+    if (lever) parts.push(pulled(g.level, lever[1]) ? "The lever is down." : "[E] Pull the lever");
+    else if (piece) { const t = piecePrompt(g, piece); if (t) parts.push(t); }
+    else if (!st && !items.length && !chest && waypointNear(g)) parts.push("[E] Use the waypoint");
+    else if (!st && !items.length && !chest && fountainNear(g)) parts.push(fountainNear(g, true) ? "[E] Drink from the blessed fountain, or drop something into it" : "[E] Drink from the fountain");
     const trap = trapAt(g.level, tileX(p), tileY(p));
     if (trap?.type === "shaft") parts.push("[E / >] Jump down the shaft");
     else if (trap) parts.push(`You are standing on a ${trapName(trap)}.`);
@@ -502,6 +521,8 @@ export class Hud {
         case F.SHOP: c = "#ffd700"; break;
         case F.TRAP: c = "#c03030"; break;
         case F.STATUE: case F.FOUNTAIN: case F.GRATE: c = "#909090"; break;
+        case F.BLESSED_FOUNTAIN: c = "#ffe890"; break;
+        case F.WAYPOINT: c = "#60d0ff"; break;
         default: c = "#806a50";
       }
       ctx.fillStyle = c;
@@ -577,7 +598,15 @@ export class Hud {
 // Overlays
 // ---------------------------------------------------------------------------
 
-type OverlayKind = "inventory" | "spells" | "skills" | "character" | "help" | "gameover" | "select" | "shop" | "god" | "acquire" | "party" | "options";
+type OverlayKind = "inventory" | "spells" | "skills" | "character" | "help" | "gameover" | "select" | "shop" | "god" | "acquire" | "party" | "options" | "waypoints";
+
+/** Parts of the inventory shown by themselves, by name, so that spectators can be shown the same. */
+const BAGS: Record<string, (i: Item) => boolean> = {
+  potions: (i) => i.cls === "potion",
+  usable: (i) => i.cls === "wand" || i.cls === "misc" || i.cls === "talisman",
+};
+/** The menus spectators see too. Options, help and the party are the player's own business. */
+const SHOWN: OverlayKind[] = ["inventory", "spells", "skills", "character", "select", "shop", "god", "acquire", "waypoints"];
 
 /** What the party screen can do besides commands. */
 export interface PartyHost { following(): number; follow(uid: number): void; leave(): void; again(): void; ping(): number; muted(uid: number): boolean; mute(uid: number): void; addBot(): void; dropBot(id: string): void }
@@ -587,6 +616,11 @@ export class Overlays {
   private root = document.getElementById("overlay")!;
   private selected: Item | null = null;
   private filter: ((i: Item) => boolean) | null = null;
+  private bag = "";
+  /** Told what is on the screen whenever that changes, for spectators. */
+  onShown?: (m: MenuShown | null) => void;
+  /** Showing what somebody else has open: look, don't touch. */
+  private looking = false;
   private selectCb: ((i: Item | string | undefined) => void) | null = null;
   private selectTitle = "";
   private selectOptions: { key: string; label: string; value: Item | string }[] = [];
@@ -641,7 +675,7 @@ export class Overlays {
   refresh(): void {
     if (!this.stale || !this.kind || this.pressed || DRAG.payload || this.root.classList.contains("dragging")) return;
     this.stale = false;
-    if (["inventory", "spells", "skills", "character", "shop", "party"].includes(this.kind)) this.render();
+    if (["inventory", "spells", "skills", "character", "shop", "party", "waypoints"].includes(this.kind)) this.render();
   }
 
   shopChanged(s: Shop): void {
@@ -656,10 +690,11 @@ export class Overlays {
     return this.kind !== null;
   }
 
-  show(kind: OverlayKind, filter?: (i: Item) => boolean): void {
+  show(kind: OverlayKind, bag?: string): void {
     if (!this.kind) this.onOpen?.();
     this.kind = kind;
-    this.filter = filter ?? null;
+    this.bag = bag ?? "";
+    this.filter = (bag && BAGS[bag]) || null;
     this.selected = null;
     this.game.paused = kind !== "gameover" && !this.game.world.shared;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -678,9 +713,12 @@ export class Overlays {
     }
     this.kind = this.drawn = null;
     this.selectCb = null;
+    this.looking = false;
     this.root.classList.add("hidden");
+    this.root.classList.remove("looking");
     this.root.innerHTML = "";
     this.game.paused = false;
+    this.onShown?.(null);
     this.onClose?.();
   }
 
@@ -693,6 +731,7 @@ export class Overlays {
 
   handleKey(e: KeyboardEvent): boolean {
     if (!this.open) return false;
+    if (this.looking) return false;
     if (e.key === "Escape") {
       if (this.kind === "select" && this.selectCb) {
         const cb = this.selectCb;
@@ -790,6 +829,7 @@ export class Overlays {
     else if (k === "acquire") html = this.renderAcquire();
     else if (k === "party") html = this.renderParty();
     else if (k === "options") html = this.renderOptions();
+    else if (k === "waypoints") html = this.renderWaypoints();
     const scroll = this.drawn === k ? [".panel", ".details", ".bag-pane"].map((s) => this.root.querySelector(s)?.scrollTop ?? 0) : undefined;
     this.drawn = k;
     this.root.innerHTML = `<div class="panel${k === "inventory" ? " inv-panel" : k === "shop" || k === "god" || k === "acquire" ? " shop-panel" : ""}">${html}</div>`;
@@ -797,6 +837,53 @@ export class Overlays {
     if (k === "inventory") bindInventory(this.root, this.invHost());
     if (k === "options") bindOptions(this.root);
     scroll?.forEach((y, i) => { const el = this.root.querySelector([".panel", ".details", ".bag-pane"][i]); if (el && y) el.scrollTop = y; });
+    if (!this.looking) this.onShown?.(this.shown());
+    else this.root.querySelector(".panel")?.insertAdjacentHTML("afterbegin", `<div class="looking-at">${esc(this.game.player.playerName)} has this open</div>`);
+  }
+
+  /** What is open, as spectators are told it. */
+  private shown(): MenuShown | null {
+    const k = this.kind;
+    if (!k || !SHOWN.includes(k)) return null;
+    const m: MenuShown = { k };
+    if (k === "inventory") { if (this.bag) m.bag = this.bag; if (this.selected) m.sel = this.selected.uid; }
+    if (k === "shop" && this.shop) { m.x = this.shop.x; m.y = this.shop.y; m.sel = this.shopSel; }
+    if (k === "god") { m.god = this.godName; if (this.atAltar) m.altar = 1; }
+    if (k === "select") { m.title = this.selectTitle; m.opts = this.selectOptions.map((o) => `${o.key}) ${o.label}`); }
+    if (k === "acquire" && this.acquiring) { m.title = "Acquirement"; m.opts = this.acquiring.offer.map((i) => itemName(i, { article: true })); m.sel = this.acquiring.sel; }
+    if ((k === "spells" || k === "skills") && this.info) m.info = this.info;
+    return m;
+  }
+
+  /** Show what a player you are watching has open (or nothing). */
+  mirror(m: MenuShown | null): void {
+    if (!m) { if (this.looking) this.close(); return; }
+    if (this.kind && !this.looking) return;
+    this.looking = true;
+    this.root.classList.add("looking");
+    const p = this.game.player, k = m.k as OverlayKind;
+    this.info = m.info ?? "";
+    if (k === "shop") {
+      const s = this.game.level.shops.get(this.game.level.idx(m.x ?? 0, m.y ?? 0));
+      if (!s) return;
+      this.shop = s;
+      this.shopSel = Math.min(m.sel ?? -1, s.stock.length - 1);
+    }
+    if (k === "god") { this.godName = m.god ?? ""; this.atAltar = !!m.altar; }
+    if (k === "select" || k === "acquire") {
+      // Only the words: the choice is theirs.
+      this.selectTitle = `${m.title ?? ""}`;
+      this.selectOptions = (m.opts ?? []).map((label, i) => ({ key: "", label: i === m.sel ? `▶ ${label}` : label, value: String(i) }));
+      this.selectCb = () => {};
+    }
+    const was = this.kind;
+    this.kind = k === "acquire" ? "select" : k;
+    this.bag = m.bag ?? "";
+    this.filter = (this.bag && BAGS[this.bag]) || null;
+    this.selected = p.inventory.find((i) => i.uid === m.sel) ?? null;
+    if (!was) this.onOpen?.();
+    this.root.classList.remove("hidden");
+    this.render();
   }
 
   private bind(): void {
@@ -873,6 +960,7 @@ export class Overlays {
 
       case "follow": this.close(); this.party?.follow(who); return;
       case "recall": this.close(); act(g, { k: "recall", who }); return;
+      case "waypoint": if (arg) { this.close(); act(g, { k: "waypoint", place: arg }); } return;
       case "invite": case "accept": case "decline": act(g, { k: what, who }); break;
       case "mute": this.party?.mute(who); break;
       case "add-bot": this.party?.addBot(); break;
@@ -933,7 +1021,7 @@ export class Overlays {
       + `<div class="muted">Click a card or press its letter to inspect it, then Enter or Acquire to take it. The scroll is only used up when you do.</div><div class="acquire-cards">`;
     offer.forEach((o, i) => {
       html += `<div class="acquire-card${i === sel ? " sel" : ""}${o.art ? " art" : ""}" data-acquire="${i}"><span class="letter">${String.fromCharCode(97 + i)}</span>${icon(o)}`
-        + `<span class="acquire-cls">${o.cls === "staff" ? "magical staff" : o.cls}</span><span class="acquire-name">${esc(name(o))}</span></div>`;
+        + `<span class="acquire-cls">${o.cls === "staff" ? "magical staff" : o.cls}</span><span class="acquire-name" style="color:${itemColour(o, p, { inPack: false })}">${esc(name(o))}</span></div>`;
     });
     // What it would replace, to compare with.
     const worn = [...new Set(equipSlotsFor(it, p).map((s) => p.equip[s]).filter((x): x is Item => !!x))];
@@ -967,7 +1055,7 @@ export class Overlays {
       const price = itemPrice(it, s);
       const afford = price <= p.gold;
       html += `<div class="shop-row${i === this.shopSel ? " sel" : ""}" data-shop="${i}"><span class="letter">${String.fromCharCode(97 + i)}</span>${icon(it)}`
-        + `<span class="shop-name">${esc(shopItemName(it, s))}</span><span class="shop-price" style="color:${afford ? "#ffd700" : "#ff6060"}">${price} gp</span></div>`;
+        + `<span class="shop-name" style="color:${itemColour(it, p, { inPack: false })}">${esc(shopItemName(it, s))}</span><span class="shop-price" style="color:${afford ? "#ffd700" : "#ff6060"}">${price} gp</span></div>`;
     });
     html += `</div>`;
     const it = s.stock[this.shopSel];
@@ -1045,8 +1133,11 @@ export class Overlays {
   }
 
   private renderSelect(): string {
+    // Something to read: the words themselves, and only a way to put it away.
+    if (this.selectOptions.length === 1 && this.selectOptions[0].value === "" && this.selectTitle.length > 40)
+      return `<div class="reading">${esc(this.selectTitle)}</div><div class="actions"><button data-choose="0">Put it away (E or Esc)</button></div>`;
     return `<h2>${esc(this.selectTitle)}</h2>` + this.selectOptions.map((o, i) =>
-      `<div class="row" data-choose="${i}"><span class="letter">${esc(o.key)}</span><span>${esc(o.label)}</span></div>`).join("")
+      `<div class="row" data-choose="${i}"><span class="letter">${esc(o.key)}</span><span${typeof o.value === "string" ? "" : ` style="color:${itemColour(o.value, this.game.player)}"`}>${esc(o.label)}</span></div>`).join("")
       + `<div class="actions"><button data-act="close">Cancel (Esc)</button></div>`;
   }
 
@@ -1134,8 +1225,8 @@ export class Overlays {
     if (muts.length) html += `<h3>Mutations</h3>${muts.map((m) => `<div>${esc(m)}</div>`).join("")}`;
     html += `<h3>Resistances</h3><div>rFire ${res("fire")}  rCold ${res("cold")}  rElec ${res("elec")}  rPois ${res("poison")}  rNeg ${res("neg")}  rCorr ${res("acid")}  SInv ${p.seeInvisible() ? "+" : "."}  Fly ${g.playerFlies() ? "+" : "."}</div>`;
     html += `<h3>Equipment</h3>`;
-    for (const s of EQUIP_SLOTS) html += `<div>${s.padEnd(8, " ").replace(/ /g, "&nbsp;")}: ${p.equip[s] ? esc(itemName(p.equip[s]!)) : '<span class="muted">-</span>'}</div>`;
-    html += `<h3>Progress</h3><div>${g.hardcore ? "Hardcore" : "Normal"} Mode. Place: ${placeName(g.level.branch, g.level.depth)}. Kills: ${p.kills}. Runes: ${p.runes.join(", ") || "none"}. Gems: ${p.gems.join(", ") || "none"}.${p.hasOrb ? " You carry the Orb of Zot!" : ""}</div>`;
+    for (const s of EQUIP_SLOTS) html += `<div>${s.padEnd(8, " ").replace(/ /g, "&nbsp;")}: ${p.equip[s] ? `<span style="color:${itemColour(p.equip[s]!, p, { inPack: false })}">${esc(itemName(p.equip[s]!))}</span>` : '<span class="muted">-</span>'}</div>`;
+    html += `<h3>Progress</h3><div>${g.hardcore ? "Hardcore" : "Casual"} Mode. Place: ${placeName(g.level.branch, g.level.depth)}. Kills: ${p.kills}. Runes: ${p.runes.join(", ") || "none"}. Gems: ${p.gems.join(", ") || "none"}.${p.hasOrb ? " You carry the Orb of Zot!" : ""}</div>`;
     const visited = (g instanceof NetGame ? g.visitedPlaces : [...g.levels.keys()]).map((k) => { const [b, d] = k.split(":"); return placeName(b, Number(d)); });
     html += `<div class="muted">Visited: ${visited.join(", ")}</div>`;
     return html + `<div class="actions"><button data-act="close">Close (Esc)</button></div>`;
@@ -1147,10 +1238,10 @@ export class Overlays {
       ["WASD / Arrows", "Move"], ["Mouse", "Look (click the view to capture the mouse)"], ["Left click", "Melee attack / fire wielded launcher"],
       ["Right click", "Use the action-bar slot picked with the mouse wheel (fires the quiver if that slot is empty)"],
       ["1 - 9, 0", "Use action-bar slot (spells, abilities, potions, scrolls, wands)"], ["Mouse wheel", "Choose the action-bar slot for right click"],
-      ["F", "Fire / throw quivered missile"], ["E", "Interact: stairs, doors, pick up"], ["G or ,", "Pick up items"], ["> / <", "Take the stairs you're on, or travel to the nearest known down / up stairs (not into side branches)"],
+      ["F", "Fire / throw quivered missile"], ["E", "Interact: stairs, doors, drink from a fountain; the item whose name shows, go and pick up just that one"], ["G or ,", "Pick up items"], ["> / <", "Take the stairs you're on, or travel to the nearest known down / up stairs (not into side branches)"],
       ["Tab / I", "Inventory paper doll: drag items onto the doll / slots to equip, to the floor to drop; double-click to use"], ["Q / U", "Quick quaff / evoke"], ["Hold X", "See yourself from outside: the mouse turns the camera around you, the wheel zooms"], ["Z", "Spells & abilities (cast, use, memorise; drag rows onto the action bar)"],
       ["M", "Skills (training)"], ["C", "Character sheet"], ["^", "Your god: piety, powers and invocations (kneel at an altar with E to join a god)"], ["Alt", "Toggle large map"], net ? ["R", "Sit down to rest: you recover ten times as fast, but are helpless if attacked. Not within 5 seconds of a fight"] : ["R", "Rest (fast-forward time while no enemies are in view)"],
-      ["Shift", coop ? "Autoexplore together (tap): it starts once everybody has agreed, and all follow whoever asked first until somebody moves" : "Autoexplore (tap; rests first; stops for monsters, damage, stairs, shops, altars and items)"], ["O", "Close nearest open door"], ...(net ? [["Enter or T", "Write to everybody in the room. The name of a spell or ability you have casts it: \"Mephitic Cloud!\""], ["V (hold)", "Speak to your group, or in public to whoever is near, or say a spell's name to cast it (see the options)"], ["P", "Party: follow or teleport to others, invitations, muting, the room's code, and leaving"]] as [string, string][] : [["Enter or T", "Type the name of a spell or ability you have to cast it: \"Mephitic Cloud!\""], ["V (hold)", "Say its name aloud instead, if your browser can recognise speech (see the options)"], ["Ctrl+S", "Save (the game also autosaves on every level change, every 30 s out of combat, and when you leave the page)"]] as [string, string][]), ["N", "Mute / unmute sound"], ["- / =", "Volume down / up"],
+      ["Shift", coop ? "Autoexplore together (tap): it starts once everybody has agreed, and all follow whoever asked first until somebody moves" : "Autoexplore (tap; stops for monsters, damage, stairs, shops, altars and items)"], ["O", "Close nearest open door"], ...(net ? [["Enter or T", "Write to everybody in the room. The name of a spell or ability you have casts it: \"Mephitic Cloud!\""], ["V (hold)", "Speak to your group, or in public to whoever is near, or say a spell's name to cast it (see the options)"], ["P", "Party: follow or teleport to others, invitations, muting, the room's code, and leaving; and the mercenaries you have hired"]] as [string, string][] : [["P", "Party: the mercenaries you have hired"], ["Enter or T", "Type the name of a spell or ability you have to cast it: \"Mephitic Cloud!\""], ["V (hold)", "Say its name aloud instead, if your browser can recognise speech (see the options)"], ["Ctrl+S", "Save (the game also autosaves on every level change, every 30 s out of combat, and when you leave the page)"]] as [string, string][]), ["N", "Mute / unmute sound"], ["- / =", "Volume down / up"],
       ["Esc", "Close a menu; otherwise the options, from where you can go to the main menu"], ["F1 / H", "This help"],
     ];
     return `<h2>MegaCrawl — Help</h2>
@@ -1172,9 +1263,27 @@ ${this.game.world.rules?.pvp ? "PvP: from level 2 on players can kill each other
       <div class="actions"><button data-act="resume">Back to the game (Esc)</button>${mode && !looks ? `<button data-act="party">Party</button>` : ""}<button data-act="help">Help</button><button data-act="main">Main menu</button></div>`;
   }
 
+  private renderWaypoints(): string {
+    const g = this.game, p = g.player, here = g.level.key, list = wokenWaypoints(p);
+    const orb = p.hasOrb ? "The Orb of Zot holds you here" : "";
+    const rows = list.map((w) => `<tr><td style="color:#80d8ff">${esc(w.name)}</td><td class="muted">Floor ${w.depth}</td><td>${w.key === here
+      ? '<span class="muted">you are here</span>'
+      : `<button data-act="waypoint" data-arg="${esc(w.key)}"${orb ? ` disabled title="${orb}"` : ""}>Go Here</button>`}</td></tr>`).join("");
+    return `<h2>Waypoints</h2>
+      <table class="party">${rows}</table>
+      <div class="muted">${list.length > 1 ? `Waypoints you have woken. Travelling takes ${WAYPOINT_SECS} seconds: keep still. Being hurt or an enemy in sight stops it.` : "This is the only waypoint you have woken. There is one on the first floor and on every third floor after it: touch each one you find, and you can travel between them."}${orb ? " The Orb of Zot can't be carried by waypoint." : ""}</div>
+      <div class="actions"><button data-act="close">Close (Esc)</button></div>`;
+  }
+
   private renderParty(): string {
     const g = this.game;
-    if (!(g instanceof NetGame)) return "";
+    if (!(g instanceof NetGame)) {
+      const p = g.player, hired = g.hired();
+      return `<h2>Your party</h2>
+      <table class="party"><tr><td style="color:#80ff80">${esc(p.playerName)} (you)</td><td class="muted">level ${p.xl} ${esc(p.species.name)} ${esc(p.job.name)}</td><td>${hpBar(p.hp, p.maxHp)}</td><td></td></tr>${hiredRows(hired)}</table>
+      <div class="muted">${hired.length ? "Mercenaries you have paid fight at your side, come with you from floor to floor, find their way back to you when they get lost, and mend in time. Tell them what to do, in the chat or out loud, by name or to whoever is nearest: <i>&quot;wait here&quot;</i>, <i>&quot;follow me&quot;</i>, <i>&quot;pick up that sword&quot;</i>, <i>&quot;wear that&quot;</i>, <i>&quot;give me your bow&quot;</i>, <i>&quot;drop the mace&quot;</i>, <i>&quot;what have you got?&quot;</i>. Whoever dies is gone for good." : "Nobody is with you. Now and then you meet a mercenary in the dungeon: walk up to them and press E to hear their price."}</div>
+      <div class="actions"><button data-act="close">Close (Esc)</button></div>`;
+    }
     const me = g.player.uid, pvp = !!g.world.rules?.pvp, mode = g.world.rules!.mode, following = this.party?.following() ?? 0;
     const btn = (a: string, uid: number, label: string, off = "") => `<button data-act="${a}" data-arg="${uid}"${off ? ` disabled title="${off}"` : ""}>${label}</button>`;
     const row = (m: NetGame["mates"][number]) => {
@@ -1190,9 +1299,9 @@ ${this.game.world.rules?.pvp ? "PvP: from level 2 on players can kill each other
       return `<tr><td style="color:${m.ally ? "#80ff80" : "#ff9090"}">${esc(m.name)}${m.uid === me ? " (you)" : ""}${m.bot ? ` <span class="muted">bot</span>` : ""}</td><td class="muted">level ${m.xl} ${esc(m.title)}</td><td>${hp}</td><td>${esc(m.place)}${m.away ? " <span class=\"muted\">(away)</span>" : ""}</td><td>${acts.join(" ")}</td></tr>`;
     };
     const own = g.mates.filter((m) => m.ally), others = g.mates.filter((m) => !m.ally), head = mode === "coop" ? "Your group" : pvp ? "Your party" : "Adventurers";
-    return `<h2>${head} <span class="muted">— ${{ coop: "Private Co-op", pve: "PvE Public Co-op", pvp: "PvP Public Hardcore" }[mode]}${mode === "coop" ? (g.hardcore ? ", Hardcore" : ", Normal") : ""}</span></h2>
+    return `<h2>${head} <span class="muted">— ${MODE_NAMES[mode]}${mode === "coop" ? (g.hardcore ? ", Hardcore" : ", Casual") : ""}</span></h2>
       <div>Invite code: <b class="code">${esc(g.code)}</b> <span class="muted">${mode === "coop" ? "Others enter it under PvE Private Co-op, now or later. The room is kept when you leave." : "Friends can enter it to get into this room."} Round trip ${Math.round(this.party?.ping() ?? 0)} ms.</span></div>
-      <table class="party">${own.map(row).join("")}</table>
+      <table class="party">${own.map(row).join("")}${hiredRows(g.hired())}</table>
       ${others.length ? `<h3>Others</h3><table class="party">${others.map(row).join("")}</table>` : ""}
       ${pvp ? `<div class="muted">Party members share experience and aren't picked as targets, but your blows still hurt them. ${g.player.pvp ? "" : "Until level 2 nobody can harm you, and you can harm nobody."}</div>` : ""}
       ${mode === "coop" ? `<div class="muted">Bots are played by the computer, with a character at random and as much experience as the least of you. They stay with you, take better gear they find (leaving rare things you could use to you), and use what you drop for them.</div>` : ""}
@@ -1205,7 +1314,13 @@ ${this.game.world.rules?.pvp ? "PvP: from level 2 on players can kill each other
     const g = this.game, p = g.player, e = this.ended;
     if (e) {
       const again = e.again ? `<button data-act="again">New character in this room</button>` : "";
-      return `<h2>${e.over === "won" ? "You have won!" : "You have died."}</h2><div class="desc">${esc(p.playerName)} the ${esc(e.title)} (level ${e.xl})
+      // On a leaderboard: to be in its top fifty is to place.
+      const placed = e.ranks && e.mode && e.points ? (Object.entries(e.ranks) as [keyof typeof PERIOD_NAMES, number][]).filter(([, r]) => r <= 50) : [];
+      const when = { all: "of all time", week: "this week", day: "today" } as const;
+      const cheer = placed.length ? `<div class="placed"><div class="placed-head">Congratulations!</div>
+        <div>You placed ${placed.map(([k, r]) => `<b>${ordinal(r)}</b> ${when[k]}`).join(", ")} on the ${esc(MODE_NAMES[e.mode!])} leaderboard${placed.length > 1 ? "s" : ""}.</div>
+        <div class="muted">${e.points} points · level ${e.xl} ${esc(e.title)} · ${e.over === "won" ? "escaped with the Orb of Zot" : `fell on ${esc(e.place)}`}</div></div>` : "";
+      return `<h2>${e.over === "won" ? "You have won!" : "You have died."}</h2>${cheer}<div class="desc">${esc(p.playerName)} the ${esc(e.title)} (level ${e.xl})
 ${e.over === "dead" ? `Killed by ${esc(e.cause || "something")} on ${esc(e.place)}. Everything you had was left there.` : "The Orb of Zot has been brought out of the dungeon."}${e.points !== undefined ? `\n\nScore: ${e.points} points${e.points ? `, rank ${e.rank}` : ""}.` : ""}${e.again ? "\n\nThe others are still alive. You can join them again from level 1." : ""}</div>
       <div class="actions">${again}<button data-act="restart">Main menu</button></div>`;
     }
@@ -1216,6 +1331,21 @@ ${cause}
 Kills: ${p.kills}   Gold: ${p.gold}   Runes: ${p.runes.length}   Gems: ${p.gems.length}   Time: ${Math.floor(g.time)}s</div>
       <div class="actions"><button data-act="restart">Main menu</button></div>`;
   }
+}
+
+/** A health bar for the party screen. */
+function hpBar(hp: number, max: number): string {
+  return `<div class="bar" style="width:130px;margin:0"><div style="width:${Math.max(0, Math.min(100, (hp / Math.max(1, max)) * 100))}%;background:#20a020"></div><span>${hp}/${max}</span></div>`;
+}
+
+/** Your hired mercenaries, as rows of the party screen. */
+function hiredRows(hired: Hired[]): string {
+  return hired.map((h) => `<tr><td style="color:#80ff80">${esc(h.name)} <span class="muted">hired</span></td><td class="muted">level ${h.hd} ${esc(h.kind)}</td><td>${hpBar(h.hp, h.maxHp)}</td><td></td></tr>`).join("");
+}
+
+/** Your hired mercenaries, under the others on the left of the screen. */
+function hiredBars(hired: Hired[]): string {
+  return hired.map((h) => `<div class="mate"><span>${esc(h.name)} <i>hired</i></span><div class="hp"><div style="width:${Math.max(0, Math.min(100, (h.hp / Math.max(1, h.maxHp)) * 100))}%"></div></div></div>`).join("");
 }
 
 /** God-specific state on the god screen: Ashenzari's curses, Ru's offers, Beogh's apostles, Nemelex's decks. */

@@ -8,9 +8,11 @@ import { F, isSolid } from "../dungeon/feature";
 import { Level } from "../dungeon/level";
 import { type Actor, hasStatus, tileX, tileY } from "../game/actor";
 import type { Chest } from "../game/chests";
+import type { Piece } from "../game/setpieces";
+import type { Hired } from "../game/mercs";
 import { weaponDelaySeconds } from "../game/combat";
 import type { Cmd } from "../game/commands";
-import { type Effect, Game, type SfxEvent } from "../game/game";
+import { type Effect, Game, type MenuShown, type SfxEvent } from "../game/game";
 import { type IdState, type Item, isGun, setIdentification } from "../game/items";
 import type { CloudType, Marker, Ongoing } from "../game/magic";
 import { type MonState, Monster } from "../game/monster";
@@ -62,6 +64,8 @@ export class NetGame extends Game {
   /** Something about your character has changed (redraw open menus). */
   onSelf?: () => void;
   onShop?: (s: Shop) => void;
+  /** The player you watch has opened or closed a menu. */
+  onMenu?: (m: MenuShown | null) => void;
 
   static start(m: Extract<ToClient, { m: "start" }>, send: (c: Cmd) => void): NetGame {
     const p = Object.create(Player.prototype) as Player, g = Object.create(NetGame.prototype) as NetGame;
@@ -74,8 +78,8 @@ export class NetGame extends Game {
     });
     Object.assign(g, {
       player: p, world: w, messages: [], hooks: {}, flow: null, flowTile: -1, seen: new Set(), announced: new Set(), aimX: 1, aimY: 0, aimTarget: null, timeScale: 1, casting: null, actSerial: 0, lastPlayerCell: -1,
-      lastTrapCell: -1, trapPushT: 0, trapOk: -1, exploreFast: false, over: null, paused: false, sitting: null, recall: null, lastFight: -99, invites: new Set(), arrivalTimer: 0, remote: send, code: m.code,
-      mates: [], warp: -1, glides: new Map(), lords: new Map(), armed: 0, asked: new Map(), visited: [], watching: m.watch, watched: 0, walks: false, walkT: 0,
+      lastTrapCell: -1, exploreFast: false, over: null, paused: false, sitting: null, recall: null, waypointCast: null, lastFight: -99, lastHurt: -99, invites: new Set(), arrivalTimer: 0, remote: send, code: m.code,
+      mates: [], warp: -1, glides: new Map(), lords: new Map(), armed: 0, asked: new Map(), visited: [], watching: m.watch, watched: 0, walks: false, walkT: 0, hiredSeen: [], menu: null,
     });
     w.games = [g];
     setIdentification(w.looks!);
@@ -131,6 +135,9 @@ export class NetGame extends Game {
   }
 
   override interact(): void { this.once("interact", { k: "interact" }, 0.2); }
+  /** Your hired mercenaries, as the server last told. */
+  private hiredSeen: Hired[] = [];
+  override hired(): Hired[] { return this.hiredSeen; }
   override pickUp(): void { this.once("pickup", { k: "pickup" }, 0.2); }
   override useStairs(): void { this.once("stairs", { k: "stairs" }, 0.5); }
   override closeDoorNear(): boolean { this.remote!({ k: "close" }); return true; }
@@ -149,15 +156,11 @@ export class NetGame extends Game {
     this.hooks.featChanged?.();
   }
 
-  override allowTrap(cell: number): void {
-    super.allowTrap(cell);
-    this.remote!({ k: "trap", cell });
-  }
-
   override movePlayer(vx: number, vy: number, dt: number): void {
     if (this.over) return;
     if (this.sitting) { if (vx || vy) this.once("stand", { k: "stand" }); return; }
     if (this.recall && (vx || vy)) this.recall = null;
+    if (this.waypointCast && (vx || vy)) this.waypointCast = null;
     super.movePlayer(vx, vy, dt);
   }
 
@@ -165,7 +168,7 @@ export class NetGame extends Game {
   override autoPickup(): void { /* nothing */ }
   protected override stepped(): void {
     const l = this.level, cell = l.idx(tileX(this.player), tileY(this.player));
-    if (cell !== this.lastTrapCell) { this.lastTrapCell = cell; if (cell !== this.trapOk) this.trapOk = -1; }
+    if (cell !== this.lastTrapCell) this.lastTrapCell = cell;
   }
 
   get visitedPlaces(): string[] { return this.visited; }
@@ -186,6 +189,7 @@ export class NetGame extends Game {
     if (this.casting) this.casting.t = Math.max(0, this.casting.t - dt);
     if (this.incoming) this.incoming.t = Math.max(0, this.incoming.t - dt);
     if (this.recall) this.recall.t = Math.max(0, this.recall.t - dt);
+    if (this.waypointCast) this.waypointCast.t = Math.max(0, this.waypointCast.t - dt);
     for (const m of l.monsters) {
       m.attackAnim = Math.max(0, m.attackAnim - dt);
       const n = this.glides.get(m.uid);
@@ -240,7 +244,6 @@ export class NetGame extends Game {
       this.warp = s.me[3];
       [p.px, p.py] = s.me;
       if (moved && !this.watching) { p.yaw = s.me[2]; p.pitch = 0; }
-      this.trapOk = -1;
     }
     if (s.f) {
       for (let i = 0; i < s.f.length; i += 2) l.set(s.f[i] % l.w, Math.floor(s.f[i] / l.w), s.f[i + 1]);
@@ -279,6 +282,7 @@ export class NetGame extends Game {
   private applyGame(o: Record<string, unknown>): void {
     const id = (this.world.looks as IdState);
     if ("watched" in o) this.watched = o.watched as number;
+    if ("menu" in o) { this.menu = (o.menu as MenuShown | null) ?? null; this.onMenu?.(this.menu); }
     if ("over" in o) this.over = o.over as Game["over"];
     if ("casting" in o) {
       const c = o.casting as { id: string; dur: number; colour: number } | null;
@@ -288,6 +292,10 @@ export class NetGame extends Game {
     if ("recall" in o) {
       const r = o.recall as { to: number; dur: number } | null, at = { x: 0, y: 0, serial: 0, hurt: 0 };
       this.recall = r && { to: r.to, dur: r.dur, t: r.dur, from: at, target: at };
+    }
+    if ("waypoint" in o) {
+      const r = o.waypoint as { key: string; dur: number } | null;
+      this.waypointCast = r && { key: r.key, dur: r.dur, t: r.dur, from: { x: 0, y: 0, serial: 0, hurt: 0 } };
     }
     if ("incoming" in o) { const i = o.incoming as { from: number; dur: number } | null; this.incoming = i ? { ...i, t: i.dur } : undefined; }
     if ("lastDeath" in o) this.lastDeath = (o.lastDeath as Game["lastDeath"]) ?? undefined;
@@ -318,6 +326,7 @@ export class NetGame extends Game {
         case "status": case "abilityCd": case "marks": p[k] = new Map(v as [string, number][]); break;
         case "faith": me.faith = { ...newFaith(), ...(v as Player["faith"]) }; break;
         case "equip": break;
+        case "hired": this.hiredSeen = v as Hired[]; break;
         // Your own clock started when you swung, and the server's when it heard of it.
         case "attackCooldown": if (this.watching || Math.abs((v as number) - me.attackCooldown) > 0.3) me.attackCooldown = v as number; break;
         case "pvp": case "party": case "acquireOffer": p[k] = v ?? undefined; break;
@@ -360,6 +369,10 @@ export class NetGame extends Game {
       else l.traps.delete(i);
     }
     for (const i of s.ch ?? []) if (l.chests?.[i]) l.chests[i].open = true;
+    for (const [i, p] of (s.pc ?? []) as [number, Piece][]) { l.pieces ??= []; if (l.pieces[i]) Object.assign(l.pieces[i], p); else l.pieces[i] = p; }
+    for (const i of s.pz ?? []) if (l.puzzles?.[i]) l.puzzles[i].done = 1;
+    if (s.wx) l.weather = { kind: s.wx[0], until: s.wx[1] };
+    if (s.ar) l.incoming = s.ar;
     if (s.o) {
       const was = this.world.ongoing;
       this.world.ongoing = (s.o as { dur: number; data: { x: number; y: number } }[]).map((o) => {
@@ -457,6 +470,7 @@ export class NetGame extends Game {
     const h = this.hooks, l = this.level;
     switch (o.k) {
       case "got": h.pickedUp?.(o.item as Item); return;
+      case "read": h.read?.(String(o.text)); return;
       case "arm":
         // Already seen, when you struck.
         if ((o.kind === "melee" || o.kind === "shoot") && performance.now() - this.armed < 1000) return;

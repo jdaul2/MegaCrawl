@@ -11,10 +11,12 @@ import { fireDigging } from "./dig";
 import type { Game } from "./game";
 import { isFragile, onTakenOff } from "./gear";
 import { ID, type Item, itemName, makeItem } from "./items";
-import { talkNoise } from "./talk";
+import { talkNoise, talkSeeUse } from "./talk";
 import { cloudArea } from "./magic";
 import type { Monster } from "./monster";
-import { EQUIP_SLOTS, type EquipSlot, type Player, slotForArmour } from "./player";
+import { dipInFountain, fountainNear } from "./fountains";
+import { offered } from "./setpieces";
+import { EQUIP_SLOTS, type EquipSlot, type Player, armourBlock, slotForArmour } from "./player";
 import { doSummon, fireGeneric, fireZap } from "./spells";
 import {
   mutCanDrink, mutCanRead, mutEquipBlock, mutLevel, mutOnPotion, mutOnRead, mutOnZap, mutQuadrumanous, mutWandPower, potionOfMutation, tormentFactor,
@@ -88,6 +90,7 @@ function sureAbout(g: Game, it: Item | undefined, go: () => void): boolean {
  */
 export function equipItem(g: Game, item: Item, want?: EquipSlot, sure = false): void {
   change(g, () => putOn(g, item, want, sure));
+  if (g.player.isEquipped(item)) item.used = 1;
 }
 
 function putOn(g: Game, item: Item, want: EquipSlot | undefined, sure: boolean): void {
@@ -154,13 +157,11 @@ function putOn(g: Game, item: Item, want: EquipSlot | undefined, sure: boolean):
       g.msg("You can't wear a shield with a two-handed weapon.", "lightred");
       return;
     }
-    const sizes = ["SIZE_TINY", "SIZE_LITTLE", "SIZE_SMALL", "SIZE_MEDIUM", "SIZE_LARGE", "SIZE_BIG", "SIZE_GIANT"];
-    if (a && slot === "body") {
-      const ps = sizes.indexOf(p.size());
-      if (ps < sizes.indexOf(a.fitMin) || ps > sizes.indexOf(a.fitMax)) {
-        g.msg("This armour doesn't fit you.", "lightred");
-        return;
-      }
+    const why = a && armourBlock(p, item.sub);
+    if (why) {
+      g.msg(why, "lightred");
+      if (prev) p.equip[prev] = item;
+      return;
     }
     p.equip[slot] = item;
     g.sfx({ k: "use", what: "wear" });
@@ -209,10 +210,15 @@ function takeOff(g: Game, item: Item, sure: boolean): void {
 
 export function dropItem(g: Game, item: Item): void {
   const p = g.player;
-  if (p.isEquipped(item)) unequipItem(g, item);
+  // Into a blessed fountain, if you stand at one: what comes of it, you keep.
+  const well = p.inventory.includes(item) ? fountainNear(g, true) : undefined;
+  if (well && dipInFountain(g, item, well[0], well[1])) return;
+  const worn = !!p.isEquipped(item);
+  if (worn) { item.used = 1; unequipItem(g, item); }
   if (p.isEquipped(item) || !p.inventory.includes(item)) return;
   p.inventory = p.inventory.filter((i) => i !== item);
   if (p.quiver === item.uid) p.quiver = null;
+  if (offered(g, item, worn)) return;
   item.dropped = true;
   g.level.dropItem(item, tileX(p), tileY(p));
   g.msg(`You drop ${itemName(item, { article: true })}.`, "lightgrey");
@@ -233,6 +239,7 @@ export function quaff(g: Game, item: Item): void {
   const before = new Map(p.status);
   p.removeOne(item);
   g.sfx({ k: "use", what: "quaff", sub: item.sub });
+  talkSeeUse(g, "drink");
   g.vfx(`potion:${item.sub}`, p.px, p.py);
   spendAction(g);
   switch (item.sub) {
@@ -349,9 +356,17 @@ export function read(g: Game, item: Item): ReadResult {
     return { needsTarget: "acquirement", scroll: item };
   }
   const wasKnown = ID.isKnown(item);
+  // A known scroll of identify with nothing left to learn stays in the pack (as in Crawl); an unknown one is spent learning what it is.
+  if (wasKnown && item.sub === "SCR_IDENTIFY" && !p.inventory.some((i) => i !== item && !ID.isKnown(i))) {
+    g.msg("You have nothing to identify.", "darkgrey");
+    return {};
+  }
   mutOnRead(g);
   g.sfx({ k: "use", what: "read", sub: item.sub });
   g.vfx(`scroll:${item.sub}`, p.px, p.py);
+  // The words of a scroll are spoken as it burns away: whatever is near hears it.
+  g.noise(tileX(p), tileY(p), 6);
+  talkSeeUse(g, "read");
   spendAction(g);
   const sub = item.sub;
   const targeted: Record<string, ReadResult["needsTarget"]> = {

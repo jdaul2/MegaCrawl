@@ -1,5 +1,6 @@
 // Racial abilities from Crawl 0.34 (ability.cc), adapted to real time, plus god invocations
 // (godabilities.ts), which need piety rank and may cost piety or gold.
+import { crumble } from "./dig";
 import { formOf } from "./forms";
 import { DATA } from "../data";
 import { F, isSolid } from "../dungeon/feature";
@@ -104,7 +105,7 @@ export const ABILITIES: AbilityDef[] = [
       const edge = x <= 0 || y <= 0 || x >= g.level.w - 1 || y >= g.level.h - 1;
       if (edge || (f !== F.ROCK && f !== F.CLEAR_ROCK)) { g.msg(f === F.FLOOR ? "There's nothing to dig there." : "That is too hard to dig through.", "darkgrey"); return false; }
       g.level.set(x, y, F.FLOOR);
-      g.effectBurst(x + 0.5, y + 0.5, 0x8a6a45, 0.6);
+      crumble(g, x, y, f);
       g.hooks.featChanged?.();
       g.noise(x, y, 4);
       g.msg("You dig through the rock.", "lightgrey");

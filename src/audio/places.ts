@@ -16,6 +16,8 @@ export interface Spot {
   prop?: number;
   /** Louder than others of its kind. */
   loud?: number;
+  /** Where it seems to come from, if not from where it is heard: the open air out beyond a balcony. */
+  from?: { x: number; y: number };
 }
 
 /** What only the drawn level knows. */
@@ -24,6 +26,8 @@ export interface Surroundings {
   spots: Spot[];
   /** What is outside, if there is an outside. */
   air?: Air;
+  /** The weather blowing in, if any. */
+  weather?: string;
   roofed(x: number, y: number): boolean;
   /** From the floor to the ceiling, in world units. */
   height(x: number, y: number): number;
@@ -38,6 +42,7 @@ export const SORTS: Record<LoopKind, Sort> = {
   fountain: { max: 2, reach: 10, apart: 2, volume: 0.3, near: 2 },
   lava: { max: 4, reach: 11, apart: 3.5, volume: 0.5, near: 2.6 },
   wind: { max: 2, reach: 5.5, apart: 2.5, volume: 0.2, near: 1.5 },
+  rain: { max: 2, reach: 9, apart: 2.5, volume: 0.32, near: 2 },
   leaves: { max: 3, reach: 5, apart: 2.6, volume: 0.1, near: 1.5 },
   altar: { max: 1, reach: 6, apart: 1, volume: 0.14, near: 1.5 },
   crystal: { max: 2, reach: 4.5, apart: 1.5, volume: 0.07, near: 1 },
@@ -45,7 +50,7 @@ export const SORTS: Record<LoopKind, Sort> = {
 };
 
 const FEATURES: Partial<Record<F, LoopKind>> = {
-  [F.SHALLOW_WATER]: "water", [F.DEEP_WATER]: "water", [F.LAVA]: "lava", [F.FOUNTAIN]: "fountain", [F.TREE]: "leaves", [F.ALTAR]: "altar", [F.BRANCH_DOWN]: "portal", [F.BRANCH_UP]: "portal",
+  [F.SHALLOW_WATER]: "water", [F.DEEP_WATER]: "water", [F.LAVA]: "lava", [F.FOUNTAIN]: "fountain", [F.BLESSED_FOUNTAIN]: "fountain", [F.TREE]: "leaves", [F.ALTAR]: "altar", [F.BRANCH_DOWN]: "portal", [F.BRANCH_UP]: "portal",
 };
 const HEIGHT: Partial<Record<LoopKind, number>> = { fountain: 0.5, leaves: 1.1, altar: 0.5, portal: 0.5 };
 

@@ -5,6 +5,7 @@ import { DATA } from "../data";
 import type { Item } from "../game/items";
 import { type ArmsMats, OTHERWORLDLY, STAFF_LIGHT, axe, gauntlet, haft as haftOf, hilt, mace, pole as poleHead, sword as swordModel, swordOf, wizardStaff } from "./arms";
 import { BowRig } from "./bowrig";
+import { SlingRig } from "./slingrig";
 import { surface } from "./surface";
 import { type Design, type Mats, adorn, designOf, forgeHead } from "./legends";
 import { BRAND_COLOUR } from "./vfx";
@@ -75,8 +76,8 @@ export function weaponModel(w: Item | undefined, both?: boolean): {
   brand: string; plus: number; pose: Pose; thrust: boolean; blade: Blade; edge: THREE.Vector3;
   /** Artefacts: how it looks, and its floating parts (see `animateWeapon`). */
   design?: Design; live: THREE.Object3D[];
-  /** A bow in both hands. */
-  bow?: BowRig;
+  /** A bow in both hands, or a sling in yours. */
+  bow?: BowRig | SlingRig;
 } {
   const ctx: Ranged = { pose: READY, both };
   const blade: Blade = { axis: new THREE.Vector3(0, 0, -1), edge: new THREE.Vector3(0, 1, 0), len: 0.08 };
@@ -236,7 +237,7 @@ export function animateWeapon(live: THREE.Object3D[], time: number): void {
 }
 
 /** What building a launcher needs and leaves. `lead`: the left hand. */
-interface Ranged { pose: Pose; both?: boolean; bow?: BowRig; lead?: THREE.Group }
+interface Ranged { pose: Pose; both?: boolean; bow?: BowRig | SlingRig; lead?: THREE.Group }
 
 /** First-person launchers: an upright bow with a nocked arrow, crossbows, a sling or a hand cannon. */
 function buildRanged(g: THREE.Group, name: string, m: ArmsMats, ctx: Ranged): void {
@@ -389,17 +390,24 @@ function buildRanged(g: THREE.Group, name: string, m: ArmsMats, ctx: Ranged): vo
     spot("muzzle", 0, 0.04, -0.47);
     spot("pan", 0.035, 0.1, -0.05);
     ctx.pose = { pos: [0.22, -0.26, -0.42], rot: [0.05, 0.05, 0] };
+  } else if (ctx.both !== undefined) {
+    // Sling in your own hand: it swings on its cords, and is whipped round to shoot (see slingrig.ts).
+    ctx.bow = new SlingRig(g, g.children[0], leather, metal);
+    ctx.pose = { pos: [0.28, -0.12, -0.5], rot: [0.1, 0.1, -0.1] };
   } else {
-    // Sling: two cords hanging from the hand to a pouch holding a bullet.
-    const pouch = V(0.02, -0.22, -0.03);
-    g.add(tube([[-0.015, 0, 0], [-0.02, -0.1, -0.02], [pouch.x - 0.02, pouch.y, pouch.z]], 0.003, leather));
-    g.add(tube([[0.015, 0, 0], [0.03, -0.1, -0.01], [pouch.x + 0.02, pouch.y, pouch.z]], 0.003, leather));
+    // Sling in others' hands: two cords hanging straight down from the hand to a pouch holding a bullet. Others whirl it
+    // round the hand (see fighter.ts), so it is kept apart.
+    const sling = new THREE.Group(), pouch = V(0, -0.22, 0);
+    sling.name = "sling";
+    sling.add(tube([[-0.012, 0, 0], [-0.02, -0.1, -0.008], [pouch.x - 0.02, pouch.y, pouch.z]], 0.003, leather));
+    sling.add(tube([[0.012, 0, 0], [0.024, -0.1, 0.006], [pouch.x + 0.02, pouch.y, pouch.z]], 0.003, leather));
     const cup = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), leather);
     cup.position.copy(pouch);
     const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), metal);
     bullet.position.copy(pouch).add(V(0, 0.005, 0));
-    bullet.userData.ammo = true;
-    g.add(cup, bullet);
+    bullet.name = "bullet";
+    sling.add(cup, bullet);
+    g.add(sling);
     ctx.pose = { pos: [0.28, -0.12, -0.5], rot: [0.1, 0.1, -0.1] };
   }
 }
@@ -416,7 +424,8 @@ export function bareWeapon(item: Item): THREE.Group {
   for (const c of g.children) if (c.userData.ammo) c.visible = true;
   g.traverse((c) => { if (c.userData.edgeTwist) c.rotation.set(0, 0, 0); });
   if (m.glowCol) m.metal.emissiveIntensity = 0.4 + m.glowBase;
-  const out = m.live.length ? g : melt(g);
+  // A sling's cords swing, so it isn't melted.
+  const out = m.live.length || g.getObjectByName("sling") ? g : melt(g);
   if (out !== g && radiant(item)) addHalo(out, m.metal);
   const sk = item.cls === "weapon" ? DATA.items.weapons[item.sub]?.skill : "";
   out.userData.hold = { item, pose: m.pose, blade: m.blade, thrust: m.thrust, edge: m.edge, ranged: sk === "SK_RANGED_WEAPONS", both: sk === "SK_POLEARMS" || sk === "SK_STAVES" || item.cls === "staff" ? (m.thrust ? 0.19 : 0.26) : undefined } satisfies Hold;

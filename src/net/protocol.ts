@@ -3,7 +3,7 @@ import type { Cmd } from "../game/commands";
 import type { Message, ReadTarget } from "../game/game";
 import type { Item } from "../game/items";
 import type { Shop } from "../game/shops";
-import type { Rules } from "../game/world";
+import type { Period, Public, Ranked, Rules } from "../game/world";
 
 /** Raised whenever old pages can no longer talk to the server. */
 export const PROTOCOL = 2;
@@ -29,9 +29,9 @@ export type ToServer =
   | { m: "players" }
   | { m: "watch"; id: string }
   /** The server's lists: your characters of a mode, your co-op rooms, the best of PvP. */
-  | { m: "chars"; mode: "pve" | "pvp" }
+  | { m: "chars"; mode: Public }
   | { m: "rooms" }
-  | { m: "scores" }
+  | { m: "scores"; mode?: Ranked; period?: Period }
   | { m: "delete"; id: string }
   /** Private Co-op: make a room, enter one, pick a character, and begin. */
   | { m: "create"; hardcore: boolean }
@@ -43,7 +43,7 @@ export type ToServer =
   | { m: "addbot" }
   | { m: "dropbot"; id: string }
   /** Public modes: play an existing character or a new one, in the fullest room or the one with this code. */
-  | { m: "play"; mode: "pve" | "pvp"; id?: string; char?: NewChar; code?: string }
+  | { m: "play"; mode: Public; id?: string; char?: NewChar; code?: string }
   /** Back to the menu. */
   | { m: "quit" }
   /** Where you are: position, yaw and pitch, and the number of the last warp you know of. */
@@ -63,11 +63,11 @@ export type ToServer =
 
 export type ToClient =
   /** `resume`: your character is still in the dungeon, and you are back in it. `online`: how many play in public. */
-  | { m: "welcome"; token: string; resume: boolean; online: { pve: number; pvp: number } }
+  | { m: "welcome"; token: string; resume: boolean; online: Record<Public, number> }
   | { m: "no"; why: string; fatal?: boolean }
-  | { m: "chars"; mode: "pve" | "pvp"; list: CharInfo[] }
+  | { m: "chars"; mode: Public; list: CharInfo[] }
   | { m: "rooms"; list: RoomInfo[] }
-  | { m: "scores"; list: ScoreRow[] }
+  | { m: "scores"; mode: Ranked; period: Period; list: ScoreRow[] }
   | { m: "players"; list: WatchInfo[] }
   | { m: "lobby"; code: string; hardcore: boolean; started: boolean; seats: LobbySeat[] }
   /** `watch`: you only look on; this is whom you asked for. */
@@ -77,8 +77,10 @@ export type ToClient =
   | { m: "target"; kind: ReadTarget; scroll?: number }
   | { m: "shop"; shop: Shop }
   | { m: "altar"; god: string }
+  /** You are at a waypoint: show where you can go from it. */
+  | { m: "waypoints" }
   /** The character is gone for good, or has won. `again`: the room goes on, and takes a new character. */
-  | { m: "end"; over: string; cause: string; title: string; xl: number; place: string; again: boolean; points?: number; rank?: number }
+  | { m: "end"; over: string; cause: string; title: string; xl: number; place: string; again: boolean; points?: number; rank?: number; mode?: Mode; ranks?: Record<Period, number> }
   | { m: "chat"; uid: number; name: string; text: string }
   | { m: "words"; uid: number; text: string }
   | { m: "left"; why?: string }
@@ -143,6 +145,13 @@ export interface Snap {
   k?: [number, string | null][];
   tr?: [number, unknown][];
   ch?: number[];
+  /** Pieces of puzzles and scenes that have changed, whole, by index; puzzles solved since. */
+  pc?: [number, unknown][];
+  pz?: number[];
+  /** The weather blowing in: its kind ("" for none) and until when. */
+  wx?: [string, number];
+  /** Fliers on their way in from the sky, whenever that changes: as level.incoming. */
+  ar?: { id: string; b: number; from: number; at: number }[];
   o?: unknown[];
   msg?: [Message["text"], Message["colour"]][];
   /** The others: what has changed about them, and who has gone. `all`: forget whom you knew. */

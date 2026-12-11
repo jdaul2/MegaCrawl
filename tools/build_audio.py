@@ -180,8 +180,8 @@ EVENTS = {
     "death": [K_IMP + "impactBell_heavy_00[3-4].ogg"],
 }
 
-# Those that are made here: see `gunshot` and `horn`.
-MADE = {"gunshot": lambda: [gunshot(i) for i in range(3)], "horn": lambda: [horn(i) for i in range(2)]}
+# Those that are made here: see `gunshot`, `horn` and `slurp`.
+MADE = {"gunshot": lambda: [gunshot(i) for i in range(3)], "horn": lambda: [horn(i) for i in range(2)], "slurp": lambda: [slurp(i) for i in range(3)], "bell": lambda: [bell(i) for i in range(2)]}
 
 AMBIENT = {"amb_dungeon", "amb_dark", "amb_horror"}
 RATE = 44100
@@ -305,6 +305,52 @@ def horn(i):
              for at, secs, up in call for chord, loud in ((1, 1), (1, 0.9), (2, 0.8), (1.5, 0.6), (0.5, 0.7))]
     x = mix(2.0, *parts)
     return echo(np.tanh(x / np.abs(x).max() * 2.2), 1.5, 0.35, 0.2, i)
+
+
+def suck(secs, lo, hi, rng):
+    """Air drawn in over water through the lips: a hiss whose ring rises as the mouth fills, and wobbles as the water breaks up."""
+    n = int(secs * RATE)
+    t = np.arange(n) / RATE
+    noise = rng.standard_normal(n)
+    f = lo * (hi / lo) ** (t / secs)
+    # A two-pole resonator, its centre following f.
+    out, y1, y2, r = np.zeros(n), 0.0, 0.0, 0.985
+    c = 2 * r * np.cos(2 * np.pi * f / RATE)
+    for k in range(n):
+        y = noise[k] + c[k] * y1 - r * r * y2
+        out[k], y2, y1 = y, y1, y
+    wobble = 0.55 + 0.45 * np.abs(np.sin(2 * np.pi * np.cumsum(28 + 18 * rng.random(n)) / RATE))
+    return out * wobble * np.minimum(1, t / 0.04) * np.minimum(1, (secs - t) / 0.06)
+
+
+def slurp(i):
+    """Drinking from a fountain with cupped hands: a long slurp, the water in it, and a gulp."""
+    rng = np.random.default_rng(90 + i)
+    secs = [0.42, 0.34, 0.5][i]
+    fill = one(TINY + "water-vial-fill-01.wav")
+    start = int((0.2 + 0.5 * i) * RATE)
+    gulp = 0.08 + secs
+    x = mix(secs + 0.45, (suck(secs, [420, 500, 380][i], [1700, 2100, 1500][i], rng), 0, 1, 1),
+            (fill[start:start + int(secs * 1.3 * RATE)], 0.02, 0.55, 1.3),
+            (one(TINY + f"water-drop-0{1 + i}.wav"), gulp, 0.75, 0.6),
+            (one(PACK + ["bubble.wav", "bubble2.wav", "bubble3.wav"][i]), gulp + 0.05, 0.3, 0.8))
+    return x
+
+
+def bell(i):
+    """A cast bronze bell struck once: the hum, the strike note and the bright partials above it, each dying away at its own rate."""
+    rng = np.random.default_rng(31 + i)
+    f = [523.25, 587.33][i]
+    secs = 3.2
+    t = np.arange(int(secs * RATE)) / RATE
+    x = np.zeros_like(t)
+    for ratio, loud, decay in ((0.5, 0.5, 0.9), (1.0, 1.0, 1.6), (1.19, 0.55, 2.2), (1.5, 0.45, 2.6), (2.0, 0.5, 3.2), (2.5, 0.25, 4.5), (3.0, 0.2, 5.5), (4.2, 0.12, 7.0)):
+        w = f * ratio * (1 + 0.002 * rng.standard_normal())
+        beat = 1 + 0.08 * np.sin(2 * np.pi * (1.3 + rng.random()) * t)
+        x += loud * beat * np.sin(2 * np.pi * w * t + rng.random() * 6.28) * np.exp(-decay * t)
+    clang = rng.standard_normal(len(t)) * np.exp(-t * 60) * 0.4
+    x = (x + clang) * np.minimum(1, t / 0.002)
+    return x / np.abs(x).max() * 0.9
 
 
 def convert(job):

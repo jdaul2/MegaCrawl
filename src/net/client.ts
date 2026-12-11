@@ -23,6 +23,7 @@ export interface Handlers {
   target?: (m: Of<"target">) => void;
   shop?: (m: Of<"shop">) => void;
   altar?: (m: Of<"altar">) => void;
+  waypoints?: () => void;
   chat?: (m: Of<"chat">) => void;
   words?: (m: Of<"words">) => void;
   voice?: (d: Uint8Array) => void;
@@ -163,6 +164,7 @@ export class Connection {
       case "target": on.target?.(m); break;
       case "shop": on.shop?.(m); break;
       case "altar": on.altar?.(m); break;
+      case "waypoints": on.waypoints?.(); break;
       case "chat": if (this.game?.level) on.chat?.(m); break;
       case "words": if (this.game?.level) on.words?.(m); break;
       case "end": on.end?.(m); break;

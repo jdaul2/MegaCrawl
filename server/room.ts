@@ -13,7 +13,7 @@ import { Player, expNeeded, weaponChoices } from "../src/game/player";
 import type { Hire } from "../src/game/mercs";
 import { dropEverything, respawn } from "../src/game/respawn";
 import { stopConvoy } from "../src/game/social";
-import { PRIVATE, RULES, type Rules, World } from "../src/game/world";
+import { PRIVATE, RULES, type Ranked, type Rules, World, isRanked } from "../src/game/world";
 import { type Character, characterOf, decodeCharacter, decodeWorld, encodeCharacter, encodeWorld, putIn, takeOut } from "../src/game/worldsave";
 import type { Mode, NewChar, ToClient, WatchInfo } from "../src/net/protocol";
 import { EARSHOT, type Heard, cleanText, voiceFrom } from "../src/net/speech";
@@ -23,7 +23,7 @@ import { type Link, Member, Watcher } from "./member";
 
 /** How long the dead lie there, and how long a character stays when its player is gone. */
 const DEAD_SECS = 3;
-const LINGER = { coop: 10, pve: 10, pvp: 30 } as const;
+const LINGER = { coop: 10, pve: 10, hcpve: 30, pvp: 30 } as const;
 /** Between two saves of everything. */
 const SAVE_SECS = 120, SCORE_SECS = 30;
 export const PVE_CHARS = 8, PVP_CHARS = 3;
@@ -81,6 +81,8 @@ export class Room {
     if (mode === "coop") this.world.hire = (by, h, x, y) => this.hire(by, h, x, y);
   }
 
+  /** Whether its characters are on a leaderboard. */
+  get ranked(): boolean { return isRanked(this.mode); }
   get full(): boolean { return (this.mode === "coop" ? new Set([...this.names.keys(), ...this.members.keys()]).size : this.members.size) >= this.rules.maxPlayers; }
   get online(): number { return [...this.members.values()].filter((m) => m.link).length; }
 
@@ -399,7 +401,8 @@ export class Room {
     m.awayAt = Date.now();
     if (!m.g) { this.remove(m); return; }
     m.g.away = true;
-    if (quit && this.mode !== "pvp" && !m.fighting) this.remove(m);
+    // In the hardcore public modes nobody gets out of a fight by leaving: the character stays a while.
+    if (quit && this.mode !== "pvp" && this.mode !== "hcpve" && !m.fighting) this.remove(m);
   }
 
   /** Seconds until a character whose player is gone leaves too. */
@@ -409,7 +412,7 @@ export class Room {
     if (this.members.get(m.account) !== m) return;
     const g = m.g;
     if (g) {
-      const score = this.mode === "pvp" && !m.ended;
+      const score = this.ranked && !m.ended;
       if (score) this.saveScore(m, true);
       stopConvoy(this.world, g);
       // Nobody gets out of dying by leaving.
@@ -450,8 +453,8 @@ export class Room {
     }
     if (this.watchers.size) this.show();
     const t = this.world.time;
-    if (this.mode === "pvp" && this.n % 20 === 0) for (const m of playing) if (m.g && !m.g.over) deepest(m.g);
-    if (this.mode === "pvp" && t - this.scoredAt > SCORE_SECS) { this.scoredAt = t; for (const m of playing) if (m.g && !m.ended) this.saveScore(m, true); }
+    if (this.ranked && this.n % 20 === 0) for (const m of playing) if (m.g && !m.g.over) deepest(m.g);
+    if (this.ranked && t - this.scoredAt > SCORE_SECS) { this.scoredAt = t; for (const m of playing) if (m.g && !m.ended) this.saveScore(m, true); }
     if (playing.length && t - this.savedAt > SAVE_SECS) this.save();
   }
 
@@ -467,7 +470,7 @@ export class Room {
       this.tellAll(`${m.name} was killed by ${by?.name ?? (p.deathCause || "something")} on ${g.placeName()}.`, this.mode === "pvp" ? "lightmagenta" : "lightred", g);
       if (this.rules.hardcore) {
         if (by?.g && this.mode === "pvp") this.credit(by, m);
-        const s = this.mode === "pvp" ? this.saveScore(m, false) : undefined, where = g.placeName();
+        const s = this.ranked ? this.saveScore(m, false) : undefined, where = g.placeName();
         m.ended = true;
         w.run(g, () => dropEverything(g));
         if (m.charId) this.store.deleteCharacter(m.charId, m.account);
@@ -499,7 +502,8 @@ export class Room {
 
   private end(m: Member, place: string, s?: Score, again = false): void {
     const g = m.g!, p = g.player;
-    m.send({ m: "end", over: g.over!, cause: p.deathCause, title: titleOf(p), xl: p.xl, place, again, points: s?.points, rank: s && this.store.rank(s.points) });
+    const ranks = s && this.ranked ? this.store.ranks(this.mode as Ranked, s.points) : undefined;
+    m.send({ m: "end", over: g.over!, cause: p.deathCause, title: titleOf(p), xl: p.xl, place, again, points: s?.points, rank: ranks?.all, mode: this.mode, ranks });
   }
 
   private won(m: Member): void {
@@ -516,7 +520,7 @@ export class Room {
       this.saveMember(m);
       return;
     }
-    if (this.mode === "pvp") {
+    if (this.ranked) {
       p.marks.set("won", 1);
       const s = this.saveScore(m, false);
       this.end(m, "the outside world", s);
@@ -557,7 +561,7 @@ export class Room {
       points: Math.round(20 * Math.sqrt(p.xp) + 100 * (mark("deepest") - 1) + 1000 * p.runes.length + mark("pvp_points") + 5000 * mark("won")),
       xl: p.xl, depth: mark("deepest"), runes: p.runes.length, kills: mark("pvp_kills"),
     };
-    this.store.saveScore(m.charId, m.account, m.name, titleOf(p), s, alive);
+    this.store.saveScore(m.charId, m.account, this.mode as Ranked, m.name, titleOf(p), s, alive);
     return s;
   }
 

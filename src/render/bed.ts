@@ -56,8 +56,20 @@ export class Bed {
     visit(P.root, false);
     if (upright.isEmpty()) upright.set(new THREE.Vector3(-0.2, lift, -0.2), new THREE.Vector3(0.2, lift + 0.4, 0.2));
     if (trunk.isEmpty()) trunk.copy(upright);
+    // How far out it reaches below the head: where big ears make the head much the wider, it can't lie on its side without
+    // floating on them, so it lies on its back.
+    let flank = 0;
+    const y1 = upright.min.y + (upright.max.y - upright.min.y) * 0.72, v = new THREE.Vector3();
+    const reach = (o: THREE.Object3D) => {
+      if (limbs.has(o)) return;
+      const pos = o instanceof THREE.Mesh && o.visible ? (o.geometry as THREE.BufferGeometry).attributes.position : undefined;
+      if (pos) for (let i = 0; i < pos.count; i++) if (v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).y < y1) flank = Math.max(flank, Math.abs(v.x));
+      for (const c of o.children) reach(c);
+    };
+    reach(P.root);
     const at = new THREE.Vector3(), shoulders = P.arms.length > 1 ? P.arms[1].getWorldPosition(at).x * 2 : 0;
-    this.how = howOf(m, P, upright.max.y - upright.min.y, upright.max.z - upright.min.z, shoulders);
+    const how = howOf(m, P, upright.max.y - upright.min.y, upright.max.z - upright.min.z, shoulders);
+    this.how = how === "side" && flank > 0 && Math.max(upright.max.x, -upright.min.x) > flank * 1.4 ? "back" : how;
     // Whoever has a weapon lies on that side, so that it rests on the floor too.
     this.roll = ((m.inv.weapon || m.uid % 2 ? -1 : 1) * Math.PI) / 2;
     const arm = P.arms[this.roll < 0 ? 1 : 0]?.getWorldPosition(new THREE.Vector3());

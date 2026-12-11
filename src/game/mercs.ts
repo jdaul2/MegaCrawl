@@ -9,7 +9,7 @@ import { absDepth } from "../dungeon/population";
 import { MERC, isMerc, mine, tileX, tileY } from "./actor";
 import { randomCharacter } from "./bot";
 import type { Game } from "./game";
-import { newItem } from "./items";
+import { type Item, armourSlot, itemName, newItem } from "./items";
 import { Monster } from "./monster";
 import { godForbidsAllies } from "./religion";
 import { rand, random2, randomRange } from "../rng";
@@ -108,7 +108,7 @@ export function mercIdle(g: Game, m: Monster, step: (x: number, y: number) => nu
   // Somebody comes by: they have something to say to them, and wait to hear back.
   if (sees && d < 5.5) {
     if (!m.marks.get("merc_met")) { if (talkOn(g, m, "mercHail")) m.marks.set("merc_met", 1); }
-    else if (g.time > (m.marks.get("merc_chat") ?? 0)) { m.marks.set("merc_chat", g.time + randomRange(25, 50)); talkOn(g, m, "mercIdle"); }
+    else if (g.time > (m.marks.get("merc_chat") ?? 0)) { m.marks.set("merc_chat", g.time + randomRange(25, 50)); if (rand() >= 0.4 || !talkOn(g, m, "rumor")) talkOn(g, m, "mercIdle"); }
     m.marks.set("merc_rest", g.time + 2);
     return 0;
   }
@@ -177,6 +177,19 @@ export function offerMerc(g: Game, m: Monster): void {
 /** How many companions one can pay at a time, where there is no group to join. */
 export const MAX_HIRED = 3;
 
+/** One you have paid to fight at your side, as the party screen shows them. */
+export interface Hired { uid: number; name: string; kind: string; hd: number; hp: number; maxHp: number }
+/** Those you have hired, outside Private Co-op, who are with you on this floor. */
+export function hiredOf(g: Game): Hired[] {
+  const p = g.player;
+  return g.level.monsters.filter((o) => o.marks.get("hired") && mine(p, o) && o.alive())
+    .map((m) => {
+      // Who they were when you met them: the character, not the creature they look like.
+      const sp = DATA.species[Object.keys(DATA.species)[m.marks.get("merc_sp") ?? -1]], job = DATA.jobs[Object.keys(DATA.jobs)[m.marks.get("merc_job") ?? -1]];
+      return { uid: m.uid, name: m.customName ?? m.name(false), kind: sp && job ? `${sp.name} ${job.name}` : m.def.name, hd: m.marks.get("merc_xl") ?? m.def.hd, hp: Math.max(0, Math.ceil(m.hp)), maxHp: m.maxHp };
+    });
+}
+
 /** Hired where there is no group to join: they come along as a companion of yours. Returns why not. */
 function follow(g: Game, m: Monster, name: string): string | undefined {
   const p = g.player, forbid = godForbidsAllies(p);
@@ -189,4 +202,61 @@ function follow(g: Game, m: Monster, name: string): string | undefined {
   m.marks.set("hired", 1);
   for (const k of ["merc_hx", "merc_hy", "merc_gx", "merc_gy", "merc_rest", "merc_chat"]) m.marks.delete(k);
   return undefined;
+}
+
+/** Those you have hired, outside Private Co-op, on this floor. */
+export const hiredHere = (g: Game): Monster[] => g.level.monsters.filter((o) => o.marks.get("hired") && mine(g.player, o) && o.alive());
+
+/** What a hired hand can use of what lies about: a weapon, body armour, or something to throw. */
+export function mercCanUse(it: Item): boolean {
+  return it.cls === "weapon" || it.cls === "missile" || it.cls === "armour" && armourSlot(it.sub) === "SLOT_BODY_ARMOUR";
+}
+
+/** Put it to use, and what it replaces down where they stand. */
+export function mercTakes(g: Game, m: Monster, it: Item): void {
+  const slot = it.cls === "weapon" ? "weapon" : it.cls === "armour" ? "armour" : "missile", old = m.inv[slot];
+  if (old) g.level.dropItem(old, m.tx, m.ty);
+  m.inv[slot] = it;
+  if (slot === "weapon") m.marks.set("merc_w", Object.keys(DATA.items.weapons).indexOf(it.sub));
+}
+
+/** How long one of yours may be out of reach before they find their way back to you, in seconds. */
+const LOST = 8;
+
+/**
+ * Nothing to fight, and in your pay: they do as they were told (wait somewhere, fetch something), keep up with you, and
+ * if they can't, they find their way back to you a little later. Returns energy spent, or undefined to just follow.
+ */
+export function hiredAct(g: Game, m: Monster, step: (x: number, y: number, toPlayer: boolean) => number): number | undefined {
+  const l = g.level, p = g.player, d = Math.hypot(p.px - m.px, p.py - m.py);
+  const fetch = m.marks.get("merc_fetch");
+  if (fetch !== undefined) {
+    const f = l.items.find((o) => o.item.uid === fetch);
+    if (!f || g.time > (m.marks.get("merc_fetch_t") ?? 0)) m.marks.delete("merc_fetch");
+    else if (f.x === m.tx && f.y === m.ty) {
+      l.items = l.items.filter((o) => o !== f);
+      mercTakes(g, m, f.item);
+      m.marks.delete("merc_fetch");
+      if (g.seen.has(m.uid)) g.msg(`${m.customName} takes up ${itemName(f.item, { article: true })}.`, "lightgrey");
+      return m.cost("move");
+    } else return step(f.x, f.y, false) || (m.marks.delete("merc_fetch"), 0);
+  }
+  if (m.marks.get("merc_stay")) {
+    const sx = m.marks.get("merc_sx") ?? m.tx, sy = m.marks.get("merc_sy") ?? m.ty;
+    m.marks.delete("merc_lost");
+    return m.tx === sx && m.ty === sy ? 0 : step(sx, sy, false);
+  }
+  // Out of reach: lost in the halls, or the long way round. A while later they turn up beside you.
+  const near = d < 7 && l.los(m.tx, m.ty, tileX(p), tileY(p));
+  if (near) { m.marks.delete("merc_lost"); return undefined; }
+  const since = m.marks.get("merc_lost");
+  if (since === undefined) { m.marks.set("merc_lost", g.time); return undefined; }
+  if (g.time - since < (d > 25 ? LOST / 2 : LOST)) return undefined;
+  m.marks.delete("merc_lost");
+  const s = g.freeSpotNear(tileX(p), tileY(p), 3, true);
+  if (!s) return undefined;
+  l.moveMonster(m, s[0], s[1]);
+  m.px = m.moveFromX = s[0] + 0.5; m.py = m.moveFromY = s[1] + 0.5; m.moveT = 1;
+  g.msg(`${m.customName} catches up with you.`, "lightgrey");
+  return m.cost("move");
 }

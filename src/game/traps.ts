@@ -166,6 +166,7 @@ export function triggerTrap(g: Game, a: Actor, x: number, y: number): boolean {
   // Traps only go off where the player can see (Crawl: see_cell_no_trans).
   if (!g.level.los(tileX(p), tileY(p), x, y)) return false;
   if (you && p.worships("Ashenzari", 4)) { g.msg("Ashenzari protects you from the trap.", "lightcyan"); return false; }
+  g.sfx({ k: "trapGo", x, y, trap: t.type });
   const smart = m ? m.def.intelligence === "human" : true;
   const who = you ? "You" : cap(a.name(true));
   const name = trapName(t);

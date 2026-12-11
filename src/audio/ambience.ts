@@ -63,7 +63,7 @@ export class Ambience {
     filter.type = "lowpass";
     filter.frequency.value = 600;
     gain.gain.value = 0;
-    const out = this.sound.direction(spot.x, spot.y, spot.h);
+    const out = this.sound.direction(spot.from?.x ?? spot.x, spot.from?.y ?? spot.y, spot.h);
     src.connect(filter).connect(gain).connect(out);
     this.sound.intoAmbience(out, 0.3);
     src.start(0, Math.random() * buffer.duration);
@@ -137,7 +137,10 @@ export class Ambience {
     const breath = Math.max(0, Math.sin(t * 0.19) * 0.6 + Math.sin(t * 0.083 + 2) * 0.6);
     this.bed("hall", 0.02 * r.hall * breath);
     this.bed("narrow", 0.035 * r.narrow * breath);
-    this.bed("gale", (around?.air === "day" || around?.air === "marsh" ? 0.06 : 0.1) * r.outdoors);
+    this.bed("gale", (around?.air === "day" || around?.air === "marsh" ? 0.06 : 0.1) * r.outdoors * (around?.weather === "storm" ? 1.8 : 1));
+    // Under the sky, rain is everywhere.
+    const wet = around?.weather === "rain" ? 0.12 : around?.weather === "storm" ? 0.2 : 0;
+    if (wet || this.beds.has("downpour")) this.bed("downpour", wet * r.outdoors);
     // The branch's own music recedes under the sky and is stifled between close walls.
     this.sound.setRoom({
       wet: this.echo * (r.outdoors ? 0.3 : 0.8 + 0.5 * r.hall), small: r.narrow, large: r.hall,
@@ -156,7 +159,7 @@ export class Ambience {
       this.lifeIn = rr(3, 9) * (r.outdoors ? 1 : 1.6);
       const a = Math.random() * Math.PI * 2, far = rr(4, 9);
       if (r.outdoors) this.life(around.air, px + Math.cos(a) * far, py + Math.sin(a) * far, 1 / (1 + far * 0.12));
-      else this.life(around.air, gap.x, gap.y, loudness("wind", Math.hypot(gap.x - px, gap.y - py)) * 0.9);
+      else this.life(around.air, gap.from?.x ?? gap.x, gap.from?.y ?? gap.y, loudness("wind", Math.hypot(gap.x - px, gap.y - py)) * 0.9);
     }
     if ((this.splashIn -= dt) <= 0) {
       this.splashIn = rr(1.5, 5);

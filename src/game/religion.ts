@@ -621,9 +621,10 @@ export function religionTurn(g: Game): void {
   const god = p.god;
   const r = p.rank();
   // Piety slowly decays for gods who reward killing; Uskayaw's drains fast outside combat.
+  // Half as fast as Crawl's: real time leaves you longer between fights than turns do.
   if (god === "Uskayaw") {
-    if (f.piety > 0 && g.time - (p.marks.get("usk_last") ?? 0) > TURN_SECONDS * 3 && coinflip()) losePietyQuiet(g, 1);
-  } else if (KILL_GODS.has(god) && f.piety > 15 && oneChanceIn(120)) losePietyQuiet(g, 1);
+    if (f.piety > 0 && g.time - (p.marks.get("usk_last") ?? 0) > TURN_SECONDS * 3 && oneChanceIn(4)) losePietyQuiet(g, 1);
+  } else if (KILL_GODS.has(god) && f.piety > 15 && oneChanceIn(240)) losePietyQuiet(g, 1);
   maybeGift(g);
   switch (god) {
     case "Xom": xomTurn(g); break;

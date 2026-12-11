@@ -31,6 +31,10 @@ export const enum F {
   GRATE,
   ORB_PEDESTAL,
   ABANDONED_SHOP,
+  /** A fountain whose water heals all; see fountains.ts. */
+  BLESSED_FOUNTAIN,
+  /** A platform to travel between floors by; see waypoints.ts. */
+  WAYPOINT,
   COUNT,
 }
 
@@ -77,6 +81,8 @@ def(F.TRAP, "trap", false, false, 0xc03030);
 def(F.GRATE, "iron grate", true, false, 0x5a6a7a);
 def(F.ORB_PEDESTAL, "pedestal", false, false, 0xffd060);
 def(F.ABANDONED_SHOP, "abandoned shop", true, false, 0x806040);
+def(F.BLESSED_FOUNTAIN, "blessed fountain", true, false, 0xfff0a0);
+def(F.WAYPOINT, "waypoint", false, false, 0x60d0ff);
 
 export function featProps(f: F): FeatProps {
   return P[f];

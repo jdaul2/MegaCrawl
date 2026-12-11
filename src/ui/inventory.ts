@@ -8,6 +8,7 @@ import { equipSlotsFor, isUsable } from "../game/itemuse";
 import type { EquipSlot, Player } from "../game/player";
 import { DRAG } from "./dnd";
 import { drawDoll, itemIcon } from "./tiles";
+import { itemColour } from "./itemcolour";
 
 export interface InventoryHost {
   game: Game;
@@ -81,7 +82,7 @@ export function renderInventory(host: InventoryHost): string {
   let details = `<div class="muted hint">Drag items onto the doll or a slot to equip; drag equipment back to the pack to remove it.
 Drop potions or scrolls on the doll to use them. Drag potions, scrolls and wands to the action bar.
 Double-click (or right-click) to use / equip. Letters select; with an item selected, w wears/removes it, q quaffs (or quivers) it, r reads it, e evokes it and d drops it. Using items keeps this screen open.</div>`;
-  const describe = (it: Item) => `<div class="desc-head">${iconHtml(it)}<b>${esc(itemName(it))}${isMelded(p, it) ? " (melded)" : ""}</b></div><div class="desc">${esc(itemDescription(it))}</div>`;
+  const describe = (it: Item) => `<div class="desc-head">${iconHtml(it)}<b style="color:${isMelded(p, it) ? "#6e6e6e" : itemColour(it, p)}">${esc(itemName(it))}${isMelded(p, it) ? " (melded)" : ""}</b></div><div class="desc">${esc(itemDescription(it))}</div>`;
   const it = host.selected, lying = it ? floor.findIndex((fi) => fi.item.uid === it.uid) : -1;
   if (it && p.inventory.some((i) => i.uid === it.uid)) {
     const eq = p.isEquipped(it);

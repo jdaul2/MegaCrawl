@@ -1,5 +1,6 @@
 // God invocations from Crawl 0.34 (god-abil.cc, ability.cc), adapted to real time: each needs a
 // piety rank (Crawl's god_powers table), may cost piety or gold, and has a cooldown in seconds.
+import { crumble } from "./dig";
 import { TURN_SECONDS } from "../constants";
 import { DATA } from "../data";
 import { blocksWay, staffShops } from "./keepers";
@@ -858,6 +859,7 @@ export const GOD_ABILITIES: AbilityDef[] = [
       }
       let n = 0;
       for (const [x, y] of shuffle(cells).slice(0, 5)) {
+        crumble(g, x, y, l.get(x, y));
         l.set(x, y, F.FLOOR);
         if (ally(g, pick(["oklob sapling", "oklob plant", "briar patch"])!, 60, [x, y], 0)) n++;
       }

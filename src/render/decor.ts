@@ -763,10 +763,19 @@ export class LevelDecor {
     for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
       const f = l.get(x, y), cx = (x + 0.5) * TILE, cz = (y + 0.5) * TILE;
       const h = hash2(x * 11, y * 5 + 1), gy = this.terrain.ground(x + 0.5, y + 0.5);
-      if (f === F.FOUNTAIN) {
+      if (f === F.FOUNTAIN || f === F.BLESSED_FOUNTAIN) {
+        const holy = f === F.BLESSED_FOUNTAIN;
         for (let i = 0; i < 30; i++) {
           const a = i * 2.4, v = 0.42 + hash2(i, x) * 0.22;
-          this.emitted.push({ p: [cx, gy + 1.3, cz], v: [Math.cos(a) * v, 1.5, Math.sin(a) * v], life: 1.0, phase: i / 30 + hash2(i, y) * 0.2, size: [0.05, 0.08], colour: 0xa0d0ff, alpha: 0.75, grav: 4.6 });
+          this.emitted.push({ p: [cx, gy + 1.3, cz], v: [Math.cos(a) * v, 1.5, Math.sin(a) * v], life: 1.0, phase: i / 30 + hash2(i, y) * 0.2, size: [0.05, 0.08], colour: holy ? 0xfff0c0 : 0xa0d0ff, alpha: holy ? 0.9 : 0.75, grav: 4.6 });
+        }
+        if (holy) {
+          // Motes of light rise from it and drift away, and it lights the room around it.
+          for (let i = 0; i < 26; i++) {
+            const a = i * 2.4, r = 0.2 + hash2(i, x + y) * 0.6;
+            this.emitted.push({ p: [cx + Math.cos(a) * r, gy + 0.5, cz + Math.sin(a) * r], v: [Math.cos(a) * 0.05, 0.45 + hash2(y, i) * 0.3, Math.sin(a) * 0.05], life: 3 + hash2(i, y) * 1.5, phase: i / 26, size: [0.05, 0.01], colour: 0xffe8a0, alpha: 0.95, sway: 0.25 });
+          }
+          this.spots.push({ pos: new THREE.Vector3(cx, gy + 1.4, cz), colour: 0xffe2a0, power: 7, cx: x, cy: y, phase: h * 50 });
         }
       } else if (f === F.ALTAR) {
         for (const [ox, oz] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) {

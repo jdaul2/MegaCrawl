@@ -90,6 +90,8 @@ export class Fighter {
   private readonly left: Hand;
   private readonly weapon?: Item;
   private readonly ranged: boolean;
+  /** A sling's cords and pouch, which are whirled round the hand. */
+  private readonly sling?: THREE.Object3D;
   /** Seconds since a shot, throw or spell began, and how long it takes. */
   private other?: { how: "shoot" | "throw" | "cast"; t: number; dur: number };
   private leftNext = false;
@@ -110,6 +112,7 @@ export class Fighter {
     this.right = new Hand(P.arms[1], 1);
     this.weapon = m.inv.weapon;
     this.ranged = !!this.right.hold?.ranged;
+    this.sling = this.right.grip?.getObjectByName("sling");
   }
 
   private get set() {
@@ -179,7 +182,22 @@ export class Fighter {
       kl = Math.max(kl, up);
     }
     const to = (h: Hand, x: number, y: number, z: number, k: number) => h.held.position.lerp(v3(x, y, z), k);
-    if (o?.how === "shoot") {
+    if (this.sling) {
+      this.sling.rotation.x = 0;
+      this.sling.getObjectByName("bullet")!.visible = true;
+    }
+    if (o?.how === "shoot" && this.sling) {
+      // A sling is whirled round once above the shoulder and let go of as the arm drives forward; the empty pouch flies on
+      // and falls back to hang.
+      const w = Math.min(0.2, o.dur * 0.4), a = clamp(o.t / w), after = Math.max(0, o.t - w), fwd = smooth(after / 0.12);
+      to(right, 0.3 - 0.16 * fwd, 0.08 + 0.08 * Math.sin(a * Math.PI) - 0.16 * fwd, -0.3 - 0.45 * fwd, on);
+      right.held.quaternion.slerp(new THREE.Quaternion(), on);
+      kr = Math.max(kr, on);
+      // How far round from hanging, past the back and over the top.
+      const go = Math.PI + 0.4, turn = o.t < w ? (Math.PI * 2 + go) * a * a : go + (Math.PI * 2 - go) * smooth(after / Math.max(0.05, o.dur - w));
+      this.sling.rotation.x = -turn;
+      this.sling.getObjectByName("bullet")!.visible = o.t < w;
+    } else if (o?.how === "shoot") {
       // The weapon is held out, and jumps back with the shot; the other hand is at the string.
       const kick = Math.sin(Math.PI * clamp(o.t / 0.25)) * 0.08;
       to(right, 0.12, -0.08, -0.78 + kick, on);

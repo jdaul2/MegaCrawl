@@ -3,6 +3,11 @@ import { F, featProps, isWallLike } from "../dungeon/feature";
 import type { Game } from "./game";
 import { fireGeneric } from "./spells";
 
+/** A cell of wall (of `was`) has given way: stone falls and dust rises there, and it is heard. */
+export function crumble(g: Game, x: number, y: number, was: F): void {
+  g.sfx({ k: "crumble", x, y, f: was });
+}
+
 /** Rock gives way anywhere, even in a vault's walls. A vault's dressed stone doesn't, and nothing opens the edge of the map. */
 function diggable(g: Game, x: number, y: number): boolean {
   const l = g.level, f = l.get(x, y);

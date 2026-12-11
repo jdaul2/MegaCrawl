@@ -299,7 +299,14 @@ export class AudioDirector {
         SOUND.play(c === "gold" ? "pickup_gold" : c === "gem" ? "pickup_gem" : c === "rune" || c === "orb" ? "rune" : c === "book" || c === "scroll" ? "pickup_book" : "pickup", { volume: 0.7 });
         break;
       }
-      case "use": SOUND.play(e.what, { volume: 0.7 }); break;
+      case "use":
+        SOUND.play(e.what, { volume: 0.7 });
+        // Every scroll goes off with a sound of its own as its words burn away.
+        if (e.what === "read" && e.sub?.startsWith("SCR_")) {
+          const pitch = 0.75 + ([...e.sub].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 50) / 100;
+          setTimeout(() => SOUND.play(e.sub === "SCR_FOG" || e.sub === "SCR_POISON" ? "mon_hiss" : "cast", { volume: 0.55, rate: pitch }), 180);
+        }
+        break;
       case "chest": {
         const at = { x: e.chest.x + 0.5, y: e.chest.y + 0.5 };
         SOUND.play("door_open", { ...at, volume: 0.8, rate: 1.25 });
@@ -307,6 +314,56 @@ export class AudioDirector {
           SOUND.play("cast", { ...at, volume: 0.7 });
           setTimeout(() => SOUND.play("rune", { volume: 0.8 }), 450);
         } else setTimeout(() => SOUND.play("pickup_gold", { ...at, volume: 0.6 }), 350);
+        break;
+      }
+      case "bell": {
+        const at = { x: e.x + 0.5, y: e.y + 0.5 };
+        // The five bells of the echoing room on a pentatonic scale; the great bells deep; one rung out of turn just clunks.
+        if (e.pitch >= 0) SOUND.play("bell", { ...at, volume: 0.9, rate: 0.85 * 2 ** ([0, 2, 4, 7, 9][e.pitch] / 12) });
+        else if (e.pitch === -2) SOUND.play("hit_heavy", { ...at, volume: 0.8, rate: 0.5 });
+        else SOUND.play("bell", { ...at, volume: e.pitch === -1 ? 0.3 : 1, rate: 0.42 });
+        break;
+      }
+      case "piece": {
+        const at = { x: e.x + 0.5, y: e.y + 0.5 }, play = (ev: string, rate = 1, volume = 0.8, ms = 0) => (ms ? setTimeout(() => SOUND.play(ev, { ...at, volume, rate }), ms) : SOUND.play(ev, { ...at, volume, rate }));
+        switch (e.what) {
+          case "snuff": play("cast_air", 0.6, 0.6); break;
+          case "grind": play("step_rock", 0.55, 0.9); play("step_rock", 0.5, 0.7, 220); break;
+          case "valve": play("door_open", 0.5, 0.9); play("impact_water", 0.6, 0.8, 500); play("impact_water", 0.5, 0.6, 1400); break;
+          case "bar": play("hit_wood", 0.6, 0.9); play("door_close", 0.7, 0.6, 300); break;
+          case "knock": play("hit_wood", 1.1, 0.7); play("hit_wood", 1.0, 0.7, 180); play("hit_wood", 0.8, 0.8, 1000); play("hit_wood", 0.75, 0.8, 1180); break;
+          case "take": play("heal", 0.8, 0.7); break;
+          case "lever": play("zap", 0.7, 0.9); break;
+          case "spring": play("zap", 1.2, 0.6); break;
+          case "scrape": play("step_drag", 0.8, 0.9); break;
+          case "dig": play("step_rock", 0.7, 0.9); play("step_rock", 0.6, 0.9, 350); play("pickup_gem", 1, 0.8, 900); break;
+        }
+        break;
+      }
+      case "lever": {
+        // The clank of the lever, then stone grinding as the wall goes up.
+        SOUND.play("zap", { x: e.x + 0.5, y: e.y + 0.5, volume: 0.9, rate: 0.7 });
+        const at = { x: e.doorX + 0.5, y: e.doorY + 0.5 };
+        for (const [ms, ev, rate] of [[250, "hit_stone", 0.6], [650, "step_rock", 0.5], [1200, "step_rock", 0.45], [1800, "step_rock", 0.5], [2550, "hit_heavy", 0.6]] as const) setTimeout(() => SOUND.play(ev, { ...at, volume: 0.9, rate }), ms);
+        break;
+      }
+      case "crumble": {
+        // Stone cracking and coming down, then the rubble settling. Many at once (a blast) are heard as a few.
+        const now = performance.now();
+        if (now - this.crumbled < 70) break;
+        this.crumbled = now;
+        const at = { x: e.x + 0.5, y: e.y + 0.5 };
+        SOUND.play("hit_stone", { ...at, volume: 0.9, rate: 0.5, rateJitter: 0.12 });
+        SOUND.play("impact_earth", { ...at, volume: 0.6, rate: 0.85, rateJitter: 0.1 });
+        setTimeout(() => SOUND.play("step_rock", { ...at, volume: 0.8, rate: 0.55, rateJitter: 0.1 }), 140);
+        setTimeout(() => SOUND.play("step_rock", { ...at, volume: 0.5, rate: 0.7, rateJitter: 0.1 }), 380);
+        break;
+      }
+      case "trapGo": {
+        // The click of whatever sets it off; the magic and the bell are heard by themselves.
+        const at = { x: e.x + 0.5, y: e.y + 0.5 };
+        if (e.trap === "plate" || e.trap === "net" || e.trap === "shaft") SOUND.play("zap", { ...at, volume: 0.8, rate: 0.8 });
+        if (e.trap === "shaft") setTimeout(() => SOUND.play("step_rock", { ...at, volume: 0.9 }), 120);
         break;
       }
       case "prop": {
@@ -330,6 +387,8 @@ export class AudioDirector {
   }
 
   private raging = false;
+  /** When stone last came down (see "crumble"). */
+  private crumbled = 0;
   /** Going berserk: a scream of rage, in your own voice, with a roar under it. */
   private rage(): void {
     const p = this.game.player, on = p.status.has("berserk") && !this.game.over;

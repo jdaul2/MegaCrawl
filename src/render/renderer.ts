@@ -1,9 +1,11 @@
+import { waypointMark } from "../game/waypoints";
 import { mutVision } from "../game/mutations";
 import { updateVines } from "./vines";
 import * as THREE from "three";
+import { stuff } from "./surface";
 import { EYE_HEIGHT, FLY_LIFT, TILE, WALL_HEIGHT, colourOf } from "../constants";
 import { isDoor } from "../dungeon/doors";
-import { F, isSolid, isWallLike } from "../dungeon/feature";
+import { F, featProps, isSolid, isWallLike } from "../dungeon/feature";
 import { DATA } from "../data";
 import { type Actor, hasStatus, hostileTo, tileX, tileY } from "../game/actor";
 import { facing } from "../game/ai";
@@ -14,11 +16,13 @@ import type { Chest } from "../game/chests";
 import { type Item, itemName } from "../game/items";
 import type { Ongoing } from "../game/magic";
 import type { Monster } from "../game/monster";
+import { Approaches } from "./approach";
 import type { Surroundings } from "../audio/places";
 import { gauntlet, reach } from "./arms";
 import { ChestView } from "./chestview";
 import { finely, itemMesh, orb, shield, shieldColour } from "./itemmodels";
 import type { BowRig } from "./bowrig";
+import type { SlingRig } from "./slingrig";
 import { LauncherView } from "./launcherview";
 import { shared as lightmap } from "./lightmap";
 import { Outside, type Space } from "./outside";
@@ -28,12 +32,14 @@ import { type Design, designOf } from "./legends";
 import { MonsterView, outfit } from "./monsters";
 import { OPTIONS, onOptions } from "../ui/options";
 import { BRAND_COLOUR, Vfx } from "./vfx";
-import { sunDirection } from "./sky";
+import { sunDirection, watchMoon } from "./sky";
+import { SOUND } from "../audio/sound";
 import { Arm, PUNCH_SECONDS, Recoil, type StrokeSet, strokesFor } from "./swing";
 import { type Pose, animateWeapon, radiant, weaponModel } from "./weapons";
 import { LevelView } from "./world";
 import { Grade, type GradeLevels } from "./grade";
 import { type ProjView, animateProjectile, buildProjectile, disposeProjectile, endProjectile, lookOf } from "./projlook";
+import { weatherNow } from "../game/weather";
 
 /** The colour the view takes inside thick smoke. */
 const SMOKE = new THREE.Color(0x4c4c52);
@@ -64,6 +70,8 @@ const haze = (c: number): number => [16, 8, 0].reduce((sum, b) => sum + (Math.mi
 export class Renderer {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
+  /** Lightning outside: thunder follows, after a while and this loud. */
+  onThunder?: (delay: number, loud: number) => void;
   camera = new THREE.PerspectiveCamera(75, 1, 0.05, 40);
   private levelView?: LevelView;
   readonly monsterViews = new Map<number, MonsterView>();
@@ -120,7 +128,8 @@ export class Renderer {
   private vmLight = new THREE.PointLight(0xffffff, 0, 3.5, 1.5);
   private vmAura: { brand: string; plus: number; design?: Design } = { brand: "", plus: 0 };
   private vmLive: THREE.Object3D[] = [];
-  private vmBow?: BowRig;
+  /** A bow or a sling, which move by themselves. */
+  private vmBow?: BowRig | SlingRig;
   private vmKey = "";
   /** Sleep, paralysis and rage, as they show in the view; and the pass that shows them. */
   private grade = new Grade();
@@ -238,6 +247,7 @@ export class Renderer {
     for (const v of this.dyingViews) { this.scene.remove(v.root); v.dispose(); }
     this.monsterViews.clear();
     this.dyingViews = [];
+    this.approaches?.clear();
     for (const o of this.itemViews.values()) { this.scene.remove(o); disposeTree(o); }
     this.itemViews.clear();
     for (const p of this.projViews.values()) { this.scene.remove(p.mesh); p.mesh.geometry.dispose(); (p.mesh.material as THREE.Material).dispose(); }
@@ -246,6 +256,9 @@ export class Renderer {
     this.spellViews.clear();
     this.vfx.clear();
     this.levelView = new LevelView(this.game.level);
+    this.levelView.waypointLit = () => this.game.player.marks.has(waypointMark(this.game.level.key));
+    // Rubble from rock is the colour its walls are drawn in; from anything else, the colour of what it was.
+    this.vfx.wallColour = (f) => (f === F.ROCK || f === F.TREE || f === F.CLEAR_ROCK || f === this.game.level.wallFeat ? this.levelView!.rockShade : featProps(f).colour);
     this.scene.add(this.levelView.group);
     const { sky, fog: indoorFog } = this.levelView.terrain.theme;
     const dim = sky ? 1 : daylight(this.game.level.branch, this.game.level.depth);
@@ -268,6 +281,8 @@ export class Renderer {
     }
     this.vfx.accent = this.levelView.terrain.theme.accent;
     this.vfx.onProp = (id) => this.levelView?.breakProp(id);
+    this.vfx.onTrap = (x, y) => this.levelView?.fireTrap(x, y);
+    this.vfx.onLever = (x, y) => this.liftWall(x, y);
     for (const v of this.chestViews.values()) { this.scene.remove(v.root); v.dispose(); }
     this.chestViews.clear();
     const T = this.levelView.terrain, level = this.game.level;
@@ -359,6 +374,9 @@ export class Renderer {
     v.castShadow(base, step ? (x, z) => Math.floor(x / TILE) === cx && Math.floor(z / TILE) === cy ? this.rest(x / TILE, z / TILE) : T.standAt(x, z) : T.standAt, f === F.LAVA ? 0 : f === F.DEEP_WATER ? 0.25 : f === F.SHALLOW_WATER ? 0.5 : 1);
   }
 
+  /** Fliers on their way in from the sky to a balcony. */
+  private approaches?: Approaches;
+
   private syncMonsters(dt: number): void {
     const g = this.game;
     const alive = new Set<number>();
@@ -370,6 +388,7 @@ export class Renderer {
         if (v) { this.scene.remove(v.root); v.dispose(); }
         v = new MonsterView(m);
         if (turned !== undefined) v.parts.root.rotation.y = turned;
+        else this.approaches?.handOver(g.level, m, v, g.time);
         v.free = (x, z) => !isSolid(g.level.get(Math.floor(x / TILE), Math.floor(z / TILE)));
         this.monsterViews.set(m.uid, v);
         this.scene.add(v.root);
@@ -487,6 +506,8 @@ export class Renderer {
   }
 
   private lootTag?: HTMLDivElement;
+  /** The thing on the floor whose name shows, if any: E fetches it. */
+  lookedLoot?: number;
   /** What the thing on the floor you look at, close by, is: a small word above it. */
   private lootLabel(): void {
     const g = this.game, l = g.level, cam = this.camera.position, ahead = new THREE.Vector3();
@@ -501,6 +522,7 @@ export class Renderer {
       const k = to.dot(ahead) / d;
       if (k > most) { most = k; best = { fi, o }; }
     }
+    this.lookedLoot = best?.fi.item.uid;
     if (!best) { if (this.lootTag) this.lootTag.style.display = "none"; return; }
     if (!this.lootTag) {
       this.lootTag = document.createElement("div");
@@ -882,9 +904,38 @@ export class Renderer {
     }
   }
 
+  /** Stretches of wall that a lever has lifted, on their way up into the ceiling. */
+  private slabs: { mesh: THREE.Mesh; base: number; t: number; x: number; y: number }[] = [];
+  private liftWall(x: number, y: number): void {
+    const base = this.ground(x + 0.5, y + 0.5);
+    const l = this.game.level, cell = l.idx(x, y), wall = [...(l.levers?.values() ?? [])].find((v) => v.door === cell)?.wall ?? l.wallFeat;
+    const look = this.levelView?.wallLook(wall) ?? stuff("stone", 0x6a6660, { flatShading: true }, 1.2);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(TILE * 0.999, WALL_HEIGHT, TILE * 0.999), look);
+    mesh.position.set((x + 0.5) * TILE, base + WALL_HEIGHT / 2, (y + 0.5) * TILE);
+    this.scene.add(mesh);
+    this.slabs.push({ mesh, base, t: 0, x, y });
+  }
+  private raiseSlabs(dt: number): void {
+    for (const s of [...this.slabs]) {
+      s.t += dt;
+      // A jolt, then a slow grinding climb, shaking a little, with dust falling from where it meets the floor.
+      const k = Math.max(0, s.t - 0.25) / 2.4, up = Math.min(1, k) * WALL_HEIGHT;
+      s.mesh.position.y = s.base + WALL_HEIGHT / 2 + up;
+      s.mesh.position.x = (s.x + 0.5) * TILE + (k < 1 ? Math.sin(s.t * 47) * 0.012 : 0);
+      if (k < 1 && Math.random() < dt * 14) this.vfx.spray(new THREE.Vector3((s.x + 0.5) * TILE, s.base + up + 0.05, (s.y + 0.5) * TILE), { cols: [0x8a7f70, 0x6a6258], n: 3, speed: [0.2, 0.6], life: [0.6, 1.2], size: [0.15, 0.3], grow: 2, norm: true, alpha: 0.4, spread: 0.6 });
+      if (k >= 1) {
+        this.scene.remove(s.mesh);
+        s.mesh.geometry.dispose();
+        (s.mesh.material as THREE.Material).dispose();
+        this.slabs.splice(this.slabs.indexOf(s), 1);
+      }
+    }
+  }
+
   render(dt: number, moving: boolean): void {
     const g = this.game;
     this.time += dt;
+    this.raiseSlabs(dt);
     const p = g.player;
     const lvl = g.level;
     if (this.levelView && this.levelView.level !== lvl) this.rebuildLevel();
@@ -916,8 +967,10 @@ export class Renderer {
     this.vfx.playerX = p.px;
     this.vfx.playerY = p.py;
     this.vfx.hand.copy(this.vfx.flat(this.vmHand.getWorldPosition(new THREE.Vector3())));
+    if (this.levelView) { this.levelView.weather = weatherNow(g); this.levelView.onThunder = this.onThunder; }
     this.levelView?.update(dt, this.time, this.camera.position, this.renderer.domElement.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
     this.takeRebuild();
+    (this.approaches ??= new Approaches(this.scene)).update(vdt, g.time, g.level, this.levelView?.terrain, this.camera.position);
     this.syncMonsters(dt);
     this.syncItems(vdt);
     this.syncChests(vdt);
@@ -943,8 +996,11 @@ export class Renderer {
     lv.sleep = slept ? Math.min(1, lv.sleep + dt / 3.5) : Math.max(0, lv.sleep - dt * 3);
     lv.held = held && !slept ? Math.min(1, lv.held + dt * 4) : Math.max(0, lv.held - dt * 3);
     lv.rage = hasStatus(p, "berserk") && !g.over ? Math.min(1, lv.rage + dt * 3) : Math.max(0, lv.rage - dt * 1.5);
-    this.grade.render(this.renderer, this.scene, out.shows ? out.camera : this.camera, lv, this.time);
+    const eye = out.shows ? out.camera : this.camera;
+    if (watchMoon(dt, eye.getWorldDirection(this.facing), this.levelView?.moonDir)) SOUND.stinger();
+    this.grade.render(this.renderer, this.scene, eye, lv, this.time);
   }
+  private readonly facing = new THREE.Vector3();
 
   /** Where the camera outside may go: not into walls, closed doors, the floor or the ceiling. */
   private readonly space: Space = {

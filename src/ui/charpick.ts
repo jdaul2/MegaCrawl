@@ -2,6 +2,7 @@
 import { DATA } from "../data";
 import { weaponChoices } from "../game/player";
 import type { NewChar } from "../net/protocol";
+import { GRAVEDIGGER, graveOpen } from "./graves";
 
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -19,7 +20,7 @@ const lastName = () => { try { return localStorage.getItem(NAME_KEY); } catch { 
 
 export class CharPicker {
   private species = Object.values(DATA.species).sort((a, b) => a.name.localeCompare(b.name));
-  private jobs = Object.values(DATA.jobs).sort((a, b) => (a.category ?? "").localeCompare(b.category ?? "") || a.name.localeCompare(b.name));
+  private jobs = Object.values(DATA.jobs).filter((j) => j.id !== GRAVEDIGGER || graveOpen()).sort((a, b) => (a.category ?? "").localeCompare(b.category ?? "") || a.name.localeCompare(b.name));
   private sp = this.species.find((s) => s.id === "SP_MINOTAUR") ?? this.species[0];
   private job = this.jobs.find((j) => j.id === "JOB_FIGHTER") ?? this.jobs[0];
   private weapon?: string;

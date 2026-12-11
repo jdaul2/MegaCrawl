@@ -31,6 +31,8 @@ export interface Item {
   /** Bound by Ashenzari: can't be removed; boosts the curses' skills. */
   cursed?: boolean;
   curses?: string[];
+  /** It has been worn or wielded: something you'd miss (see setpieces.ts). */
+  used?: 1;
   /** You put it down yourself: it isn't picked up again unless you ask for it. */
   dropped?: boolean;
   /** A bot began with it (see bot.ts). */
@@ -341,6 +343,8 @@ export function makeWeapon(level: number, sub?: string): Item {
   const w = DATA.items.weapons[id];
   if (level >= 0 && (id === "WPN_HAND_CANNON" || id.startsWith("WPN_DEMON") || xChanceInY(51 + level, 200))) {
     if (w?.brands.length) item.brand = weighted(w.brands.map(([b, n]) => [b, n] as const));
+    // Crawl's tables give most weapons a small chance of chaos; ours were read without it.
+    if (item.brand && item.brand !== "SPWPN_NORMAL" && !id.startsWith("WPN_DEMON") && oneChanceIn(20)) item.brand = "SPWPN_CHAOS";
     item.plus += nicePlusses(level);
     if ((!item.brand || item.brand === "SPWPN_NORMAL") && item.plus < 3) item.plus = 0;
   } else if (oneChanceIn(12)) {
@@ -596,6 +600,15 @@ function becomeUnrand(item: Item, u: (typeof DATA.unrands)[number]): void {
   item.plus = parseInt(u.plus ?? "0", 10) || 0;
   item.brand = u.brand;
   item.art = { name: u.name, props: unrandProps(u.props), bools: (u.bool ?? "").split(",").map((s) => s.trim()).filter(Boolean), unrand: true };
+}
+
+/** Make an item an artefact: one of Crawl's own of its kind now and then, if any is left, else one of its own. */
+export function artefactFrom(item: Item, level: number): void {
+  if (oneChanceIn(3)) {
+    const cands = DATA.unrands.filter((u) => { const o = parseUnrandObj(u.obj); return o && o.cls === item.cls && !usedUnrands.has(u.name) && (o.sub in DATA.items.weapons || o.sub in DATA.items.armour || o.sub in DATA.items.jewellery); });
+    if (cands.length) { becomeUnrand(item, pick(cands)); return; }
+  }
+  maybeArtefact(item, level, true);
 }
 
 /** Make an item an artefact outright (acquirement). */

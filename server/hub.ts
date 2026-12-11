@@ -4,6 +4,7 @@ import { isCommand } from "../src/game/commands";
 import { itemUids } from "../src/game/items";
 import { monsterUids } from "../src/game/monster";
 import { PROTOCOL, type ToClient, type ToServer } from "../src/net/protocol";
+import { PERIODS, type Period, isPublic, isRanked } from "../src/game/world";
 import { isVoice } from "../src/net/speech";
 import { type Store, newCode, newId } from "./db";
 import type { Link, Member, Watcher } from "./member";
@@ -252,9 +253,13 @@ export class Hub {
       case "watch": this.watch(s, String(m.id)); return;
       case "say": me?.answer(m.id, typeof m.v === "string" ? m.v : undefined); return;
 
-      case "chars": if (m.mode === "pve" || m.mode === "pvp") s.send({ m: "chars", mode: m.mode, list: this.store.characters(s.account, m.mode) }); return;
+      case "chars": if (isPublic(m.mode)) s.send({ m: "chars", mode: m.mode, list: this.store.characters(s.account, m.mode) }); return;
       case "rooms": s.send({ m: "rooms", list: this.store.rooms(s.account) }); return;
-      case "scores": s.send({ m: "scores", list: this.store.scores(s.account) }); return;
+      case "scores": {
+        const mode = isRanked(m.mode) ? m.mode : "pvp", period = PERIODS.includes(m.period as Period) ? m.period! : "all";
+        s.send({ m: "scores", mode, period, list: this.store.scores(s.account, mode, period) });
+        return;
+      }
       case "delete": this.forget(s, String(m.id)); return;
 
       case "create": {
@@ -307,7 +312,7 @@ export class Hub {
     s.account = account;
     const r = this.find(account), resume = !!r?.members.get(account)?.g && !r.members.get(account)!.quit;
     const count = (mode: string) => [...this.rooms.values()].reduce((n, x) => n + (x.mode === mode ? x.online : 0), 0);
-    s.send({ m: "welcome", token: t, resume, online: { pve: count("pve"), pvp: count("pvp") } });
+    s.send({ m: "welcome", token: t, resume, online: { pve: count("pve"), hcpve: count("hcpve"), pvp: count("pvp") } });
     if (resume) this.join(s, r!);
   }
 
@@ -347,9 +352,10 @@ export class Hub {
 
   private play(s: Session, m: Extract<ToServer, { m: "play" }>): void {
     const no = (why: string) => s.send({ m: "no", why }), mode = m.mode;
-    if (mode !== "pve" && mode !== "pvp") return;
+    if (!isPublic(mode)) return;
     const fresh = !m.id, id = m.id ? String(m.id) : newId();
     const max = mode === "pve" ? PVE_CHARS : PVP_CHARS;
+
     // Back to a character that hasn't left yet.
     const there = this.find(s.account), lingering = there?.members.get(s.account);
     if (there && lingering?.g && lingering.charId === id && there !== s.room) { this.join(s, there); return; }

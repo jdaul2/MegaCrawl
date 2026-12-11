@@ -10,7 +10,8 @@ import { acquire } from "./acquire";
 import { SKILLS, type Skill, tileX, tileY } from "./actor";
 import { chestAt, chestInReach } from "./chests";
 import type { TravelGoal } from "./explore";
-import type { Game } from "./game";
+import type { Game, MenuShown } from "./game";
+import { startWaypoint } from "./waypoints";
 import { type Item, itemName } from "./items";
 import { applyReadTarget, dropItem, equipItem, evoke, memorise, quaff, read, unequipItem } from "./itemuse";
 import { ACTION_SLOTS, type ActionSlot, EQUIP_SLOTS, type EquipSlot } from "./player";
@@ -36,10 +37,11 @@ export type Cmd =
   | { k: "acquire"; scroll: number; choice: number }
   | { k: "buy"; x: number; y: number; item: number }
   | { k: "chest" | "door"; x: number; y: number }
-  | { k: "trap"; cell: number }
   | { k: "bar"; slots: unknown; sel: number; seen: unknown }
   | { k: "recall" | "invite" | "accept" | "decline"; who: number }
-  | { k: "convoy"; goal: string };
+  | { k: "convoy"; goal: string }
+  | { k: "waypoint"; place: string }
+  | { k: "menu"; menu: unknown };
 
 /** These take time, so online they have to wait their turn. */
 export const TAKES_TIME = new Set<Cmd["k"]>(["attack", "fire", "equip", "remove", "quaff", "read", "evoke", "throw", "drop", "cast", "memorise", "ability", "acquire", "chest"]);
@@ -91,9 +93,11 @@ export function runCommand(g: Game, c: Cmd): boolean {
       if (c.k === "throw") g.fireQuiver();
       else g.msg(`You quiver ${itemName(item)}.`, "lightgrey");
       return true;
+    case "menu": g.menu = menuFrom(c.menu); return true;
     case "take": {
       const fi = l.items.find((f) => f.item.uid === c.item);
-      return !!fi && fi.x === tileX(p) && fi.y === tileY(p) && g.pickUpFloorItem(fi);
+      // A cell off is still in reach: where you are may not have got here yet.
+      return !!fi && Math.abs(fi.x - tileX(p)) <= 1 && Math.abs(fi.y - tileY(p)) <= 1 && g.pickUpFloorItem(fi);
     }
 
     case "cast": g.castSpell(p.spells.indexOf(c.spell), c.spoken === 1); return true;
@@ -139,8 +143,8 @@ export function runCommand(g: Game, c: Cmd): boolean {
       return !!chest;
     }
     case "door": if (near(g, c.x, c.y)) g.openDoor(c.x, c.y); return true;
-    case "trap": if (near(g, c.cell % l.w, Math.floor(c.cell / l.w))) g.allowTrap(c.cell); return true;
     case "bar": return setBar(g, c.slots, c.sel, c.seen);
+    case "waypoint": startWaypoint(g, c.place); return true;
   }
 
   // The rest is for playing with others.
@@ -183,6 +187,26 @@ function setBar(g: Game, slots: unknown, sel: number, seen: unknown): boolean {
 /** Whether something received looks like a command at all: flat, with short strings and finite numbers. */
 export function isCommand(c: unknown): c is Cmd {
   if (!c || typeof c !== "object" || typeof (c as Cmd).k !== "string") return false;
-  const bar = (c as Cmd).k === "bar";
-  return Object.entries(c).every(([k, v]) => (typeof v === "string" ? v.length < 64 : typeof v === "number" ? Number.isFinite(v) : bar && (k === "slots" || k === "seen")));
+  const bar = (c as Cmd).k === "bar", menu = (c as Cmd).k === "menu";
+  return Object.entries(c).every(([k, v]) => (typeof v === "string" ? v.length < 64 : typeof v === "number" ? Number.isFinite(v) : bar && (k === "slots" || k === "seen") || menu && k === "menu"));
+}
+
+const MENUS = ["inventory", "spells", "skills", "character", "select", "shop", "god", "acquire", "waypoints"];
+/** What a player says they have open, taken only as far as it makes sense: it goes on to whoever watches them. */
+function menuFrom(v: unknown): MenuShown | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>, out: MenuShown = { k: "" };
+  if (typeof o.k !== "string" || !MENUS.includes(o.k)) return null;
+  out.k = o.k;
+  const text = (s: unknown, n: number) => (typeof s === "string" ? s.slice(0, n) : undefined);
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.trunc(x) : undefined);
+  if (o.bag === "potions" || o.bag === "usable") out.bag = o.bag;
+  for (const k of ["sel", "x", "y"] as const) { const n = num(o[k]); if (n !== undefined) out[k] = n; }
+  const god = text(o.god, 40), title = text(o.title, 120), info = text(o.info, 60);
+  if (god) out.god = god;
+  if (o.altar === 1) out.altar = 1;
+  if (title) out.title = title;
+  if (info) out.info = info;
+  if (Array.isArray(o.opts)) out.opts = o.opts.slice(0, 40).map((s) => text(s, 100) ?? "");
+  return out;
 }

@@ -43,6 +43,10 @@ export interface Sky {
   cloud: number;
   /** Clouds wind around the zenith. */
   swirl?: number;
+  /** The moon has a face. */
+  moonFace?: boolean;
+  /** What is about, far off: shooting stars and torches in the mountains, bats, or birds and something larger. */
+  life?: "night" | "twilight" | "morning";
   /** Strength of the sunlight and of the general skylight. */
   power: number;
   ambient: number;
@@ -89,17 +93,17 @@ const fireflies = (colour: number, n = 90): Motes => ({ colour, n, size: 0.05, a
 const ash = (colour = 0x9a9490): Motes => ({ colour, n: 320, size: 0.028, alpha: 0.5, vel: [0.1, -0.2, 0.06], sway: 0.4 });
 
 const MOONLIT: Sky = {
-  air: "night", zenith: 0x060a1c, horizon: 0x18233c, sun: 0xb8c8f0, sunAt: [35, 38], sunSize: 0.0016, stars: 1, clouds: 0.42, cloud: 0x1c2438, power: 1.1, ambient: 1.1, far: 26,
+  air: "night", zenith: 0x060a1c, horizon: 0x18233c, sun: 0xb8c8f0, sunAt: [35, 38], sunSize: 0.0016, moonFace: true, life: "night", stars: 1, clouds: 0.42, cloud: 0x1c2438, power: 1.1, ambient: 1.1, far: 26,
 };
 const BURNING: Sky = {
   air: "hell", zenith: 0x1c0403, horizon: 0x6a1a08, sun: 0xff5a20, sunAt: [60, 14], sunSize: 0.004, stars: 0, clouds: 0.72, cloud: 0x2c0c08, power: 1.2, ambient: 1, far: 26,
 };
 const MOONRISE: Sky = { ...MOONLIT, zenith: 0x0c1636, horizon: 0x3a5078, sunAt: [250, 26], sunSize: 0.003, cloud: 0x2c3a5c, power: 1.4 };
 const DAY: Sky = {
-  air: "day", zenith: 0x2c62a8, horizon: 0xa8c4d4, sun: 0xfff0c8, sunAt: [130, 38], sunSize: 0.0016, stars: 0, clouds: 0.5, cloud: 0xdce4ea, power: 2.4, ambient: 1.6, far: 32,
+  air: "day", zenith: 0x2c62a8, horizon: 0xa8c4d4, sun: 0xfff0c8, sunAt: [130, 38], sunSize: 0.0016, life: "morning", stars: 0, clouds: 0.5, cloud: 0xdce4ea, power: 2.4, ambient: 1.6, far: 32,
 };
 const DUSK: Sky = {
-  air: "night", zenith: 0x24305c, horizon: 0xd08048, sun: 0xffa050, sunAt: [285, 16], sunSize: 0.003, stars: 0.25, clouds: 0.52, cloud: 0xb0644c, power: 2, ambient: 1.3, far: 32,
+  air: "night", zenith: 0x24305c, horizon: 0xd08048, sun: 0xffa050, sunAt: [285, 16], sunSize: 0.003, life: "twilight", stars: 0.25, clouds: 0.52, cloud: 0xb0644c, power: 2, ambient: 1.3, far: 32,
 };
 const OVERCAST: Sky = { ...DAY, zenith: 0x58707c, horizon: 0xa4b4a8, sun: 0xf0f0d0, sunAt: [40, 45], clouds: 0.8, cloud: 0x98a8a4, power: 1.7 };
 const ASTRAL: Sky = {
@@ -193,7 +197,7 @@ const THEMES: Record<string, Theme> = {
     motes: fireflies(0xd8ff60, 130), mist: { colour: 0x90a880, alpha: 0.07 }, stains: [[0x1c2c10, 0.2]], shafts: 0xa8c890,
   },
   BRANCH_SHOALS: {
-    sky: { air: "sea", zenith: 0x2060b8, horizon: 0x9cc4dc, sun: 0xffe0a0, sunAt: [140, 32], sunSize: 0.0014, stars: 0, clouds: 0.5, cloud: 0xe8eef4, power: 2.6, ambient: 1.9, far: 34 },
+    sky: { air: "sea", zenith: 0x2060b8, horizon: 0x9cc4dc, sun: 0xffe0a0, sunAt: [140, 32], sunSize: 0.0014, life: "morning", stars: 0, clouds: 0.5, cloud: 0xe8eef4, power: 2.6, ambient: 1.9, far: 34 },
     relief: 0.65,
     ...CAVE, fog: 0x08101a, fixture: "lantern", light: 0xffd890, accent: 0x205080, floor: [["coral", 5], ["rocks", 4], ["barrel", 1], ["crate", 1], ["grass", 2]], floorDensity: 0.23,
     wall: [], wallDensity: 0, ceil: [["stalactite", 1]], ceilDensity: 0.03, webs: 0,
@@ -240,7 +244,7 @@ const THEMES: Record<string, Theme> = {
   BRANCH_BAILEY: { ...DUNGEON, sky: MOONLIT, accent: 0x203870, floor: [["barrel", 4], ["crate", 4], ["rack", 3], ["grass", 3]], webs: 0, drips: false },
   BRANCH_ARENA: {
     ...DUNGEON, accent: 0x802020, floor: [["rack", 4], ["bones", 3], ["rubble", 2]], webs: 0, drips: false,
-    sky: { air: "day", zenith: 0x24305c, horizon: 0xc07848, sun: 0xffa050, sunAt: [75, 12], sunSize: 0.003, stars: 0.2, clouds: 0.5, cloud: 0xb06850, power: 2, ambient: 1.3, far: 32 },
+    sky: { air: "day", zenith: 0x24305c, horizon: 0xc07848, sun: 0xffa050, sunAt: [75, 12], sunSize: 0.003, life: "twilight", stars: 0.2, clouds: 0.5, cloud: 0xb06850, power: 2, ambient: 1.3, far: 32 },
   },
   BRANCH_SEWER: {
     ...DUNGEON, outlook: undefined, fog: 0x060a05, fixture: "lantern", light: 0xc0e060, floor: [["barrel", 3], ["bones", 3], ["rubble", 3], ["mushrooms", 3]],
@@ -259,6 +263,17 @@ const SEALED: Theme = { ...DUNGEON, outlook: undefined };
 
 export function themeOf(branch: string): Theme {
   return THEMES[branch] ?? SEALED;
+}
+
+/** The sky over a floor: its own, or the one seen from its windows (the same for everyone); none if it is sealed in. */
+export function skyOver(branch: string, depth: number): Sky | undefined {
+  const t = themeOf(branch);
+  if (t.sky) return t.sky;
+  const o = t.outlook;
+  if (!o) return undefined;
+  let h = ((depth * 7 + branch.length) * 73856093) ^ ((branch.charCodeAt(7) + depth) * 19349663);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return o[Math.floor((((h ^ (h >>> 16)) >>> 0) / 4294967296) * o.length)];
 }
 
 /** The skies to be seen from indoors; none for open branches and those that are sealed in. */

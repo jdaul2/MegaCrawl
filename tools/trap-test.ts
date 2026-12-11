@@ -67,10 +67,10 @@ for (const type of ["teleport", "dispersal", "alarm", "tyrant", "archmage", "dev
   const { g, x, y } = fresh(type);
   const p = g.player;
   const before = { px: p.px, py: p.py, mp: p.mp };
-  // Walk into it: first blocked, then entered after pushing for a moment.
-  for (let i = 0; i < 6; i++) { g.movePlayer(1, 0, 0.05); g.update(0.05); }
-  const blocked = Math.floor(p.px) !== x;
-  for (let i = 0; i < 40 && Math.floor(p.px) === x - 1; i++) { g.movePlayer(1, 0, 0.05); g.update(0.05); }
+  // Walk into it: a known trap doesn't hold you back, it just goes off.
+  let entered = false;
+  for (let i = 0; i < 12 && Math.floor(p.px) === x - 1; i++) { g.movePlayer(1, 0, 0.05); entered ||= Math.floor(p.px) === x; g.update(0.05); }
+  entered ||= Math.floor(p.px) !== x - 1;
   const msgs = g.messages.slice(-6).map((m) => m.text).join(" | ");
   const mon = g.level.monsters[0];
   const effect: Record<string, boolean> = {
@@ -84,9 +84,9 @@ for (const type of ["teleport", "dispersal", "alarm", "tyrant", "archmage", "dev
     net: hasStatus(p, "netted") || /avoid being caught/.test(msgs),
     harlequin: !!mon && hasStatus(mon, "chaos_lace"),
   };
-  check(blocked, `${type}: a known trap holds you back at first`);
+  check(entered, `${type}: you can walk onto a known trap`);
   check(effect[type], `${type}: effect (${msgs})`);
-  console.log(`${type.padEnd(10)} blocked=${blocked} effect=${effect[type]}  ${msgs.slice(0, 140)}`);
+  console.log(`${type.padEnd(10)} entered=${entered} effect=${effect[type]}  ${msgs.slice(0, 140)}`);
 }
 
 // Shaft: '>' drops a level; monsters can fall through.

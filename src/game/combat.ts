@@ -205,8 +205,14 @@ export function applyBrand(g: Game, attacker: Actor, target: Actor, brand: strin
       }
       if (oneChanceIn(4)) return random2(Math.floor(dmg / 2) + 1) + 4;
       return 0;
-    case "SPWPN_CHAOS":
-      return applyBrand(g, attacker, target, ["SPWPN_FLAMING", "SPWPN_FREEZING", "SPWPN_ELECTROCUTION", "SPWPN_VENOM", "SPWPN_DRAINING", "SPWPN_DISTORTION"][random2(6)], dmg);
+    case "SPWPN_CHAOS": {
+      // Now and then something stranger than an element: the target is muddled, slowed or hastened (yes, hastened).
+      const odd = random2(10);
+      if (odd === 0) { addStatus(target, "confused", 3 + random2(4)); return 0; }
+      if (odd === 1) { addStatus(target, "slowed", 4 + random2(4)); return 0; }
+      if (odd === 2 && oneChanceIn(3)) { addStatus(target, "hasted", 3 + random2(3)); return 0; }
+      return applyBrand(g, attacker, target, ["SPWPN_FLAMING", "SPWPN_FREEZING", "SPWPN_ELECTROCUTION", "SPWPN_VENOM", "SPWPN_DRAINING", "SPWPN_DISTORTION", "SPWPN_PAIN", "SPWPN_VAMPIRISM"][random2(8)], dmg);
+    }
     case "SPWPN_CONCUSSION":
       if (oneChanceIn(3)) g.knockback(target, attacker, 1);
       return 0;

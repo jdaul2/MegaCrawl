@@ -303,6 +303,23 @@ await section("following", async () => {
   b.bye();
 });
 
+await section("fliers", async () => {
+  const a = new Client("Ray"), b = new Client("Sal");
+  await coop(a, b);
+  arena(a, b);
+  // A balcony at the edge of the arena, and something on its way in to it.
+  const g = real(a), l = g.level;
+  l.balconies.push({ x: 30, y: 26, dx: 0, dy: 1 });
+  l.incoming = [{ id: "MONS_BAT", b: l.balconies.length - 1, from: g.time, at: g.time + 1.5 }];
+  await until("both see it coming", () => a.g.level.incoming?.length === 1 && b.g.level.incoming?.[0]?.id === "MONS_BAT");
+  check(Math.abs(b.g.level.incoming![0].at - l.incoming[0].at) < 1e-6, "and when it will land");
+  await until("it lands on the ledge", () => l.monsters.some((m) => m.def.id === "MONS_BAT" && m.tx === 30 && m.ty === 28), 4);
+  check(!l.incoming?.length, "and is no longer on its way");
+  await until("the others see it land", () => !b.g.level.incoming?.length && b.g.level.monsters.some((m) => m.def.id === "MONS_BAT"));
+  a.bye();
+  b.bye();
+});
+
 await section("hardcore", async () => {
   const a = new Client("Hal"), b = new Client("Ida"), code = await coop(a, b, true);
   arena(a, b);

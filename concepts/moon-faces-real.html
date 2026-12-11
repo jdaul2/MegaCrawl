@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #050507; font-family: Georgia, serif; color: #d8d4c8; }
+#sheet { width: 1800px; padding: 28px 30px 18px; box-sizing: border-box; }
+h1 { font-weight: normal; letter-spacing: 2px; margin: 0 0 4px 8px; font-size: 30px; color: #e8e4d8; }
+.sub { margin: 0 0 16px 8px; color: #7a7870; font-size: 16px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.card { background: #0a0a0d; border: 1px solid #1e1e26; padding: 8px; }
+.card img { display: block; width: 100%; }
+.card h2 { font-weight: normal; font-size: 21px; margin: 9px 4px 2px; color: #eeeae0; }
+.card p { margin: 0 4px 6px; font-size: 14.5px; line-height: 1.35; color: #8e8a80; }
+</style></head><body><div id="sheet">
+<h1>The Moon Has a Face: photoreal concepts</h1>
+<div class="sub">Rendered from a sculpted, cratered surface: the face is the moon's own rock and dust, lit by raw sunlight with no air to soften it.</div>
+<div class="grid" id="grid"></div></div>
+<canvas id="gl" width="560" height="560" style="display:none"></canvas>
+<script id="fs" type="x-shader">#version 300 es
+precision highp float;
+uniform vec2 res;
+uniform vec3 L;        // toward the sun
+uniform float eyes;    // 0 shut, 1 carved, 2 wet
+uniform float mouth;   // 0 shut .. 1 agape
+uniform float zoom;    // camera distance
+uniform vec2 look;     // where the camera aims, on the disc
+uniform float seed;
+uniform float faceAmt; // how strongly the face rises
+uniform float gaze;    // pupils: 0 at you, else off to the side
+out vec4 o;
+
+float h13(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec3 h33(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float vnoise(vec3 p){
+  vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(h13(i), h13(i + vec3(1,0,0)), f.x), mix(h13(i + vec3(0,1,0)), h13(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h13(i + vec3(0,0,1)), h13(i + vec3(1,0,1)), f.x), mix(h13(i + vec3(0,1,1)), h13(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p, int n){ float a = .5, s = 0.; for (int i = 0; i < 6; i++){ if (i >= n) break; s += a * vnoise(p); p = p * 2.03 + 1.7; a *= .5; } return s; }
+const float FS = 1.55;
+float G(vec2 q, vec2 c, vec2 s){ vec2 d = (q - c) / s; return exp(-dot(d, d)); }
+
+// Craters at one scale: bowl, raised rim, a skirt of ejecta.
+float craters(vec3 n, float sc, float keep){
+  vec3 p = n * sc, i = floor(p); float h = 0.;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){
+    vec3 c = i + vec3(x, y, z), r = h33(c + seed);
+    if (r.z > keep) continue;
+    vec3 ctr = c + .2 + .6 * r;
+    float rad = .22 + .4 * fract(r.x * 7.3);
+    float d = length(p - ctr) / rad;
+    if (d > 2.2) continue;
+    float bowl = d < 1. ? (d * d - 1.) * .9 : 0.;
+    float rim = .32 * exp(-pow((d - 1.) / .16, 2.));
+    float skirt = d > 1. ? .12 * exp(-(d - 1.) * 2.5) * smoothstep(2.2, 1.5, d) : 0.;
+    float deep = .5 + fract(r.y * 13.1);
+    h += (bowl * deep + rim + skirt) * rad;
+  }
+  return h / sc;
+}
+
+// The eye: x is distance across the eye, opening is how far the lids part there.
+vec4 eyeAt(vec2 q){
+  float s = q.x < 0. ? -1. : 1.;
+  vec2 e = vec2(s * .165, .085), d = q - e;
+  float a = clamp(1. - pow(d.x / .074, 2.), 0., 1.);
+  float open = eyes < .5 ? 0. : .03 * sqrt(a);
+  float mid = .006 - .012 * pow(d.x / .074, 2.);       // the lash line sags at the corners
+  float inside = (1. - smoothstep(open - .004, open + .002, abs(d.y - mid))) * smoothstep(.0, .08, a) * step(.5, eyes);
+  vec2 pc = vec2(s * -.012 + gaze, .003);               // pupils turned in a little: it is looking at you
+  return vec4(inside, length(d - pc), d.x, d.y - mid);
+}
+
+float face(vec2 q){
+  float h = 0.;
+  // The mask of the face, and how it rises from the plain around it.
+  vec2 fq = (q - vec2(0., -.02)) / vec2(.40, .56);
+  float oval = exp(-pow(dot(fq, fq), 2.2));
+  h += .085 * oval;
+  h += .03 * G(q, vec2(0., .34), vec2(.28, .12));                         // forehead
+  for (float s = -1.; s <= 1.; s += 2.){
+    h += .03 * G(q, vec2(s * .17, .2), vec2(.13, .04));                   // brow
+    h -= .06 * G(q, vec2(s * .17, .085), vec2(.095, .065));               // socket
+    h -= .02 * G(q, vec2(s * .37, .13), vec2(.06, .11));                  // temple
+    h += .045 * G(q, vec2(s * .24, -.07), vec2(.1, .075));                // cheekbone
+    h -= .02 * G(q, vec2(s * .21, -.2), vec2(.07, .09));                  // hollow under it
+    // Nasolabial fold: a groove running down and out from the nose.
+    vec2 r = q - vec2(s * .1, -.19); r = mat2(.92, s * -.38, s * .38, .92) * r;
+    h -= .016 * exp(-pow(r.x / .014, 2.) - pow(r.y / .07, 2.));
+    h += .03 * G(q, vec2(s * .055, -.115), vec2(.032, .026));             // nostril wing
+    h -= .02 * G(q, vec2(s * .028, -.14), vec2(.014, .009));              // nostril
+    // The eye: a smooth mound of lid over the ball, parted where the eye is open.
+    vec4 ey = eyeAt(q);
+    float mound = .042 * G(q, vec2(s * .165, .08), vec2(.085, .058));
+    float part = ey.x;
+    h += mound - .007 * part;
+    if (eyes > .5 && eyes < 1.5){                                         // a statue's eye: a dished iris, a drilled pupil
+      h -= part * (.004 * smoothstep(.034, .02, ey.y) + .012 * exp(-pow(ey.y / .011, 2.)));
+    }
+    h -= .005 * exp(-pow((ey.w - .042) / .006, 2.)) * smoothstep(.074, .03, abs(ey.z));   // upper lid crease
+    h -= .003 * exp(-pow((ey.w + .04) / .008, 2.)) * smoothstep(.074, .03, abs(ey.z));    // lower lid
+    if (eyes < .5) h -= .005 * exp(-pow(ey.w / .003, 2.)) * smoothstep(.074, .04, abs(ey.z));
+  }
+  // Nose.
+  h += .05 * G(q, vec2(0., .07), vec2(.034, .085));
+  h += .085 * G(q, vec2(0., -.045), vec2(.046, .085));
+  h += .03 * G(q, vec2(0., -.105), vec2(.04, .034));
+  // Mouth.
+  h += .028 * G(q, vec2(0., -.235), vec2(.11, .026));                      // upper lip
+  h -= .012 * G(q, vec2(0., -.2), vec2(.016, .03));                        // philtrum
+  h += .034 * G(q, vec2(0., -.3), vec2(.09, .03));                         // lower lip
+  float line = .035 * exp(-pow(q.x / .12, 4.) - pow((q.y + .267 + 1.2 * q.x * q.x) / .011, 2.));
+  h -= line;
+  h -= mouth * .2 * exp(-pow(abs(q.x) / .085, 2.6) - pow((q.y + .27 + .5 * q.x * q.x) / (.01 + .03 * mouth), 2.));
+  h -= .016 * G(q, vec2(0., -.355), vec2(.07, .022));                      // under the lip
+  h += .045 * G(q, vec2(0., -.44), vec2(.11, .07));                        // chin
+  return h * oval * 1.0 + h * (1. - oval) * .3;
+}
+
+float height(vec3 n, out float fm){
+  float front = smoothstep(.15, .55, n.z);
+  vec2 q = n.xy / FS;
+  vec2 fq = (q - vec2(0., -.02)) / vec2(.44, .6);
+  fm = front * exp(-pow(dot(fq, fq), 2.));
+  float h = faceAmt * front * face(q) * 1.2;
+  float cr = craters(n, 4., .22) * .28 + craters(n, 11., .3) * .3 + craters(n, 30., .45) * .18 + craters(n, 75., .5) * .1;
+  float wet = eyes > 1.5 ? eyeAt(q).x * front : 0.;                       // a living eye is smooth
+  h += cr * (1. - .55 * fm) * (1. - wet);
+  h += ((fbm(n * 40., 4) - .5) * .006 + (fbm(n * 160., 2) - .5) * .0015) * (1. - wet);
+  return h;
+}
+float H(vec3 n){ float fm; return height(n, fm); }
+
+float sdf(vec3 p){
+  float r = length(p);
+  if (r > 1.36) return r - 1.32;
+  return (r - 1. - H(p / r)) * .42;
+}
+vec3 normalAt(vec3 p){
+  vec2 e = vec2(.0012, 0);
+  return normalize(vec3(sdf(p + e.xyy) - sdf(p - e.xyy), sdf(p + e.yxy) - sdf(p - e.yxy), sdf(p + e.yyx) - sdf(p - e.yyx)));
+}
+float shadow(vec3 p, vec3 l){
+  float t = .004, s = 1.;
+  for (int i = 0; i < 80; i++){
+    float d = sdf(p + l * t);
+    s = min(s, 22. * d / t);
+    if (s < .002 || t > .9) break;
+    t += clamp(d, .003, .05);
+  }
+  return clamp(s, 0., 1.);
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5 * res) / res.y;
+  vec3 ro = vec3(look * .9, zoom), ta = vec3(look, 0.);
+  vec3 f = normalize(ta - ro), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f);
+  vec3 rd = normalize(f * 2.4 + uv.x * r + uv.y * u);
+  // Stars, and nothing else: no air.
+  vec3 sky = vec3(0.);
+  vec2 sg = floor(gl_FragCoord.xy / 2.);
+  float st = h13(vec3(sg, 7.));
+  if (st > .9975) sky = vec3(.6 + .4 * h13(vec3(sg, 3.)));
+  // Into the bounding sphere.
+  float b = dot(ro, rd), c = dot(ro, ro) - 1.36 * 1.36, disc = b * b - c;
+  if (disc < 0.){ o = vec4(sky, 1); return; }
+  float t = -b - sqrt(disc), hit = -1.;
+  for (int i = 0; i < 400; i++){
+    vec3 p = ro + rd * t; float d = sdf(p);
+    if (d < .0004 * t){ hit = t; break; }
+    t += d;
+    if (t > zoom + 2.) break;
+  }
+  if (hit < 0.){ o = vec4(sky, 1); return; }
+  vec3 p = ro + rd * hit, n = p / length(p), N = normalAt(p);
+  float fm; height(n, fm);
+  // Albedo: grey dust, darker seas, bright fresh ejecta, a little warmth.
+  float sea = smoothstep(.45, .6, fbm(n * 1.8 + seed, 5));
+  float alb = mix(.6, .27, sea * (1. - .3 * fm));
+  alb *= .85 + .3 * fbm(n * 60., 3);
+  alb += .12 * smoothstep(.75, .95, fbm(n * 9. + 3., 3));
+  vec3 col = vec3(alb) * vec3(1.04, 1.0, .94);
+  float NL = dot(N, L), mu0 = max(NL, 0.), mu = max(dot(N, -rd), 0.);
+  // Mostly Lommel-Seeliger (moon dust lights flat), some Lambert so the relief shows.
+  float lit = mix(2. * mu0 / (mu0 + mu + 1e-4) * .55, mu0, .55);
+  float sh = mu0 > 0. ? shadow(p + N * .002, L) : 0.;
+  vec3 c3 = col * lit * sh * 1.05;
+  c3 += col * .012 * max(.3 + .7 * dot(N, normalize(vec3(-L.x, -L.y, .6))), 0.); // earthshine
+  // Real eyes in the dead rock: wet, white, with a ring of colour, catching the sun.
+  if (eyes > 1.5 && fm > .1){
+    vec4 ey = eyeAt(n.xy / FS);
+    if (ey.x > .01){
+      float irisR = .029, pupR = .012;
+      vec3 sclera = vec3(.82, .78, .7) * (1. - .5 * smoothstep(.04, .075, abs(ey.z)));
+      vec3 iris = mix(vec3(.42, .44, .38), vec3(.62, .58, .42), smoothstep(pupR, irisR, ey.y)) * (.75 + .5 * vnoise(vec3(atan(ey.w, ey.z) * 12., ey.y * 300., 1.)));
+      vec3 eyeCol = ey.y < pupR ? vec3(.01) : ey.y < irisR ? iris : sclera;
+      eyeCol *= 1. - .6 * smoothstep(.012, -.005, ey.w);            // the lid shades the top
+      vec3 Hh = normalize(L - rd);
+      vec3 e3 = eyeCol * (lit * sh * .95 + .04) + vec3(1.) * pow(max(dot(N, Hh), 0.), 2500.) * 1.6 * (sh * .9 + .1);
+      c3 = mix(c3, e3, ey.x * smoothstep(.1, .4, fm));
+    }
+  }
+  // Film: a filmic curve and gamma.
+  c3 = c3 / (1. + c3 * .55);
+  o = vec4(pow(c3, vec3(1. / 2.2)), 1);
+}
+</script>
+<script>
+const cv = document.getElementById("gl"), gl = cv.getContext("webgl2", { preserveDrawingBuffer: true });
+const vs = `#version 300 es
+in vec2 a; void main(){ gl_Position = vec4(a, 0, 1); }`;
+function sh(t, s){ const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; }
+const pr = gl.createProgram();
+gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, document.getElementById("fs").textContent.trim()));
+gl.linkProgram(pr); gl.useProgram(pr);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = (n) => gl.getUniformLocation(pr, n);
+const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+
+const SHOTS = [
+  { name: "1. Asleep on the Terminator", text: "Half moon. The sun comes in low from the side, so every ridge of the face throws a long black shadow. The eyes are shut.",
+    L: [-1, .15, .25], eyes: 0, mouth: 0, zoom: 5.6, look: [0, 0], faceAmt: 1 },
+  { name: "2. Stone Eyes", text: "Gibbous light. The eyes are open and carved, with pupils sunk into the dust, and they are pointed down at whoever is looking up.",
+    L: [-.6, .45, .65], eyes: 1, mouth: 0, zoom: 5.6, look: [0, 0], faceAmt: 1 },
+  { name: "3. Wet Eyes", text: "The worst one: everything is dead grey rock except two real, wet eyes that catch the sun. They follow you.",
+    L: [-.45, .5, .75], eyes: 2, mouth: 0, zoom: 5.6, look: [0, 0], faceAmt: 1 },
+  { name: "4. Agape", text: "Lit from below, the mouth hangs open into a black pit. Craters run over the lips and cheeks like pockmarks.",
+    L: [.55, -.6, .55], eyes: 1, mouth: 1, zoom: 5.6, look: [0, 0], faceAmt: 1 },
+  { name: "5. Full Moon", text: "Lit from straight on, the face almost flattens into an ordinary moon. Almost. You notice it on the second or third look.",
+    L: [-.12, .1, 1], eyes: 1, mouth: 0, zoom: 5.6, look: [0, 0], faceAmt: .8 },
+  { name: "6. Crescent", text: "Nearly new. The face has gone dark, but the eyes are still there, catching what light there is, looking at you.",
+    L: [-1, .2, -.55], eyes: 2, mouth: .15, zoom: 5.6, look: [0, 0], faceAmt: 1, gaze: .01 },
+];
+
+const grid = document.getElementById("grid");
+SHOTS.forEach((s, i) => {
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.uniform2f(U("res"), cv.width, cv.height);
+  gl.uniform3fv(U("L"), norm(s.L));
+  gl.uniform1f(U("eyes"), s.eyes); gl.uniform1f(U("mouth"), s.mouth);
+  gl.uniform1f(U("zoom"), s.zoom); gl.uniform2fv(U("look"), s.look);
+  gl.uniform1f(U("seed"), 11.); gl.uniform1f(U("faceAmt"), s.faceAmt); gl.uniform1f(U("gaze"), s.gaze ?? 0);
+  // Drawn in strips, so no single draw runs long enough for the driver to give up on it.
+  gl.enable(gl.SCISSOR_TEST);
+  for (let y = 0; y < cv.height; y += 40){ gl.scissor(0, y, cv.width, 40); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish(); }
+  const card = document.createElement("div"); card.className = "card";
+  const img = new Image(); img.src = cv.toDataURL();
+  card.append(img);
+  card.insertAdjacentHTML("beforeend", `<h2>${s.name}</h2><p>${s.text}</p>`);
+  grid.append(card);
+});
+document.body.dataset.ready = "1";
+</script></body></html>

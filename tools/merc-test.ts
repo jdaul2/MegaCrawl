@@ -5,7 +5,9 @@ import { DATA, loadData } from "../src/data";
 import { planDungeon } from "../src/dungeon/population";
 import { friendly, hostileTo, isMerc, mine } from "../src/game/actor";
 import { Game } from "../src/game/game";
-import { MAX_HIRED, hireOf, makeMerc, offerMerc, placeMercs } from "../src/game/mercs";
+import { MAX_HIRED, hireOf, hiredAct, makeMerc, offerMerc, placeMercs } from "../src/game/mercs";
+import { giveOrders } from "../src/game/orders";
+import { newItem } from "../src/game/items";
 import { Player } from "../src/game/player";
 import { RULES, World } from "../src/game/world";
 
@@ -34,9 +36,34 @@ for (const mode of ["single", "pve", "pvp"] as const) {
   check(price > 0 && !isMerc(m) && mine(g.player, m) && friendly(g.player, m) && !hostileTo(g.player, m), `${mode}: hired for ${price} gold, they are yours`);
   check(m.customName === hireOf(m)?.name || !m.customName?.includes("mercenary"), `${mode}: called by their name (${m.customName})`);
   check(g.level.monsters.includes(m), `${mode}: and they stay with you`);
+  check(g.hired().length === 1 && g.hired()[0].uid === m.uid && g.hired()[0].name === m.customName, `${mode}: in your party (${g.hired().map((h) => `${h.name}, ${h.kind}`).join("; ")})`);
   // Down the stairs with you.
   g.world.run(g, () => { g.moveActorTo(m, Math.floor(g.player.px) - 1, Math.floor(g.player.py)); g.enterLevel("BRANCH_DUNGEON", 3, { kind: "down" }); });
   check(g.level.monsters.includes(m), `${mode}: they come down the stairs with you`);
+  // Far off when you go: they come anyway, and are still in your party.
+  g.world.run(g, () => { const [x, y] = spot(g); g.moveActorTo(m, x, y); g.enterLevel("BRANCH_DUNGEON", 4, { kind: "down" }); });
+  check(g.level.monsters.includes(m) && g.hired().some((h) => h.uid === m.uid), `${mode}: from across the floor, too, and still in your party`);
+  // Left behind on another floor before: they find you when you next take the stairs.
+  g.world.run(g, () => { g.level.removeMonster(m); g.levels.get("BRANCH_DUNGEON:3")!.placeMonster(m, ...spot(g)); g.enterLevel("BRANCH_DUNGEON", 5, { kind: "down" }); });
+  check(g.level.monsters.includes(m), `${mode}: and from another floor`);
+  // Lost on this floor: a while later they turn up beside you.
+  const far = g.level.randomFloor((x, y) => !g.level.monsterAt(x, y) && Math.hypot(x - g.player.px, y - g.player.py) > 20)!;
+  g.world.run(g, () => { g.moveActorTo(m, far[0], far[1]); hiredAct(g, m, () => 0); g.time += 20; hiredAct(g, m, () => 0); });
+  check(Math.hypot(m.px - g.player.px, m.py - g.player.py) < 5, `${mode}: lost, they catch up with you`);
+  // Orders, as to a bot.
+  const first = m.customName!.split(" ")[0];
+  g.world.run(g, () => giveOrders(g, `${first}, wait here`));
+  check(m.marks.get("merc_stay") === 1, `${mode}: "wait here"`);
+  g.world.run(g, () => giveOrders(g, "follow me"));
+  check(!m.marks.get("merc_stay"), `${mode}: "follow me"`);
+  const sword = newItem("weapon", "WPN_LONG_SWORD");
+  g.world.run(g, () => { g.level.dropItem(sword, m.tx, m.ty); giveOrders(g, `${first}, pick up the long sword`); hiredAct(g, m, () => 0); });
+  check(m.inv.weapon === sword, `${mode}: "pick up the long sword"`);
+  const n = g.player.inventory.length;
+  g.world.run(g, () => giveOrders(g, `${first}, give me the long sword`));
+  check(!m.inv.weapon && g.player.inventory.length === n + 1, `${mode}: "give me the long sword"`);
+  g.world.run(g, () => giveOrders(g, `${first}, what have you got?`));
+  check(!!g.messages.at(-1)?.text.startsWith(first), `${mode}: "what have you got?" (${g.messages.at(-1)?.text})`);
   for (let i = 1; i < MAX_HIRED; i++) hire(g);
   const before = g.player.gold, extra = hire(g);
   check(isMerc(extra) && g.player.gold === before && !!g.messages.at(-1)?.text.includes("more than"), `${mode}: no more than ${MAX_HIRED} at once`);

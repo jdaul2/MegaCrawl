@@ -6,6 +6,7 @@ import { F } from "../dungeon/feature";
 import { Level } from "../dungeon/level";
 import { tileX, tileY } from "../game/actor";
 import type { Effect, Game, SfxEvent } from "../game/game";
+import { hiredOf } from "../game/mercs";
 import type { Monster } from "../game/monster";
 import type { Player } from "../game/player";
 import { encodeGraph } from "../game/save";
@@ -68,6 +69,10 @@ export class View {
   private markers = new Map<number, string>();
   private traps = new Map<number, string>();
   private open = new Set<number>();
+  /** The revision of each piece as last sent, and the puzzles told solved. */
+  private pieceV: number[] = [];
+  private solved = new Set<number>();
+  private weather = "";
   private shownEffects = new WeakSet<Effect>();
   private last: Record<string, string> = {};
   private slowAt: Record<string, number> = {};
@@ -95,6 +100,7 @@ export class View {
     h.heard = (e, from) => this.heard(e, from);
     h.swing = (kind, colour) => this.push({ k: "arm", kind, colour });
     h.pickedUp = (item) => this.push({ k: "got", item });
+    h.read = (text) => this.push({ k: "read", text });
   }
 
   /** Forget what has been sent: a new page is looking. */
@@ -170,7 +176,9 @@ export class View {
     this.shotsAndLights(s, l);
     this.self(s, p);
     if (g.time - this.matesAt > (g.recall || g.world.convoy ? 0.3 : 0.5) || g.time < this.matesAt || this.hurry) { this.matesAt = g.time; s.mates = this.matesNow(); }
-    if (this.shop) this.changed(s as never, "shop", this.shop, "shop");
+    // A spectator is shown the shop the player is in, while they are in it.
+    const shop = this.main ? (g.menu?.k === "shop" ? this.main.shop : undefined) : this.shop;
+    if (shop) this.changed(s as never, "shop", shop, "shop");
     if (this.events.length) { s.s = this.events; this.events = []; }
     if (this.lines.length) { s.msg = this.lines; this.lines = []; }
     this.hurry = false;
@@ -193,11 +201,15 @@ export class View {
     this.map = new Uint8Array(l.w * l.h);
     for (const m of [this.mons, this.items, this.shots, this.clouds, this.markers, this.traps]) m.clear();
     this.open = new Set((l.chests ?? []).flatMap((c, i) => (c.open ? [i] : [])));
+    this.pieceV = (l.pieces ?? []).map((p) => p.v ?? 0);
+    this.solved = new Set((l.puzzles ?? []).flatMap((z, i) => (z.done ? [i] : [])));
+    this.weather = `${l.weather?.kind}:${l.weather?.until}`;
     delete this.last.ongoing;
+    delete this.last.incoming;
     delete this.last.names;
     this.shop = undefined;
     // What happened before they left can't be shown where they are now.
-    this.events = this.events.filter((e) => ["stairs", "levelUp", "teleport", "got", "death"].includes((e as { k: string }).k));
+    this.events = this.events.filter((e) => ["stairs", "levelUp", "teleport", "got", "death", "read"].includes((e as { k: string }).k));
   }
 
   private cells(s: Snap, l: Level): void {
@@ -272,6 +284,14 @@ export class View {
     if (tr.length) s.tr = tr;
     const ch = (l.chests ?? []).flatMap((x, i) => (x.open && !this.open.has(i) ? [i] : []));
     if (ch.length) { s.ch = ch; for (const i of ch) this.open.add(i); }
+    const pc: [number, unknown][] = [];
+    (l.pieces ?? []).forEach((p, i) => { const v = p.v ?? 0; if (this.pieceV[i] !== v) { this.pieceV[i] = v; pc.push([i, p]); } });
+    if (pc.length) s.pc = pc;
+    const pz = (l.puzzles ?? []).flatMap((z, i) => (z.done && !this.solved.has(i) ? [i] : []));
+    if (pz.length) { s.pz = pz; for (const i of pz) this.solved.add(i); }
+    const wx = `${l.weather?.kind}:${l.weather?.until}`;
+    if (wx !== this.weather && l.weather) { this.weather = wx; s.wx = [l.weather.kind, l.weather.until]; }
+    this.changed(s as never, "ar", l.incoming ?? [], "incoming");
     this.changed(s as never, "o", this.g.ongoing.filter((o) => o.id === "spike_launcher" && !o.done && o.level === l.key).map((o) => ({ dur: o.dur, data: o.data })), "ongoing");
   }
 
@@ -311,6 +331,7 @@ export class View {
       this.changed(out, "quiver", p.quiver);
       this.changed(out, "equip", Object.fromEntries(Object.entries(p.equip).flatMap(([k, v]) => (v ? [[k, v.uid]] : []))));
       this.changed(out, "faith", p.faith);
+      this.changed(out, "hired", hiredOf(g));
       this.changed(o, "known", [...g.known!.known], "g.known");
       this.changed(o, "seen", [...g.levels.keys()].filter((k) => g.levels.get(k) === g.level || g.world.hasMap(g, g.levels.get(k)!)), "g.seen");
     }
@@ -340,10 +361,13 @@ export class View {
 
     const w = g.world;
     this.changed(o, "watched", (this.main ?? this).fans.size, "g.watched");
+    // Spectators see what the player has open.
+    if (this.main) this.changed(o, "menu", g.menu, "g.menu");
     this.changed(o, "over", g.over, "g.over");
     this.changed(o, "casting", g.casting && { id: g.casting.id, dur: g.casting.dur, colour: g.casting.colour, serial: g.actSerial }, "g.casting");
     this.changed(o, "sitting", g.sitting && g.sitting.phase, "g.sitting");
     this.changed(o, "recall", g.recall && { to: g.recall.to, dur: g.recall.dur }, "g.recall");
+    this.changed(o, "waypoint", g.waypointCast && { key: g.waypointCast.key, dur: g.waypointCast.dur }, "g.waypoint");
     const by = w.rules?.recallBoth ? w.games.find((x) => x.recall?.to === p.uid) : undefined;
     this.changed(o, "incoming", by && { from: by.player.uid, dur: by.recall!.dur }, "g.incoming");
     this.changed(o, "lastDeath", g.lastDeath, "g.lastDeath");

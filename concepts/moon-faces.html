@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #07080d; font-family: Georgia, serif; color: #d8d0b8; }
+#sheet { width: 1800px; padding: 30px 30px 20px; box-sizing: border-box; }
+h1 { font-weight: normal; letter-spacing: 2px; margin: 0 0 4px 10px; font-size: 30px; color: #e8dcb8; }
+.sub { margin: 0 0 18px 10px; color: #8a8470; font-size: 16px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.card { background: #0c0e16; border: 1px solid #252838; padding: 10px; }
+.card canvas { display: block; width: 100%; }
+.card h2 { font-weight: normal; font-size: 21px; margin: 10px 4px 2px; color: #efe4c0; }
+.card p { margin: 0 4px 6px; font-size: 14.5px; line-height: 1.35; color: #9a937c; }
+</style></head><body><div id="sheet">
+<h1>The Moon Has a Face: concepts</h1>
+<div class="sub">Painted flat, low-poly edges. The face is made of the moon's own seas and craters: you see a moon first, then you see it looking.</div>
+<div class="grid" id="grid"></div></div>
+<script>
+// A tiny seeded random, so each moon looks the same every time.
+function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+const W = 560, H = 400;
+
+// An irregular blob of `n` straight edges: low-poly, as the models are.
+function blob(x, cx, cy, rx, ry, n, jit, r, rot = 0) {
+  x.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = rot + (i / n) * Math.PI * 2, k = 1 + (r() - 0.5) * jit;
+    const px = cx + Math.cos(a) * rx * k, py = cy + Math.sin(a) * ry * k;
+    i ? x.lineTo(px, py) : x.moveTo(px, py);
+  }
+  x.closePath();
+}
+
+function poly(x, pts) { x.beginPath(); pts.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); }
+
+function sky(x, r, top, bottom, glow) {
+  const g = x.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  for (let i = 0; i < 140; i++) {
+    const a = r();
+    x.fillStyle = `rgba(230,230,255,${0.2 + a * 0.6})`;
+    const s = a > 0.93 ? 2 : 1;
+    x.fillRect(r() * W, r() * H * 0.85, s, s);
+  }
+}
+
+// Ridges and towers along the bottom, flat black-blue, so there is something to be small against.
+function land(x, r, colour, towers = true) {
+  x.fillStyle = colour;
+  x.beginPath(); x.moveTo(0, H);
+  let y = H - 60;
+  for (let px = 0; px <= W; px += 28) { y = Math.max(H - 95, Math.min(H - 30, y + (r() - 0.5) * 34)); x.lineTo(px, y); }
+  x.lineTo(W, H); x.closePath(); x.fill();
+  if (towers) {
+    const tx = 70 + r() * 80;
+    x.fillRect(tx, H - 140, 22, 110);
+    poly(x, [[tx - 6, H - 140], [tx + 11, H - 172], [tx + 28, H - 140]]); x.fill();
+    x.fillRect(tx + 40, H - 110, 14, 80);
+  }
+}
+
+/**
+ * The moon: a flat disc with a soft painted shade toward its edge, a halo, seas (dark patches) and craters.
+ * `face(x, cx, cy, R, r)` paints the features on top, clipped to the disc.
+ */
+function moon(x, r, cx, cy, R, o) {
+  const halo = x.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * (o.halo ?? 2.2));
+  halo.addColorStop(0, o.haloCol ?? "rgba(240,230,190,0.35)"); halo.addColorStop(1, "rgba(240,230,190,0)");
+  x.fillStyle = halo; x.beginPath(); x.arc(cx, cy, R * 2.4, 0, Math.PI * 2); x.fill();
+  x.save();
+  x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2); x.clip();
+  const g = x.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.1, cx, cy, R);
+  g.addColorStop(0, o.light ?? "#f6ecc8"); g.addColorStop(0.75, o.mid ?? "#e0d2a6"); g.addColorStop(1, o.edge ?? "#b8a87e");
+  x.fillStyle = g; x.fillRect(cx - R, cy - R, R * 2, R * 2);
+  // Seas, the faint background ones that are just moon.
+  x.fillStyle = o.sea ?? "rgba(120,108,84,0.22)";
+  for (let i = 0; i < 6; i++) { blob(x, cx + (r() - 0.5) * R * 1.4, cy + (r() - 0.5) * R * 1.4, R * (0.12 + r() * 0.14), R * (0.1 + r() * 0.12), 9, 0.5, r, r() * 6); x.fill(); }
+  for (let i = 0; i < 14; i++) crater(x, cx + (r() - 0.5) * R * 1.7, cy + (r() - 0.5) * R * 1.7, R * (0.03 + r() * 0.06), r, 0.5);
+  o.face(x, cx, cy, R, r);
+  // The shade over everything, so the face sits in the moon, not on it.
+  const rim = x.createRadialGradient(cx, cy, R * 0.6, cx, cy, R);
+  rim.addColorStop(0, "rgba(0,0,0,0)"); rim.addColorStop(1, o.rimShade ?? "rgba(60,50,30,0.35)");
+  x.fillStyle = rim; x.fillRect(cx - R, cy - R, R * 2, R * 2);
+  x.restore();
+}
+
+/** A crater: a dark bowl, lit on its upper left lip. */
+function crater(x, cx, cy, rad, r, k = 1) {
+  x.fillStyle = `rgba(110,96,70,${0.35 * k})`;
+  blob(x, cx, cy, rad, rad * 0.9, 8, 0.25, r); x.fill();
+  x.fillStyle = `rgba(255,250,225,${0.45 * k})`;
+  blob(x, cx - rad * 0.2, cy - rad * 0.25, rad * 0.75, rad * 0.6, 7, 0.2, r); x.fill();
+  x.fillStyle = `rgba(110,96,70,${0.5 * k})`;
+  blob(x, cx + rad * 0.12, cy + rad * 0.1, rad * 0.7, rad * 0.6, 7, 0.2, r); x.fill();
+}
+
+const SEA = "rgba(74,62,46,0.78)", DEEP = "rgba(40,30,22,0.9)";
+
+const MOONS = [
+  {
+    name: "1. The Sleeper",
+    text: "Two long seas for shut eyes, a crack of a mouth. Mostly a moon. Now and then, between one look and the next, the eyes are open a slit.",
+    draw(x, r) {
+      sky(x, r, "#0b1430", "#2c3c64");
+      moon(x, r, 300, 175, 120, {
+        face(x, cx, cy, R, r) {
+          x.fillStyle = SEA;
+          for (const s of [-1, 1]) {
+            // Shut eyes: crescents bowed downward, the lash line heavy, drooping at the outside.
+            poly(x, [[cx + s * R * 0.12, cy - R * 0.08], [cx + s * R * 0.22, cy + R * 0.0], [cx + s * R * 0.36, cy + R * 0.04], [cx + s * R * 0.5, cy + R * 0.02], [cx + s * R * 0.62, cy - R * 0.06], [cx + s * R * 0.5, cy - R * 0.02], [cx + s * R * 0.36, cy - R * 0.0], [cx + s * R * 0.22, cy - R * 0.04]]); x.fill();
+            // The swollen lid above it, a fainter sea.
+            x.fillStyle = "rgba(120,104,78,0.4)";
+            poly(x, [[cx + s * R * 0.1, cy - R * 0.1], [cx + s * R * 0.28, cy - R * 0.2], [cx + s * R * 0.5, cy - R * 0.18], [cx + s * R * 0.64, cy - R * 0.07], [cx + s * R * 0.5, cy - R * 0.03], [cx + s * R * 0.22, cy - R * 0.05]]); x.fill();
+            x.fillStyle = SEA;
+          }
+          // One eye not quite shut: a thin wet line of white under the lash.
+          x.fillStyle = "rgba(255,248,210,0.95)";
+          poly(x, [[cx + R * 0.24, cy + R * 0.02], [cx + R * 0.36, cy + R * 0.055], [cx + R * 0.48, cy + R * 0.035], [cx + R * 0.36, cy + R * 0.07]]); x.fill();
+          x.fillStyle = "#140c06"; poly(x, [[cx + R * 0.33, cy + R * 0.045], [cx + R * 0.38, cy + R * 0.05], [cx + R * 0.37, cy + R * 0.068], [cx + R * 0.33, cy + R * 0.064]]); x.fill();
+          x.fillStyle = SEA;
+          poly(x, [[cx - R * 0.3, cy + R * 0.42], [cx - R * 0.05, cy + R * 0.38], [cx + R * 0.32, cy + R * 0.44], [cx + R * 0.05, cy + R * 0.47]]); x.fill();
+          crater(x, cx - R * 0.02, cy + R * 0.18, R * 0.06, r, 1);
+        },
+      });
+      land(x, r, "#05070f");
+    },
+  },
+  {
+    name: "2. The Grin",
+    text: "Nothing but a mouth: a sea that runs ear to ear and is full of crater teeth. Above it, two pits that might be eyes or might be nothing.",
+    draw(x, r) {
+      sky(x, r, "#120c22", "#3a2840");
+      moon(x, r, 280, 180, 128, {
+        light: "#f2e6c0", mid: "#d8c69a",
+        face(x, cx, cy, R, r) {
+          x.fillStyle = DEEP;
+          // The mouth: a long low-poly crescent, turned up hard at the ends.
+          poly(x, [[cx - R * 0.78, cy - R * 0.02], [cx - R * 0.55, cy + R * 0.3], [cx - R * 0.2, cy + R * 0.48], [cx + R * 0.2, cy + R * 0.48], [cx + R * 0.55, cy + R * 0.3], [cx + R * 0.78, cy - R * 0.02], [cx + R * 0.5, cy + R * 0.16], [cx, cy + R * 0.26], [cx - R * 0.5, cy + R * 0.16]]); x.fill();
+          // Teeth: pale chips of crater rim, too many, uneven.
+          x.fillStyle = "rgba(250,242,212,0.95)";
+          for (let i = 0; i < 13; i++) {
+            const t = -0.62 + i * 0.103, px = cx + R * t, top = cy + R * (0.14 + 0.13 * (1 - (t / 0.7) ** 2)), w = R * 0.04;
+            poly(x, [[px - w, top], [px + w, top + R * 0.01], [px + w * 0.2, top + R * (0.09 + r() * 0.06)]]); x.fill();
+          }
+          for (const s of [-1, 1]) { x.fillStyle = DEEP; blob(x, cx + s * R * 0.32, cy - R * 0.32, R * 0.1, R * 0.13, 7, 0.3, r); x.fill(); }
+        },
+      });
+      land(x, r, "#08060c");
+    },
+  },
+  {
+    name: "3. The Watcher",
+    text: "One great crater is an eye, with a ringed iris and a pupil of black sea. It is never quite in the middle of the moon. It is always pointed at you.",
+    draw(x, r) {
+      sky(x, r, "#08121c", "#1e3a44");
+      moon(x, r, 290, 175, 125, {
+        light: "#eef0dc", mid: "#cfd2b4", edge: "#9aa088", sea: "rgba(90,100,86,0.22)",
+        face(x, cx, cy, R, r) {
+          const ex = cx + R * 0.12, ey = cy - R * 0.04;
+          // The socket: a ring of raised rim, lit at the top.
+          x.fillStyle = "rgba(70,74,60,0.7)"; blob(x, ex, ey, R * 0.52, R * 0.42, 12, 0.12, r); x.fill();
+          x.fillStyle = "rgba(240,238,214,0.95)"; blob(x, ex, ey, R * 0.44, R * 0.33, 12, 0.08, r); x.fill();
+          // The iris: rings of grey sea.
+          x.fillStyle = "rgba(120,130,108,0.9)"; blob(x, ex + R * 0.06, ey + R * 0.02, R * 0.24, R * 0.24, 11, 0.1, r); x.fill();
+          x.strokeStyle = "rgba(70,78,62,0.8)"; x.lineWidth = 2;
+          for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI * 2; x.beginPath(); x.moveTo(ex + R * 0.06 + Math.cos(a) * R * 0.1, ey + R * 0.02 + Math.sin(a) * R * 0.1); x.lineTo(ex + R * 0.06 + Math.cos(a) * R * 0.22, ey + R * 0.02 + Math.sin(a) * R * 0.22); x.stroke(); }
+          x.fillStyle = "#0a0c0a"; blob(x, ex + R * 0.08, ey + R * 0.03, R * 0.1, R * 0.12, 9, 0.1, r); x.fill();
+          x.fillStyle = "rgba(255,255,240,0.9)"; blob(x, ex + R * 0.02, ey - R * 0.05, R * 0.035, R * 0.03, 6, 0.1, r); x.fill();
+          // Lid shadow over the top: it is looking down at you.
+          x.fillStyle = "rgba(60,64,50,0.55)"; poly(x, [[ex - R * 0.48, ey - R * 0.08], [ex - R * 0.3, ey - R * 0.36], [ex + R * 0.3, ey - R * 0.38], [ex + R * 0.5, ey - R * 0.08], [ex + R * 0.2, ey - R * 0.2], [ex - R * 0.2, ey - R * 0.2]]); x.fill();
+        },
+      });
+      land(x, r, "#040a0c");
+    },
+  },
+  {
+    name: "4. The Weeping One",
+    text: "Empty sockets, and from each a long dark sea runs down to the rim, like tears that have dried there. A pale moon, sickly at the edges.",
+    draw(x, r) {
+      sky(x, r, "#0e0e18", "#30303a");
+      moon(x, r, 280, 170, 122, {
+        light: "#ecead8", mid: "#cdc8ac", edge: "#8e8a72", rimShade: "rgba(40,48,30,0.5)",
+        face(x, cx, cy, R, r) {
+          for (const s of [-1, 1]) {
+            x.fillStyle = DEEP; blob(x, cx + s * R * 0.32, cy - R * 0.14, R * 0.17, R * 0.2, 9, 0.25, r); x.fill();
+            // The streak: a thin sea, wider where it pools at the bottom.
+            x.fillStyle = SEA;
+            poly(x, [[cx + s * R * 0.26, cy - R * 0.02], [cx + s * R * 0.36, cy - R * 0.02], [cx + s * R * (0.37 + 0.04), cy + R * 0.4], [cx + s * R * 0.44, cy + R * 0.75], [cx + s * R * 0.32, cy + R * 0.8], [cx + s * R * 0.31, cy + R * 0.4]]); x.fill();
+          }
+          x.fillStyle = SEA; blob(x, cx, cy + R * 0.38, R * 0.12, R * 0.08, 8, 0.3, r); x.fill();
+          crater(x, cx, cy + R * 0.08, R * 0.05, r, 1);
+        },
+      });
+      land(x, r, "#07070b", false);
+    },
+  },
+  {
+    name: "5. The Skull",
+    text: "Sunken: deep sockets, the nose a notched pit, cheeks hollowed by shadow. Sometimes the jaw is a little lower than it was.",
+    draw(x, r) {
+      sky(x, r, "#100808", "#3a1e18");
+      moon(x, r, 285, 178, 124, {
+        light: "#f4e2c0", mid: "#dcc092", edge: "#a88a60", haloCol: "rgba(255,200,150,0.3)",
+        face(x, cx, cy, R, r) {
+          x.fillStyle = DEEP;
+          for (const s of [-1, 1]) { poly(x, [[cx + s * R * 0.08, cy - R * 0.28], [cx + s * R * 0.42, cy - R * 0.36], [cx + s * R * 0.52, cy - R * 0.1], [cx + s * R * 0.4, cy + R * 0.06], [cx + s * R * 0.12, cy + R * 0.0]]); x.fill(); }
+          poly(x, [[cx, cy + R * 0.08], [cx + R * 0.09, cy + R * 0.28], [cx, cy + R * 0.25], [cx - R * 0.09, cy + R * 0.28]]); x.fill();
+          // Hollow cheeks.
+          x.fillStyle = "rgba(90,70,48,0.5)";
+          for (const s of [-1, 1]) { poly(x, [[cx + s * R * 0.42, cy + R * 0.1], [cx + s * R * 0.62, cy + R * 0.12], [cx + s * R * 0.5, cy + R * 0.48], [cx + s * R * 0.3, cy + R * 0.36]]); x.fill(); }
+          // The jaw: a row of square teeth in a dark gap.
+          x.fillStyle = DEEP; poly(x, [[cx - R * 0.34, cy + R * 0.42], [cx + R * 0.34, cy + R * 0.42], [cx + R * 0.26, cy + R * 0.6], [cx - R * 0.26, cy + R * 0.6]]); x.fill();
+          x.fillStyle = "rgba(246,232,200,0.95)";
+          for (let i = 0; i < 7; i++) { const px = cx - R * 0.3 + i * R * 0.087; x.fillRect(px, cy + R * 0.43, R * 0.07, R * (0.07 + r() * 0.03)); x.fillRect(px + R * 0.01, cy + R * 0.51, R * 0.06, R * 0.07); }
+        },
+      });
+      land(x, r, "#0a0506");
+    },
+  },
+  {
+    name: "6. The Crescent Profile",
+    text: "A thin moon with an old face in its hollow: hooked nose, long chin, one eye half open. Thin moons sit low over the land, so it looks over you.",
+    draw(x, r) {
+      sky(x, r, "#060a1a", "#1c2648");
+      const cx = 300, cy = 190, R = 130;
+      const halo = x.createRadialGradient(cx, cy, R * 0.8, cx, cy, R * 2);
+      halo.addColorStop(0, "rgba(230,225,190,0.25)"); halo.addColorStop(1, "rgba(230,225,190,0)");
+      x.fillStyle = halo; x.beginPath(); x.arc(cx, cy, R * 2.2, 0, Math.PI * 2); x.fill();
+      x.save();
+      // The crescent is the disc less one offset to the right, and the profile is cut into the inner edge.
+      x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2); x.clip();
+      x.beginPath(); x.rect(cx - R * 2, cy - R * 2, R * 4, R * 4);
+      const ix = cx + R * 0.5, P = (a, b) => [ix + a * R, cy + b * R];
+      const face = [P(0.25, -1.1), P(-0.05, -0.75), P(-0.02, -0.55), P(-0.12, -0.42), P(-0.06, -0.36), P(-0.22, -0.12), P(-0.3, -0.02), P(-0.12, 0.02), P(-0.1, 0.12), P(-0.16, 0.22), P(-0.08, 0.3), P(-0.14, 0.48), P(-0.26, 0.62), P(-0.12, 0.72), P(0.1, 1.1), P(1.2, 1.2), P(1.2, -1.2)];
+      x.moveTo(...face[0]); for (const p of face.slice(1)) x.lineTo(...p); x.closePath();
+      x.clip("evenodd");
+      const g = x.createRadialGradient(cx - R * 0.4, cy - R * 0.2, R * 0.1, cx, cy, R);
+      g.addColorStop(0, "#f8efcc"); g.addColorStop(0.8, "#dccfa2"); g.addColorStop(1, "#b2a27a");
+      x.fillStyle = g; x.fillRect(cx - R, cy - R, R * 2, R * 2);
+      for (let i = 0; i < 10; i++) crater(x, cx - R * 0.5 + (r() - 0.5) * R * 0.7, cy + (r() - 0.5) * R * 1.5, R * (0.03 + r() * 0.05), r, 0.6);
+      // The eye, under a heavy brow.
+      const [exx, eyy] = P(-0.24, -0.3);
+      x.fillStyle = DEEP; poly(x, [[exx - R * 0.16, eyy - R * 0.06], [exx + R * 0.02, eyy - R * 0.1], [exx + R * 0.04, eyy + R * 0.02], [exx - R * 0.14, eyy + R * 0.03]]); x.fill();
+      x.fillStyle = "rgba(255,248,210,0.95)"; poly(x, [[exx - R * 0.12, eyy - R * 0.0], [exx - R * 0.0, eyy - R * 0.02], [exx - R * 0.02, eyy + R * 0.015], [exx - R * 0.11, eyy + R * 0.02]]); x.fill();
+      x.fillStyle = "#120c08"; x.fillRect(exx - R * 0.06, eyy - R * 0.015, R * 0.03, R * 0.03);
+      x.fillStyle = SEA; poly(x, [[...P(-0.3, 0.32)], [...P(-0.18, 0.3)], [...P(-0.2, 0.36)], [...P(-0.32, 0.37)]]); x.fill();
+      x.restore();
+      land(x, r, "#03050c");
+    },
+  },
+];
+
+const grid = document.getElementById("grid");
+MOONS.forEach((m, i) => {
+  const card = document.createElement("div"); card.className = "card";
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  m.draw(cv.getContext("2d"), rng(101 + i * 977));
+  card.append(cv);
+  card.insertAdjacentHTML("beforeend", `<h2>${m.name}</h2><p>${m.text}</p>`);
+  grid.append(card);
+});
+document.body.dataset.ready = "1";
+</script></body></html>

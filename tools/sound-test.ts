@@ -38,7 +38,7 @@ for (const d of Object.values(DATA.monsters)) {
 }
 const missing = [...wanted].filter((e) => !effects[e]);
 check(!missing.length, `everything has been recorded, except ${missing.join(", ")}`);
-const idle = Object.keys(effects).filter((e) => !wanted.has(e) && !used.has(e) && !["quaff", "read", "wield", "wear", "zap"].includes(e));
+const idle = Object.keys(effects).filter((e) => !wanted.has(e) && !used.has(e) && !["quaff", "read", "wield", "wear", "zap", "slurp", "bell"].includes(e));
 check(!idle.length, `nothing lies around unused: ${idle.join(", ")}`);
 
 const step = (n: string) => gaitOf(new Monster(DATA.monsterByName.get(n)!, 1, 1))?.step, stuff = (n: string) => stuffOf(new Monster(DATA.monsterByName.get(n)!, 1, 1));

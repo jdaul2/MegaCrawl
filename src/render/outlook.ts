@@ -10,7 +10,7 @@ import { F } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
 import { skyPortalMaterial, sunDirection } from "./sky";
 import { AIR_DOWN, AIR_UP, type Terrain, hash2 } from "./terrain";
-import { type Sky, outlooks } from "./themes";
+import { type Sky, outlooks, skyOver } from "./themes";
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
 /** Pilasters stand on every 4th tile (BAY in decor.ts); windows go in the three between them. */
@@ -106,7 +106,7 @@ export class Outlook {
   readonly beams: Beam[] = [];
   readonly lights: SkyLight[] = [];
   readonly sky: Sky;
-  private readonly sun: THREE.Vector3;
+  readonly sun: THREE.Vector3;
   private disposables: { dispose(): void }[] = [];
   private mat?: THREE.ShaderMaterial;
   /** Wall cells with a window in them. */
@@ -114,18 +114,24 @@ export class Outlook {
 
   /** Undefined where a level has no outside. */
   static of(level: Level, terrain: Terrain): Outlook | undefined {
-    const skies = outlooks(level.branch);
-    return skies && new Outlook(level, terrain, skies);
+    const sky = outlooks(level.branch) && skyOver(level.branch, level.depth);
+    return sky ? new Outlook(level, terrain, sky) : undefined;
   }
 
-  private constructor(private level: Level, private terrain: Terrain, skies: Sky[]) {
-    this.sky = skies[Math.floor(hash2(level.depth * 7 + level.branch.length, level.branch.charCodeAt(7) + level.depth) * skies.length)];
+  private constructor(private level: Level, private terrain: Terrain, sky: Sky) {
+    this.sky = sky;
     this.sun = sunDirection(this.sky);
     if (terrain.theme.built) this.planMasonry();
     else this.planCave();
-    const quads: number[] = [];
-    const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => { for (const p of [a, b, c, a, c, d]) quads.push(p.x, p.y, p.z); };
+    const quads: number[] = [], faces: number[] = [];
+    /** The outer face of the wall an opening is in, and its floor: for the fortress outside (sky.ts). */
+    let face = [0, 0, 0, 0];
+    const faceOf = (f: { x: number; y: number; dx: number; dy: number }, out: number, floor: number) => { const p = at(f, 0, 0, -out); face = [f.dx, f.dy, f.dx * p.x + f.dy * p.z, floor]; };
+    const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => { for (const p of [a, b, c, a, c, d]) { quads.push(p.x, p.y, p.z); faces.push(...face); } };
+    let lowest = Infinity;
     for (const o of this.openings.values()) {
+      faceOf(o, TILE, terrain.ground(o.x + 0.5, o.y + 0.5));
+      lowest = Math.min(lowest, face[3]);
       this.cells.add(level.idx(o.x + o.dx, o.y + o.dy));
       const l = Math.min(...o.lo) - 0.02, h = Math.max(...o.hi) + 0.02, s0 = o.s[0] - 0.02, s1 = o.s[o.s.length - 1] + 0.02, z = -o.depth;
       quad(at(o, s0, l, z), at(o, s1, l, z), at(o, s1, h, z), at(o, s0, h, z));
@@ -135,6 +141,8 @@ export class Outlook {
     for (const b of level.balconies ?? []) {
       const [ax, ay] = balconyCell(b, 1, 0), arch = { x: ax, y: ay, dx: b.dx, dy: b.dy };
       const [dx, dy] = balconyCell(b, 2, 0), floor = terrain.ground(dx + 0.5, dy + 0.5);
+      faceOf(arch, 0, floor);
+      lowest = Math.min(lowest, floor);
       // Just inside the walls of whatever lies beyond.
       const w = (AIR_SIDE + 0.5) * TILE - 0.04, z = -(AIR_OUT - 1) * TILE + 0.04, l = floor - AIR_DOWN, h = terrain.ceiling(dx, dy);
       const p = (s: number, y: number, d: number) => at(arch, s, y, d);
@@ -147,9 +155,14 @@ export class Outlook {
       this.lights.push({ pos: p(0, floor + WALL_HEIGHT + 0.8, -TILE * 0.8), colour: this.skyColour(0.35), power: 6 + this.sky.power * 3, cx: dx, cy: dy });
     }
     if (!quads.length) return;
-    this.mat = this.track(skyPortalMaterial(this.sky));
+    const seed = level.depth * 13 + level.branch.length * 7;
+    this.mat = this.track(skyPortalMaterial(this.sky, {
+      map: [0, 0, GXM * TILE, GYM * TILE], above: Math.max(0, level.depth - 1), xBand: level.cartoBelow ?? 0, built: !!terrain.theme.built,
+      cloudY: lowest - 58 - hash2(seed, 3) * 14, stone: terrain.theme.built ? 0x8c8478 : 0x6c5c4c, seed: seed % 97,
+    }));
     const geo = this.track(new THREE.BufferGeometry());
     geo.setAttribute("position", new THREE.Float32BufferAttribute(quads, 3));
+    geo.setAttribute("aFace", new THREE.Float32BufferAttribute(faces, 4));
     const mesh = new THREE.Mesh(geo, this.mat);
     this.group.add(mesh);
     this.addBeams();
@@ -166,6 +179,25 @@ export class Outlook {
 
   update(time: number): void {
     if (this.mat) this.mat.uniforms.uTime.value = time;
+  }
+
+  /** The colour of the stone the outside of the fortress is built of. */
+  stone(hex: number): void {
+    this.mat?.uniforms.uStone.value.setHex(hex).multiplyScalar(1.15);
+  }
+
+  /** The texture of the level's walls, for the outside of them. */
+  wall(tex: THREE.Texture | null): void {
+    if (!this.mat) return;
+    this.mat.uniforms.uWall.value = tex;
+    this.mat.uniforms.uHasWall.value = tex ? 1 : 0;
+  }
+
+  /** Weather outside: how overcast (0 to 1), lightning, and how hard it rains, snows or mists (0 to 1). */
+  weather(w: { gloom: number; flash: number; rain: number; snow: number; mist: number }): void {
+    if (!this.mat) return;
+    const u = this.mat.uniforms;
+    u.uGloom.value = w.gloom; u.uFlash.value = w.flash; u.uRain.value = w.rain; u.uSnow.value = w.snow; u.uMist.value = w.mist;
   }
 
   dispose(): void {

@@ -1,4 +1,5 @@
 // Player spells, part A: conjurations and the elemental schools (fire, ice, air, earth, alchemy).
+import { crumble } from "./dig";
 import { DATA } from "../data";
 import { F, isSolid } from "../dungeon/feature";
 import { oneChanceIn, pick, random2, rollDice } from "../rng";
@@ -677,7 +678,7 @@ B.SPELL_SHATTER = (c) => {
     if (!l.inBounds(x, y) || l.vault[l.idx(x, y)] || x <= 0 || y <= 0 || x >= l.w - 1 || y >= l.h - 1) continue;
     if ((f === F.ROCK || f === F.STONE || f === F.CRYSTAL || f === F.CLEAR_ROCK || f === F.CLEAR_STONE || f === F.STATUE) && oneChanceIn(3)) {
       l.set(x, y, F.FLOOR);
-      c.g.effectBurst(x + 0.5, y + 0.5, 0x908070, 0.8, "BEAM_FRAG");
+      crumble(c.g, x, y, f);
     }
   }
   c.g.hooks.featChanged?.();

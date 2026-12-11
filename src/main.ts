@@ -10,6 +10,7 @@ import { Renderer } from "./render/renderer";
 import { Hud, Overlays, describeLook } from "./ui/hud";
 import { Input } from "./ui/input";
 import { Title, comeBack } from "./ui/title";
+import { carve } from "./ui/graves";
 import { ActionBar } from "./ui/actionbar";
 import { Chat } from "./ui/chat";
 import { initActionBar } from "./game/actionbar";
@@ -23,6 +24,7 @@ import { NetGame } from "./net/mirror";
 import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
+import { introShowing, showIntro } from "./ui/intro";
 
 async function boot(): Promise<void> {
   const loading = document.getElementById("loading")!;
@@ -45,8 +47,13 @@ async function boot(): Promise<void> {
       const game = new Game(player, planDungeon());
       game.hardcore = hardcore;
       startGame(game);
+      showIntro(game);
     },
-    online: (game, conn) => startGame(game, conn),
+    online: (game, conn) => {
+      startGame(game, conn);
+      // A character new to the dungeon hears what it came for.
+      if (!(game instanceof NetGame && game.watching) && game.player.xp === 0 && game.player.kills === 0) showIntro(game);
+    },
     cont: save ? {
       summary: save.summary,
       onContinue: async () => { try { startGame(await save.load()); } catch (e) { title.show(`Couldn't load the saved game: ${e}`); } },
@@ -71,6 +78,7 @@ function startGame(game: Game, conn?: Connection): void {
     void SOUND.init();
     const audio = new AudioDirector(game);
     audio.ambience.surroundings = () => renderer.surroundings;
+    renderer.onThunder = (delay, loud) => setTimeout(() => SOUND.play("thunder", { volume: 0.5 + 0.5 * loud, rate: 0.8 + Math.random() * 0.3, lowpass: 2500 }), delay * 1000);
     overlays.onOpen = () => audio.ui("ui_open");
     // Back to the game: the mouse is taken again, rather than waiting for a click on the view.
     overlays.onClose = () => { audio.ui("ui_close"); queueMicrotask(() => { if (!overlays.open && !game.over && !watching) input.capture(); }); };
@@ -78,6 +86,7 @@ function startGame(game: Game, conn?: Connection): void {
     overlays.onError = () => audio.ui("ui_error");
     game.hooks.openShop = (s) => overlays.showShop(s);
     game.hooks.openAltar = (god) => overlays.showGod(god, true);
+    game.hooks.openWaypoints = () => overlays.show("waypoints");
     game.hooks.choose = (title, opts, cb) => overlays.select(title, opts, (v) => cb(typeof v === "string" ? v : undefined));
     game.hooks.askTarget = (kind, scroll) => overlays.askReadTarget(kind, scroll);
     const actionBar = new ActionBar(game);
@@ -107,13 +116,11 @@ function startGame(game: Game, conn?: Connection): void {
       pausedBanner.textContent = pausedText;
       input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
     };
+    // Nothing pauses the game by itself any more: what would have is said in the log, and autoexplore stops.
     const autoPause = (text: string) => {
       if (net || overlays.open || game.over) return;
-      autoPaused = true;
-      game.paused = true;
       explore.stop();
-      input.lmbPressed = input.rmbPressed = false;
-      pausedBanner.textContent = text;
+      game.msg(text, "yellow");
     };
     explore.onStop = (reason) => {
       net?.stopped();
@@ -121,14 +128,14 @@ function startGame(game: Game, conn?: Connection): void {
       const m = game.visibleHostiles()[0];
       const who = m ? m.name(false) : "A monster";
       if (net) { game.msg(`${who[0].toUpperCase()}${who.slice(1)} comes into view.`, "yellow"); return; }
-      autoPause(`${who[0].toUpperCase()}${who.slice(1)} comes into view. Paused: press any key or click to continue.`);
+      autoPause(`${who[0].toUpperCase()}${who.slice(1)} comes into view.`);
     };
     // Dropping into the low-HP state (same 25% threshold as the warning banner) pauses once; re-arms after healing.
     let wasLow = false;
     const checkLowHp = () => {
       const p = game.player;
       const low = p.hp > 0 && p.hp < p.maxHp * 0.25;
-      if (low && !wasLow) autoPause(`LOW HITPOINT WARNING (${p.hp}/${p.maxHp}). Paused: press any key or click to continue.`);
+      if (low && !wasLow) autoPause(`LOW HITPOINT WARNING (${p.hp}/${p.maxHp})`);
       wasLow = low;
     };
     window.addEventListener("wheel", (e) => {
@@ -198,6 +205,8 @@ function startGame(game: Game, conn?: Connection): void {
     let escClosed = -1e9, resting = false;
     document.addEventListener("pointerlockchange", () => {
       if (input.locked) resting = false;
+      // Esc put the intro away: nothing more.
+      if (!input.locked && introShowing()) { escClosed = performance.now(); resting = true; return; }
       // Esc while typing: only that ends.
       if (!input.locked && chat.typing) { chat.close(); return; }
       // The mouse may come back as the menu closes and be let go again at once for that same Esc: still no pause.
@@ -208,6 +217,8 @@ function startGame(game: Game, conn?: Connection): void {
       menuAt = performance.now();
     });
     overlays.resume = () => { overlays.close(); input.capture(); };
+    // Notes, pages and the like are read in a box of their own.
+    game.hooks.read = (text) => { if (!watching && !overlays.open) overlays.select(text, [{ key: "e", label: "Put it away", value: "" }], () => {}); };
     overlays.toMain = () => {
       if (net) { net.quit(); return; }
       void saveGame(game).then(() => location.reload(), (e) => overlays.select(`The game couldn't be saved (${e}). Leave anyway?`,
@@ -268,11 +279,16 @@ function startGame(game: Game, conn?: Connection): void {
         case "KeyM": overlays.show("skills"); break;
         case "KeyC": overlays.show("character"); break;
         case "F1": case "KeyH": overlays.show("help"); break;
-        case "KeyQ": overlays.show("inventory", (i) => i.cls === "potion"); break;
+        case "KeyQ": overlays.show("inventory", "potions"); break;
         case "KeyX": xDown = true; break;
-        case "KeyU": overlays.show("inventory", (i) => i.cls === "wand" || i.cls === "misc" || i.cls === "talisman"); break;
-        case "KeyP": if (net) overlays.show("party"); break;
-        case "KeyE": g.interact(); break;
+        case "KeyU": overlays.show("inventory", "usable"); break;
+        case "KeyP": overlays.show("party"); break;
+        case "KeyE": {
+          // The thing whose name shows over it: go and pick up that one.
+          const uid = renderer.lookedLoot;
+          if (uid === undefined || !explore.fetch(uid)) g.interact();
+          break;
+        }
         case "KeyG": g.pickUp(); break;
         case "Comma": if (!e.shiftKey) g.pickUp(); break;
         case "KeyF": g.fireQuiver(); break;
@@ -307,7 +323,7 @@ function startGame(game: Game, conn?: Connection): void {
     };
 
     let last = performance.now();
-    let gameOverShown = false;
+    let gameOverShown = false, buried = false;
     const frame = (now: number) => {
       const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       busyFrame(now - last);
@@ -330,7 +346,7 @@ function startGame(game: Game, conn?: Connection): void {
         p.yaw -= mx;
         p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch - my));
       };
-      pausedBanner.classList.toggle("hidden", !autoPaused && !waking && (active || overlays.open || !!game.over || resting));
+      pausedBanner.classList.toggle("hidden", !waking);
       if (watching) {
         input.consumeMouse();
         moving = (game as NetGame).walks;
@@ -379,6 +395,11 @@ function startGame(game: Game, conn?: Connection): void {
       hud.update(dt);
       actionBar.update(dt);
       audio.update(net || (active && !overlays.open) ? dt : 0);
+      if (game.over === "dead" && !watching && !buried) {
+        // The first death of each character carves its stone in the graveyard (ui/graves.ts).
+        buried = true;
+        carve({ key: `${p.playerName}|${p.species.id}|${p.job.id}`, name: p.playerName, title: `${p.species.name} ${p.job.name}, level ${p.xl}`, cause: p.deathCause ? `Killed by ${p.deathCause}` : "Died", place: game.placeName() });
+      }
       if (game.over === "dead" && !game.hardcore) {
         if (!waking) {
           explore.stop();
@@ -428,6 +449,7 @@ function together(game: NetGame, conn: Connection, overlays: Overlays, explore: 
     target: (m) => overlays.askReadTarget(m.kind, game.player.inventory.find((i) => i.uid === m.scroll)),
     shop: (m) => overlays.showShop(m.shop),
     altar: (m) => overlays.showGod(m.god, true),
+    waypoints: () => overlays.show("waypoints"),
     chat: (m) => it.chat?.say(m.uid, m.name, m.text),
     words: (m) => it.chat?.spoken(m.uid, m.text),
     voice: (d) => it.chat?.voice(d),
@@ -447,7 +469,13 @@ function together(game: NetGame, conn: Connection, overlays: Overlays, explore: 
     overlays.select(why, [{ key: "m", label: watching ? "Back to the list of players" : "Main menu", value: "menu" }], () => location.reload());
   };
   game.onSelf = () => { overlays.stale = true; };
-  game.onShop = (s) => overlays.shopChanged(s);
+  game.onShop = (s) => { overlays.shopChanged(s); if (watching && game.menu?.k === "shop" && !overlays.open) overlays.mirror(game.menu); };
+  if (watching) game.onMenu = (m) => overlays.mirror(m);
+  else {
+    // Those watching you see what you have open.
+    let told = "null";
+    overlays.onShown = (m) => { const j = JSON.stringify(m); if (j !== told) { told = j; act(game, { k: "menu", menu: m }); } };
+  }
 
   explore.leader = (uid) => game.mates.find((m) => m.uid === uid && !m.over);
   // People are waited for until they are there and well. Bots catch up by themselves: they only get some time to rest, and only

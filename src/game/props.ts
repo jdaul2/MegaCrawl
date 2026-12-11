@@ -20,7 +20,7 @@ export interface Prop {
 /** Blows it takes to break the sturdier ones. */
 const TOUGH: Record<string, number> = { sarcophagus: 3, stalagmite: 2, rocks: 2, bookcase: 2, rack: 2, coffer: 2, crystal: 2, coral: 2, plaque: 2, rubble: 2 };
 /** Chance that something was in it. */
-const CHANCE: Record<string, number> = { coffer: 0.2, sarcophagus: 0.12, crate: 0.06, barrel: 0.06, urn: 0.06, bookcase: 0.08, rack: 0.08, grass: 0.02, reeds: 0.02, rubble: 0.025, rocks: 0.025, vines: 0.02, roots: 0.02 };
+const CHANCE: Record<string, number> = { coffer: 0.2, sarcophagus: 0.12, crate: 0.06, barrel: 0.06, urn: 0.06, bookcase: 0.08, rack: 0.08, grass: 0.02, reeds: 0.02, chains: 0.008, rubble: 0.025, rocks: 0.025, vines: 0.02, roots: 0.02 };
 const NAMES: Record<string, string> = {
   bones: "pile of bones", skulls: "pile of skulls", rubble: "heap of rubble", rack: "weapon rack", pustule: "pustule", crystal: "crystals",
 };
@@ -61,7 +61,8 @@ export const LOOT: Record<string, [Maker, number][]> = {
   eggs: [[missiles("MI_THROWING_NET"), 2], [missiles("MI_DART"), 3]],
   pustule: [[potion("POT_MUTATION", "POT_LIGNIFY", "POT_MIGHT"), 1]],
   banner: [[armour("ARM_CLOAK", "ARM_SCARF"), 1]],
-  chains: [[armour("ARM_CHAIN_MAIL", "ARM_RING_MAIL"), 1], [(lv) => makeWeapon(lv, "WPN_FLAIL"), 1]],
+  // A ring or an amulet caught in the links, now and then; nothing else hangs in chains.
+  chains: [[any("jewellery"), 1]],
   vines: [[potion("POT_CURING", "POT_HEAL_WOUNDS", "POT_LIGNIFY"), 1]],
   roots: [[potion("POT_CURING", "POT_LIGNIFY"), 1]],
   shield: [[armour("ARM_BUCKLER", "ARM_KITE_SHIELD", "ARM_TOWER_SHIELD"), 1]],

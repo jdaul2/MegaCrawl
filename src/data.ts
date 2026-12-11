@@ -154,6 +154,12 @@ export async function loadData(progress?: (msg: string) => void, fetcher: Fetche
       step<GameData["voices"]>("voices"),
       step<Record<string, FormDef>>("forms"),
     ]);
+  // Not one of Crawl's: the graveyard's word opens it up (ui/graves.ts), but it is the same for everybody once chosen.
+  jobs.JOB_GRAVEDIGGER ??= {
+    id: "JOB_GRAVEDIGGER", name: "Gravedigger", category: "Adventurer", str: 5, int: 3, dex: 4,
+    equipment: ["leather armour", "cloak", "wand of digging charges:4", "scroll of revelation"], weaponChoice: "plain",
+    skills: { fighting: 2, armour: 1, weapon: 2, spellcasting: 1, necromancy: 2 }, spells: ["SPELL_GRAVE_CLAW", "SPELL_ANIMATE_DEAD"],
+  };
   const monsterByName = new Map<string, MonsterDef>();
   for (const m of Object.values(monsters)) monsterByName.set(m.name.toLowerCase(), m);
   const spellByName = new Map<string, SpellDef>();

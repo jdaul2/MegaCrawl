@@ -12,17 +12,22 @@ import { stuff } from "./surface";
 import { picture } from "../files";
 import { GXM, GYM, TILE, WALL_HEIGHT, colourOf } from "../constants";
 import { DATA } from "../data";
+import { balconyCell } from "../dungeon/balcony";
 import { F, isSolid, isWallLike } from "../dungeon/feature";
 import type { Spot, Surroundings } from "../audio/places";
 import type { Level } from "../dungeon/level";
 import { Outlook, cutWall } from "./outlook";
+import { WeatherFx } from "./weatherfx";
 import { LevelDecor, averageColour, instanced, rippleTexture } from "./decor";
 import { branchFlavour, drawTile, pickVariant, tileTexture, wallTileKey } from "./dungeonTiles";
 import { buildCrown, buildTrunk } from "./props";
 import { SkyDome, sunDirection } from "./sky";
 import { AIR_DOWN, AIR_UP, type Terrain, hash2, terrainOf } from "./terrain";
 import { type WallStyle, textSprite, wallTexture } from "./textures";
-import { TRAP_TILE } from "../game/traps";
+import { buildTrap, type TrapModel } from "./trapmodels";
+import { WaypointModel } from "./waypoint";
+import { OWN_STATUE, type PieceCtx, type PieceView, buildPiece } from "./pieceview";
+import { type Lever, pulled } from "../game/secrets";
 import { godDef } from "../game/religion";
 import { gateColour } from "../dungeon/special";
 import { dungeonTile } from "../ui/tiles";
@@ -63,18 +68,9 @@ interface DoorView {
   turn: number;
 }
 const OPEN_ANGLE = (Math.PI / 2) * 0.95;
+/** A lever's arm: tilted up and out from the wall, and swung down. */
+const LEVER_UP = 0.55, LEVER_DOWN = Math.PI - 0.55;
 
-const trapTextures = new Map<string, THREE.Texture>();
-function trapTexture(name: string): THREE.Texture {
-  let t = trapTextures.get(name);
-  if (!t) {
-    t = new THREE.TextureLoader().load(picture(`tiles/dngn/traps/${name}.png`));
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.magFilter = THREE.NearestFilter;
-    trapTextures.set(name, t);
-  }
-  return t;
-}
 
 const altarTextures = new Map<string, THREE.Texture>();
 function altarTexture(name: string): THREE.Texture {
@@ -88,6 +84,32 @@ function altarTexture(name: string): THREE.Texture {
   return t;
 }
 
+let halo: THREE.Texture | undefined, shaft: THREE.Texture | undefined;
+/** A soft round glow, bright in the middle. */
+function haloTexture(): THREE.Texture {
+  if (halo) return halo;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const x = c.getContext("2d")!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.35, "rgba(255,255,255,0.45)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return (halo = new THREE.CanvasTexture(c));
+}
+/** Light that is strongest at the foot and fades away upwards, in faint streaks. */
+function shaftTexture(): THREE.Texture {
+  if (shaft) return shaft;
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 64;
+  const x = c.getContext("2d")!;
+  for (let i = 0; i < 64; i++) {
+    const a = 0.35 + 0.65 * Math.abs(Math.sin(i * 0.9) * Math.sin(i * 0.37 + 1));
+    const g = x.createLinearGradient(0, 64, 0, 0);
+    g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = g; x.fillRect(i, 0, 1, 64);
+  }
+  return (shaft = new THREE.CanvasTexture(c));
+}
+
 /** A block on a broad foot, drawn in at the waist. Its middle is at the origin. */
 function altarBlock(): THREE.BufferGeometry {
   const w = TILE * 0.8, d = TILE * 0.55, step = (y0: number, y1: number, a: number, b: number) => new THREE.CylinderGeometry(b * Math.SQRT1_2, a * Math.SQRT1_2, y1 - y0, 4, 1).rotateY(Math.PI / 4).scale(w, 1, d).translate(0, (y0 + y1) / 2, 0);
@@ -97,15 +119,41 @@ function altarBlock(): THREE.BufferGeometry {
 export class LevelView {
   group = new THREE.Group();
   private doors: DoorView[] = [];
-  private animated: { obj: THREE.Object3D; kind: "spin" | "pulse" | "water"; phase: number }[] = [];
+  private animated: { obj: THREE.Object3D; kind: "spin" | "pulse" | "water" | "shimmer"; phase: number }[] = [];
   private waterMats: THREE.MeshStandardMaterial[] = [];
   private stalls: { x: number; y: number; s: Stall; type?: ShopType }[] = [];
   private tendT = 0;
   private lanterns: { glass: THREE.MeshBasicMaterial; colour: THREE.Color; phase: number }[] = [];
+  private waypoints: WaypointModel[] = [];
+  /** Whether the player whose eyes these are has woken this floor's waypoint. */
+  waypointLit: () => boolean = () => false;
+  /** What its rock walls look like, on average (for rubble). */
+  rockShade = 0x8a6a45;
+  /** The traps, as models that move; and when each last went off, by cell. */
+  private trapViews: { cell: number; model: TrapModel }[] = [];
+  /** Levers in the walls: their arms swing down once pulled. */
+  private leverViews: { v: Lever; arm: THREE.Object3D; angle: number }[] = [];
+  /** Pieces of puzzles and scenes (pieceview.ts), in the order of the level's. */
+  private pieceViews: (PieceView | undefined)[] = [];
+  private fired = new Map<number, number>();
+  private now = 0;
   private floorTex?: THREE.CanvasTexture;
   private decor?: LevelDecor;
   private skyDome?: SkyDome;
   outlook?: Outlook;
+
+  /** The way to a moon with a face, overhead or out of the windows, if this level has one. */
+  get moonDir(): THREE.Vector3 | undefined {
+    const sky = this.terrain?.theme.sky;
+    if (sky?.moonFace) return sunDirection(sky);
+    return this.outlook?.sky.moonFace ? this.outlook.sun : undefined;
+  }
+  /** Rain, snow and mist blowing in, and what blows in now (set by the renderer). */
+  weatherFx?: WeatherFx;
+  weather?: string;
+  /** Lightning was followed by thunder. */
+  onThunder?: (delay: number, loud: number) => void;
+  private heardWeather?: string;
   private heard?: Surroundings;
   terrain!: Terrain;
   private floorCtx?: CanvasRenderingContext2D;
@@ -133,14 +181,15 @@ export class LevelView {
     const staged = this.next?.view.retire();
     this.next = undefined;
     this.ready = undefined;
-    const own = this.disposables, stalls = this.stalls, decor = this.decor, outlook = this.outlook;
+    const own = this.disposables, stalls = this.stalls, decor = this.decor, outlook = this.outlook, wx = this.weatherFx;
     this.disposables = [];
     this.stalls = [];
-    this.decor = this.outlook = undefined;
+    this.decor = this.outlook = this.weatherFx = undefined;
     this.group.clear();
     const all: { dispose(): void }[] = [...own, ...stalls.map((o) => o.s)];
     if (decor) all.push(decor);
     if (outlook) all.push(outlook);
+    if (wx) all.push(wx);
     return (slowly = false) => {
       staged?.(slowly);
       if (!slowly) { for (const d of all) d.dispose(); return; }
@@ -160,6 +209,10 @@ export class LevelView {
     this.animated = [];
     this.lanterns = [];
     this.waterMats = [];
+    this.waypoints = [];
+    this.trapViews = [];
+    this.leverViews = [];
+    this.pieceViews = [];
     this.build();
     // Once the new one has been drawn.
     setTimeout(old, 1500);
@@ -173,8 +226,14 @@ export class LevelView {
   private listenTo(): Surroundings {
     const l = this.level, T = this.terrain, spots: Spot[] = [...(this.decor?.sounds ?? [])];
     for (const o of this.outlook?.openings.values() ?? []) spots.push({ kind: "wind", x: o.x + 0.5 + o.dx * 0.55, y: o.y + 0.5 + o.dy * 0.55, h: 0.8, cx: o.x, cy: o.y, loud: o.kind === "window" ? 0.8 : 1.2 });
-    if (this.outlook) for (const b of l.balconies ?? []) spots.push({ kind: "wind", x: b.x + 0.5 + b.dx, y: b.y + 0.5 + b.dy, h: 0.8, cx: b.x + b.dx, cy: b.y + b.dy, loud: 1.5 });
-    return { spots, air: T.theme.sky?.air ?? (spots.some((s) => s.kind === "wind") ? this.outlook?.sky.air : undefined), roofed: (x, y) => T.roofed(x, y), height: (x, y) => T.ceiling(x, y) - T.ground(x + 0.5, y + 0.5) };
+    // A balcony is heard from its ledge, but the wind and the rain come from the open air out beyond it.
+    if (this.outlook) for (const b of l.balconies ?? []) {
+      const [cx, cy] = balconyCell(b, 2, 0);
+      spots.push({ kind: "wind", x: cx + 0.5 - b.dx * 0.5, y: cy + 0.5 - b.dy * 0.5, h: 0.8, cx, cy, loud: 1.5, from: { x: cx + 0.5 + b.dx * 3, y: cy + 0.5 + b.dy * 3 } });
+    }
+    const wet = this.weather === "rain" || this.weather === "storm";
+    if (wet) for (const s of spots.filter((x) => x.kind === "wind")) spots.push({ ...s, kind: "rain", loud: (s.loud ?? 1) * (this.weather === "storm" ? 1.4 : 1) });
+    return { spots, weather: this.weather, air: T.theme.sky?.air ?? (spots.some((s) => s.kind === "wind") ? this.outlook?.sky.air : undefined), roofed: (x, y) => T.roofed(x, y), height: (x, y) => T.ceiling(x, y) - T.ground(x + 0.5, y + 0.5) };
   }
 
   private track<T extends { dispose(): void }>(x: T): T {
@@ -257,8 +316,15 @@ export class LevelView {
     this.ready = undefined;
     const v = n.view, old = this.retire();
     for (const c of [...v.group.children]) this.group.add(c);
-    this.disposables = v.disposables; this.stalls = v.stalls; this.decor = v.decor; this.outlook = v.outlook; this.skyDome = v.skyDome; this.terrain = v.terrain;
+    this.disposables = v.disposables; this.stalls = v.stalls; this.decor = v.decor; this.outlook = v.outlook; this.weatherFx = v.weatherFx; this.skyDome = v.skyDome; this.terrain = v.terrain;
     this.doors = v.doors; this.animated = v.animated; this.lanterns = v.lanterns; this.waterMats = v.waterMats; this.floorTex = v.floorTex; this.floorCtx = v.floorCtx;
+    this.trapViews = v.trapViews;
+    this.waypoints = v.waypoints;
+    this.rockShade = v.rockShade;
+    // A lever that was swinging goes on from where it was.
+    for (const lv of v.leverViews) { const was = this.leverViews.find((o) => o.v === lv.v); if (was) { lv.angle = was.angle; lv.arm.rotation.x = was.angle; } }
+    this.leverViews = v.leverViews;
+    this.pieceViews = v.pieceViews;
     this.heard = undefined;
     for (const i of n.dirty) this.level.dirtyCells.delete(i);
     this.relight();
@@ -272,6 +338,8 @@ export class LevelView {
     this.terrain = terrainOf(l);
     this.outlook = Outlook.of(l, this.terrain);
     if (this.outlook) this.group.add(this.outlook.group);
+    const wx = new WeatherFx(l, this.terrain, this.outlook, !!this.terrain.theme.sky);
+    if (wx.any) { this.weatherFx = wx; this.group.add(wx.group); } else wx.dispose();
     this.buildFloorAndCeiling();
     yield;
     this.buildWalls();
@@ -349,17 +417,26 @@ export class LevelView {
         case F.BRANCH_DOWN: this.addArch(x, y, gateColour(this.level.stairs.find((s) => s.x === x && s.y === y)?.destBranch) ?? 0xffa040); break;
         case F.BRANCH_UP: this.addArch(x, y, gateColour(this.level.branch) ?? 0xffa040); break;
         case F.STATUE: this.addStatue(x, y); break;
-        case F.FOUNTAIN: case F.DRY_FOUNTAIN: this.addFountain(x, y, f === F.FOUNTAIN); break;
+        case F.FOUNTAIN: case F.DRY_FOUNTAIN: case F.BLESSED_FOUNTAIN: this.addFountain(x, y, f !== F.DRY_FOUNTAIN, f === F.BLESSED_FOUNTAIN); break;
         case F.ALTAR: this.addAltar(x, y); break;
         case F.SHOP: case F.ABANDONED_SHOP: this.addShop(x, y, f === F.SHOP); break;
         case F.GRATE: this.addGrate(x, y); break;
         case F.ORB_PEDESTAL: this.addPedestal(x, y); break;
         case F.TRAP: this.addTrap(x, y); break;
+        case F.WAYPOINT: this.addWaypoint(x, y); break;
       }
     }
+    for (const [cell, v] of l.levers ?? []) this.addLever(cell, v);
+    this.addPieces();
     const wk = wallTileKey(F.ROCK, l.branch);
     yield;
-    this.decor = new LevelDecor(l, { rock: averageColour(tileTexture(wk.key, 0, wk.hue), this.rockColour) }, this.terrain, this.outlook, false, true);
+    const rock = averageColour(tileTexture(wk.key, 0, wk.hue), this.rockColour);
+    this.rockShade = rock;
+    // The fortress outside is built of what its walls are.
+    this.outlook?.stone(rock);
+    const outer = wallTileKey(l.wallFeat === F.TREE ? F.ROCK : l.wallFeat, l.branch);
+    this.outlook?.wall(tileTexture(outer.key, 0, outer.hue));
+    this.decor = new LevelDecor(l, { rock }, this.terrain, this.outlook, false, true);
     yield* this.decor.make();
     yield;
     for (const o of this.stalls) if (o.s.open) { o.s.group.updateMatrixWorld(); this.decor.addLight(o.s.group.localToWorld(o.s.lamp.clone().add(new THREE.Vector3(-0.2, 0, 0.25))), 0xffc070, 4.5, o.x, o.y); }
@@ -394,6 +471,8 @@ export class LevelView {
     interface Bucket { f: F; v: number; pos: number[]; uv: number[]; col: number[] }
     const buckets = new Map<string, Bucket>();
     const bucket = (f: F, x: number, y: number): Bucket => {
+      // The rock around the map's edge (and other permanent rock) looks like the level's own walls.
+      if (f === F.PERMAROCK) f = l.wallFeat === F.TREE ? F.ROCK : l.wallFeat;
       const n = dungeonTile(wallTileKey(f, l.branch).key).length;
       const v = n ? pickVariant(n, hash2(x * 7 + 3, y * 13 + 1)) : -1;
       const k = `${f}:${v}`;
@@ -513,8 +592,8 @@ export class LevelView {
       const f = l.get(x, y);
       if (isWallLike(f) && f !== F.CLEAR_ROCK && f !== F.CLEAR_STONE && f !== F.CLEAR_PERMAROCK) continue;
       const c = y * W1 + x;
-      // Stairs down go through the floor.
-      if (f !== F.STAIRS_DOWN) idx.push(c, c + W1, c + 1, c + 1, c + W1, c + W1 + 1);
+      // Stairs down and shafts go through the floor.
+      if (f !== F.STAIRS_DOWN && !(f === F.TRAP && l.traps.get(l.idx(x, y))?.type === "shaft")) idx.push(c, c + W1, c + 1, c + 1, c + W1, c + W1 + 1);
       // A ladder up goes through a hole in the ceiling.
       if (T.roofed(x, y) && !ladderUp(l, x, y)) for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
         cpos.push((x + ox) * TILE, T.top(x, y, x + ox, y + oy), (y + oy) * TILE);
@@ -599,7 +678,7 @@ export class LevelView {
       if (f === F.STATUE) { post(0.6, 0, 0.6); post(0.4, 0.6, 2.5); }
       else if (f === F.TREE) { post(0.24, 0, 1.6); post(0.95, 1.7, 3); }
       else if (f === F.SHOP || f === F.ABANDONED_SHOP) post(0.85, 0, 0.9);
-      else if (f === F.ALTAR || f === F.FOUNTAIN || f === F.DRY_FOUNTAIN) post(0.7, 0, 0.8);
+      else if (f === F.ALTAR || f === F.FOUNTAIN || f === F.DRY_FOUNTAIN || f === F.BLESSED_FOUNTAIN) post(0.7, 0, 0.8);
     }
     const d = sky && sunDirection(sky);
     light(this, { w: GXM, h: GYM, tile: TILE, lo, hi, lights: this.decor!.shining(), posts: Float32Array.from(posts), sun: d && [d.x, d.y, d.z] });
@@ -711,6 +790,7 @@ export class LevelView {
   }
 
   private addStatue(x: number, y: number): void {
+    if (this.level.pieces?.some((p) => p.x === x && p.y === y && OWN_STATUE.has(p.kind))) return;
     const g = new THREE.Group(), base = new THREE.Mesh(this.track(altarBlock()), this.track(stuff("stone", 0x84868c, { flatShading: true })));
     base.scale.set(0.82, 0.75, 1.15);
     base.position.y = 0.3;
@@ -722,7 +802,7 @@ export class LevelView {
     this.group.add(g);
   }
 
-  private addFountain(x: number, y: number, wet: boolean): void {
+  private addFountain(x: number, y: number, wet: boolean, blessed = false): void {
     const stone = this.track(stuff("stone", 0x8a8c98, { flatShading: true }, 1.3));
     const g = new THREE.Group();
     // A heavy lipped basin, and a bowl on a stout stem.
@@ -730,9 +810,34 @@ export class LevelView {
     g.add(turned([[0.96, 0], [0.96, 0.12], [0.8, 0.2], [0.82, 0.38], [0.98, 0.46], [0.98, 0.58], [0.82, 0.58], [0.76, 0.36], [0, 0.32]], 10));
     g.add(turned([[0.3, 0.3], [0.28, 0.5], [0.13, 0.62], [0.12, 0.85], [0.2, 0.95], [0.44, 1.08], [0.46, 1.17], [0.36, 1.16], [0.2, 1.06], [0.09, 1.1], [0.12, 1.28], [0, 1.4]], 8));
     if (wet) {
-      const water = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.78, 0.78, 0.05, 14)), this.track(new THREE.MeshStandardMaterial({ color: 0x4090ff, emissive: new THREE.Color(0x0a2050), transparent: true, opacity: 0.8 })));
+      const water = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.78, 0.78, 0.05, 14)), this.track(blessed
+        ? new THREE.MeshBasicMaterial({ color: 0xffd060, transparent: true, opacity: 0.9 })
+        : new THREE.MeshStandardMaterial({ color: 0x4090ff, emissive: new THREE.Color(0x0a2050), transparent: true, opacity: 0.8 })));
       water.position.y = 0.47;
       g.add(water);
+      if (blessed) {
+        // Its power shows: the water shimmers gold, so does the top of the bowl, and a haze of light hangs over it.
+        this.animated.push({ obj: water, kind: "shimmer", phase: x * 3 + y });
+        const bowl = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.4, 0.4, 0.03, 12)), this.track(new THREE.MeshBasicMaterial({ color: 0xffe080, transparent: true, opacity: 0.9 })));
+        bowl.position.y = 1.13;
+        g.add(bowl);
+        this.animated.push({ obj: bowl, kind: "shimmer", phase: x * 3 + y + 2 });
+        const haze = (y0: number, size: number, phase: number) => {
+          const s = new THREE.Sprite(this.track(new THREE.SpriteMaterial({ map: haloTexture(), color: 0xffe0a0, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })));
+          s.position.y = y0;
+          s.scale.set(size, size, 1);
+          s.userData.size = size;
+          g.add(s);
+          this.animated.push({ obj: s, kind: "shimmer", phase });
+        };
+        haze(0.6, 2.2, x + y);
+        haze(1.25, 1.3, x + y + 1.7);
+        // A shaft of light rising from the water, fading as it goes up.
+        const shaft = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.55, 0.7, 2.6, 16, 1, true)), this.track(new THREE.MeshBasicMaterial({ map: shaftTexture(), color: 0xffe6a8, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+        shaft.position.y = 0.5 + 1.3;
+        g.add(shaft);
+        this.animated.push({ obj: shaft, kind: "shimmer", phase: x * 2 + y + 4 });
+      }
     }
     g.position.set((x + 0.5) * TILE, this.gy(x, y), (y + 0.5) * TILE);
     this.group.add(g);
@@ -811,16 +916,78 @@ export class LevelView {
     this.group.add(p);
   }
 
-  /** Traps are drawn with Crawl's own tile, flat on the floor and faintly self-lit. */
+  private addWaypoint(x: number, y: number): void {
+    const w = this.track(new WaypointModel(x * 3 + y));
+    w.group.position.set((x + 0.5) * TILE, this.gy(x, y), (y + 0.5) * TILE);
+    this.group.add(w.group);
+    this.waypoints.push(w);
+  }
+
+  /** Each kind of trap is a small model of its own, that moves when it goes off. */
   private addTrap(x: number, y: number): void {
-    const t = this.level.traps.get(this.level.idx(x, y));
-    const tex = trapTexture(t ? TRAP_TILE[t.type] : "teleport");
-    const mat = this.track(new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.1, emissive: new THREE.Color(0xffffff), emissiveMap: tex, emissiveIntensity: 0.35, depthWrite: false }));
-    const d = new THREE.Mesh(this.track(new THREE.PlaneGeometry(TILE * 0.95, TILE * 0.95)), mat);
-    d.rotation.x = -Math.PI / 2;
-    d.position.set((x + 0.5) * TILE, this.gy(x, y) + 0.015, (y + 0.5) * TILE);
-    d.renderOrder = 1;
-    this.group.add(d);
+    const cell = this.level.idx(x, y), t = this.level.traps.get(cell);
+    const model = this.track(buildTrap(t?.type ?? "teleport", x * 31 + y * 17));
+    model.group.position.set((x + 0.5) * TILE, this.gy(x, y), (y + 0.5) * TILE);
+    // A shaft is square with its hole in the floor, so it only turns by quarters.
+    model.group.rotation.y = t?.type === "shaft" ? Math.floor(hash2(x, y) * 4) * Math.PI / 2 : hash2(x, y) * Math.PI * 2;
+    this.group.add(model.group);
+    this.trapViews.push({ cell, model });
+  }
+
+  /** An iron lever on the face of a wall, up until it is pulled. */
+  private addLever(cell: number, v: Lever): void {
+    const l = this.level, x = cell % l.w, y = Math.floor(cell / l.w), g = new THREE.Group();
+    const iron = this.track(stuff("metal", 0x77767e, {}, 1.5)), brass = this.track(stuff("metal", 0xb08a48, {}, 2)), wood = this.track(stuff("wood", 0x5a3a20));
+    const plate = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.42, 0.72, 0.06)), iron);
+    plate.position.z = 0.025;
+    const slot = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.07, 0.56, 0.02)), this.track(new THREE.MeshBasicMaterial({ color: 0x080808 })));
+    slot.position.z = 0.055;
+    for (const s of [-1, 1]) for (const t of [-1, 1]) {
+      const bolt = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.025, 6, 4)), brass);
+      bolt.position.set(s * 0.16, t * 0.3, 0.06);
+      g.add(bolt);
+    }
+    const arm = new THREE.Group();
+    arm.position.z = 0.07;
+    const rod = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.03, 0.034, 0.5, 6)), iron);
+    rod.position.y = 0.25;
+    const grip = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 8)), wood);
+    grip.position.y = 0.55;
+    arm.add(rod, grip);
+    const angle = pulled(l, v) ? LEVER_DOWN : LEVER_UP;
+    arm.rotation.x = angle;
+    g.add(plate, slot, arm);
+    const fx = x + v.dx, fy = y + v.dy;
+    g.position.set((x + 0.5 + v.dx * 0.5) * TILE, this.gy(fx, fy) + 1.25, (y + 0.5 + v.dy * 0.5) * TILE);
+    g.rotation.y = Math.atan2(v.dx, v.dy);
+    this.group.add(g);
+    this.leverViews.push({ v, arm, angle });
+  }
+
+  /** What a stretch of wall of this kind is made of, for one that moves. The caller disposes of it. */
+  wallLook(f: F): THREE.Material {
+    const { key, hue } = wallTileKey(f, this.level.branch), tex = tileTexture(key, 0, hue);
+    if (!tex) return stuff("stone", this.rockColour, { flatShading: true }, 1.2);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, emissive: new THREE.Color(0xffffff), emissiveMap: tex, emissiveIntensity: TILE_GLOW });
+    shadeEmissive(glowsWithLight(mat));
+    return mat;
+  }
+
+  /** The pieces of puzzles and scenes not yet drawn. */
+  private addPieces(): void {
+    const l = this.level, ctx: PieceCtx = { level: l, gy: (x, y) => this.gy(x, y), ceiling: (x, y) => this.terrain.ceiling(x, y), track: (t) => this.track(t) };
+    for (let i = this.pieceViews.length; i < (l.pieces?.length ?? 0); i++) {
+      const v = l.pieces![i] ? buildPiece(l.pieces![i], ctx) : undefined;
+      this.pieceViews.push(v);
+      if (!v) continue;
+      this.group.add(v.group);
+      if (v.group.userData.world) this.group.add(v.group.userData.world as THREE.Object3D);
+    }
+  }
+
+  /** A trap has gone off: it shows it. */
+  fireTrap(x: number, y: number): void {
+    this.fired.set(this.level.idx(x, y), this.now);
   }
 
   /** Floor height at the middle of a cell. */
@@ -844,6 +1011,12 @@ export class LevelView {
     if ((this.tendT -= dt) <= 0) { this.tendT = 0.3; this.tendStalls(); }
     this.skyDome?.update(time, cam);
     this.outlook?.update(time);
+    if (this.weatherFx) {
+      this.weatherFx.thunder = this.onThunder;
+      this.outlook?.weather(this.weatherFx.update(dt, cam, this.weather));
+    }
+    // The ears hear rain at the openings while it rains.
+    if (this.heardWeather !== (this.weather ?? "")) { this.heardWeather = this.weather ?? ""; this.heard = undefined; }
     this.decor?.update(dt, time, cam, viewScale);
     for (const d of this.doors) {
       const target = d.cells.some(([x, y]) => this.level.get(x, y) === F.OPEN_DOOR) ? 1 : 0;
@@ -851,7 +1024,30 @@ export class LevelView {
       d.pivot.rotation.y = d.base + d.open * d.turn * OPEN_ANGLE;
     }
     for (const s of this.lanterns) s.glass.color.copy(s.colour).multiplyScalar(0.9 + Math.sin(time * 7 + s.phase) * 0.06 + Math.sin(time * 17 + s.phase * 3) * 0.04);
+    this.now = time;
+    if ((this.level.pieces?.length ?? 0) > this.pieceViews.length) this.addPieces();
+    for (const v of this.pieceViews) v?.update(time, dt);
+    for (const t of this.trapViews) t.model.animate(time, time - (this.fired.get(t.cell) ?? -99));
+    if (this.waypoints.length) { const lit = this.waypointLit(); for (const w of this.waypoints) w.animate(time, dt, lit); }
+    for (const lv of this.leverViews) {
+      const want = pulled(this.level, lv.v) ? LEVER_DOWN : LEVER_UP;
+      if (lv.angle === want) continue;
+      lv.angle += Math.sign(want - lv.angle) * Math.min(Math.abs(want - lv.angle), dt * 6);
+      lv.arm.rotation.x = lv.angle;
+    }
     for (const a of this.animated) {
+      if (a.kind === "shimmer") {
+        const k = 0.5 + 0.25 * Math.sin(time * 2.1 + a.phase) + 0.15 * Math.sin(time * 5.3 + a.phase * 2) + 0.1 * Math.sin(time * 9.7 + a.phase * 3);
+        if (a.obj instanceof THREE.Sprite) {
+          a.obj.material.opacity = 0.25 + 0.4 * k;
+          const s = (a.obj.userData.size as number) * (0.92 + 0.12 * k);
+          a.obj.scale.set(s, s, 1);
+        } else if (a.obj instanceof THREE.Mesh) {
+          const m = a.obj.material as THREE.MeshBasicMaterial;
+          if (m.blending === THREE.AdditiveBlending) m.opacity = 0.2 + 0.3 * k;
+          else m.color.setHSL(0.12 + 0.025 * Math.sin(time * 0.8 + a.phase), 1, 0.55 + 0.2 * k);
+        }
+      }
       if (a.kind === "pulse") {
         const s = 1 + Math.sin(time * 2.5 + a.phase) * 0.08;
         if (a.obj instanceof THREE.Sprite) {

@@ -7,6 +7,8 @@ import type { Stock } from "../game/restock";
 import type { Monster } from "../game/monster";
 import type { Cloud, Marker } from "../game/magic";
 import type { Trap } from "../game/traps";
+import type { Lever } from "../game/secrets";
+import type { Piece, Puzzle } from "../game/setpieces";
 import { rand } from "../rng";
 import type { Balcony } from "./balcony";
 import { F, isOpaque, isSolid } from "./feature";
@@ -70,6 +72,19 @@ export class Level {
   balconies: Balcony[] = [];
   /** Traps by cell index (see game/traps.ts). */
   traps = new Map<number, Trap>();
+  /** Levers in the walls, by the cell of wall they are in (see game/secrets.ts). */
+  levers?: Map<number, Lever>;
+  /** Pieces of puzzles and scenes, and the puzzles (see game/setpieces.ts). */
+  pieces?: Piece[];
+  puzzles?: Puzzle[];
+  /** How many floors below this one the Cartographer's X is, as cut into the outside wall (see mysteries.ts). */
+  cartoBelow?: number;
+  /** The scenes laid out here, by name, for whoever has heard of them. */
+  scenes?: string[];
+  /** Weather blowing in through the windows and balconies, until a time of the game (see game/weather.ts). */
+  weather?: { kind: string; until: number };
+  /** Fliers on their way in from the sky (see game/arrivals.ts): what, to which balcony, and when they set off and land. */
+  incoming?: { id: string; b: number; from: number; at: number }[];
   /** Vault trap names (KFEAT) by cell index, typed when the level is finished. */
   trapSpecs = new Map<number, string>();
   /** Spell clouds by cell index (see game/magic.ts). */

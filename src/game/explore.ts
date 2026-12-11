@@ -1,5 +1,5 @@
 // Autoexplore ('o'), following DCSS travel.cc rules in real time:
-//  - refuses to start with monsters in view; rests first if HP/MP aren't full (explore_auto_rest)
+//  - refuses to start with monsters in view; doesn't rest first
 //  - greedily walks to items autopickup would take, otherwise to the nearest frontier
 //    (an explored, reachable cell next to unexplored ones)
 //  - paths only through known cells, avoiding traps, deep water and lava; opens doors but
@@ -17,7 +17,7 @@ import type { Game } from "./game";
 import { itemName } from "./items";
 import { COMBAT_SECS } from "./social";
 
-const INTERESTING = (f: F) => isStairs(f) || f === F.SHOP || f === F.ALTAR || f === F.RUNED_DOOR || f === F.ORB_PEDESTAL;
+const INTERESTING = (f: F) => isStairs(f) || f === F.SHOP || f === F.ALTAR || f === F.RUNED_DOOR || f === F.ORB_PEDESTAL || f === F.BLESSED_FOUNTAIN || f === F.WAYPOINT;
 /** Game-time multiplier while autoexplore is walking. */
 export const EXPLORE_SPEED = 4;
 /** Branches that carry on where another one ends; all others are side branches, which '>' leaves alone. */
@@ -59,6 +59,8 @@ export class AutoExplore {
   private heel = -1;
   /** Where goTo() was going. */
   private bound = -1;
+  /** The one thing on the floor you went to pick up (by uid). */
+  fetching = 0;
 
   constructor(private g: Game) {}
 
@@ -98,7 +100,7 @@ export class AutoExplore {
   private begin(): void {
     const p = this.g.player;
     this.active = true;
-    this.following = this.idle = 0;
+    this.following = this.idle = this.fetching = 0;
     this.resting = false;
     this.waypoint = null;
     this.replan = 0;
@@ -112,7 +114,7 @@ export class AutoExplore {
     if (this.g.timeScale > 1) this.g.timeScale = 1;
     this.g.exploreFast = false;
     this.resting = false;
-    this.following = 0;
+    this.following = this.fetching = 0;
     this.leading = false;
     if (msg) this.g.msg(msg, colour);
     this.onStop?.(reason);
@@ -228,22 +230,15 @@ export class AutoExplore {
     const g = this.g, p = g.player;
     if (!this.active || g.paused || g.over) return;
     if (this.following) { this.updateFollow(dt); return; }
+    if (this.fetching) { this.updateFetch(dt); return; }
     if (g.visibleHostiles().length) { this.stop(undefined, undefined, "monster"); return; }
     // Travel ignores new sights (they're still noted so exploring won't stop for them later).
     const news = this.scanNew(!!this.goal);
     if (news && this.leading) g.msg(news, "yellow");
     else if (news) { this.stop(news, "yellow"); return; }
 
-    // explore_auto_rest: rest to full before moving on (travel doesn't rest)
-    if (g.world.shared) {
-      if (!this.goal && this.rest()) return;
-      if (this.leading && this.wait?.()) { g.exploreFast = false; return; }
-    } else if (!this.goal && (p.hp < p.maxHp || p.mp < p.maxMp)) {
-      g.exploreFast = false;
-      if (!this.resting) { this.resting = true; g.timeScale = 10; g.msg("You start resting.", "lightgrey"); }
-      if (g.timeScale === 1 && this.resting && (p.hp < p.maxHp || p.mp < p.maxMp)) g.timeScale = 10;
-      return;
-    }
+    // It sets off at once, hurt or not: resting is for you to choose.
+    if (g.world.shared && this.leading && this.wait?.()) { g.exploreFast = false; return; }
     this.resting = false;
     // Walking runs the whole game at EXPLORE_SPEED (movement scales with timeScale too).
     if (!g.world.shared) g.timeScale = EXPLORE_SPEED;
@@ -278,6 +273,30 @@ export class AutoExplore {
       act(g, { k: "rest" });
     }
     return true;
+  }
+
+  /** Walk over to one thing on the floor and pick up that, and nothing else lying with it. */
+  fetch(uid: number): boolean {
+    const g = this.g;
+    if (g.over || !g.level.items.some((f) => f.item.uid === uid)) return false;
+    this.stop();
+    this.goal = null;
+    this.begin();
+    this.fetching = uid;
+    this.update(0);
+    return true;
+  }
+
+  private updateFetch(dt: number): void {
+    const g = this.g, p = g.player, fi = g.level.items.find((f) => f.item.uid === this.fetching);
+    if (!fi) { this.stop(); return; }
+    if (tileX(p) === fi.x && tileY(p) === fi.y) {
+      this.stop();
+      g.pickUpFloorItem(fi);
+      return;
+    }
+    g.exploreFast = true;
+    if (!this.goTo(fi.x, fi.y, dt)) this.stop("You can't get to that.", "darkgrey");
   }
 
   private updateFollow(dt: number): void {

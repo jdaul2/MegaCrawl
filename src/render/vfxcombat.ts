@@ -102,6 +102,12 @@ export class VfxCombat extends VfxPresets {
 
   /** A piece of scenery is gone. */
   onProp?: (id: number) => void;
+  /** A trap has gone off, at a cell. */
+  onTrap?: (x: number, y: number) => void;
+  /** A lever has lifted a stretch of wall. */
+  onLever?: (x: number, y: number) => void;
+  /** The colour a kind of wall is drawn in on this level. */
+  wallColour?: (f: number) => number;
   /** The branch's colour, for its banners. */
   accent = 0x802020;
 
@@ -213,6 +219,25 @@ export class VfxCombat extends VfxPresets {
         if (!e.m.flies() && !e.m.stationary()) this.spray(c.clone().setY(0.12), { cols: [0x6a6058, 0x50483f], n: 7, speed: [0.5, 1.4], life: [0.35, 0.7], size: [0.12, 0.22], grow: 2, flat: true, norm: true, alpha: 0.35, drag: 2.5, dir: V(-e.dx, 0.1, -e.dy), cone: 0.5 });
         // Streaks of rushing air where it was.
         for (let i = 0; i < 9; i++) this.emit({ p: V(c.x + rr(-0.25, 0.25) * size, rr(0.3, 0.3 + h(e.m).top * 0.8), c.z + rr(-0.25, 0.25) * size), v: V(e.dx * rr(2, 3.5), 0, e.dy * rr(2, 3.5)), life: rr(0.12, 0.24), size: 0.05, size1: 0.01, colour: 0xc8d4e0, alpha: 0.35, drag: 3 });
+        break;
+      }
+      case "trapGo": this.onTrap?.(e.x, e.y); break;
+      case "lever": this.onLever?.(e.doorX, e.doorY); break;
+      case "crumble": {
+        const at = { px: e.x + 0.5, py: e.y + 0.5 };
+        if (!this.near(at)) break;
+        // From the face toward you: the wall may stand a moment longer while the level is rebuilt.
+        const to = V(this.playerX - at.px, 0, this.playerY - at.py), d = to.length() || 1;
+        to.divideScalar(d);
+        const x = (at.px + to.x * Math.min(0.6, d * 0.5)) * TILE, z = (at.py + to.z * Math.min(0.6, d * 0.5)) * TILE;
+        const colour = this.wallColour?.(e.f) ?? 0x8a6a45, stone = new THREE.Color(colour), dark = stone.clone().multiplyScalar(0.55).getHex(), mid = stone.clone().multiplyScalar(0.8).getHex();
+        // Lumps of the wall break out of it and tumble to the floor, as rubble does when it is smashed...
+        const rubble = { cols: [colour, mid, dark], wet: false, hard: false, glow: false, shatters: false, chunks: [{ shape: "chip" as const, cols: [colour, mid, dark] }] };
+        for (const y of [0.4, 1.2, 2, 2.6]) this.gore.gib(this.lift(V(x + rr(-0.3, 0.3), y, z + rr(-0.3, 0.3))), to.clone().setY(0.35).normalize(), rubble, 5, 0.17, 0.8);
+        this.gore.spark(this.lift(V(x, 1.4, z)), to, 10, 0.6);
+        // ...and dust billows out after them, and hangs a while.
+        this.spray(V(x, 1.4, z), { cols: [0x9a9080, 0x857b6c, mid], n: 18, speed: [0.5, 1.6], up: 0.2, dir: to, cone: 1.2, life: [1.8, 3], size: [0.6, 1.1], grow: 2.6, alpha: 0.6, drag: 1.4, spread: 1, norm: true });
+        this.spray(V(x, 0.3, z), { cols: [0x8a8172, 0x746b5e], n: 12, speed: [1, 2.2], life: [1.2, 2], size: [0.4, 0.7], grow: 2.4, flat: true, alpha: 0.5, drag: 2.2, spread: 0.6, norm: true });
         break;
       }
       case "prop": {

@@ -31,7 +31,7 @@ const NAMES = ["Aldric", "Brenna", "Corvin", "Dagny", "Edda", "Fenwick", "Gorm",
 
 /** A character at random, with a name nobody there has. */
 export function randomCharacter(taken: string[]): { name: string; species: string; job: string; weapon?: string } {
-  const free = NAMES.filter((n) => !taken.includes(n)), job = pick(Object.keys(DATA.jobs)), w = weaponChoices(DATA.jobs[job]);
+  const free = NAMES.filter((n) => !taken.includes(n)), job = pick(Object.keys(DATA.jobs).filter((j) => j !== "JOB_GRAVEDIGGER")), w = weaponChoices(DATA.jobs[job]);
   return { name: pick(free.length ? free : NAMES), species: pick(Object.keys(DATA.species)), job, weapon: w.length ? pick(w) : undefined };
 }
 

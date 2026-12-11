@@ -18,7 +18,7 @@ import type { Convoy } from "./social";
 import type { Projectile } from "./spells";
 
 export interface Rules {
-  mode: "coop" | "pve" | "pvp";
+  mode: "coop" | "pve" | "hcpve" | "pvp";
   maxPlayers: number;
   /** Death is the end of the character. */
   hardcore: boolean;
@@ -34,8 +34,23 @@ export interface Rules {
 export const RULES: Record<Rules["mode"], Rules> = {
   coop: { mode: "coop", maxPlayers: 4, hardcore: false, pvp: false, restocks: false, recallSecs: 5, recallBoth: false },
   pve: { mode: "pve", maxPlayers: 32, hardcore: false, pvp: false, restocks: true, recallSecs: 5, recallBoth: false },
+  hcpve: { mode: "hcpve", maxPlayers: 32, hardcore: true, pvp: false, restocks: true, recallSecs: 5, recallBoth: false },
   pvp: { mode: "pvp", maxPlayers: 32, hardcore: true, pvp: true, restocks: true, recallSecs: 10, recallBoth: true },
 };
+
+/** The public modes, and those of them with a leaderboard. */
+export type Public = "pve" | "hcpve" | "pvp";
+export const PUBLIC: Public[] = ["pve", "hcpve", "pvp"];
+export type Ranked = "hcpve" | "pvp";
+export const RANKED: Ranked[] = ["hcpve", "pvp"];
+export const isPublic = (m: unknown): m is Public => PUBLIC.includes(m as Public);
+export const isRanked = (m: unknown): m is Ranked => RANKED.includes(m as Ranked);
+/** What the modes are called. */
+export const MODE_NAMES: Record<Rules["mode"], string> = { coop: "PvE Private Co-op", pve: "PvE Public Co-op", hcpve: "PvE Co-op Hardcore", pvp: "PvP Public Hardcore" };
+/** The leaderboards: all time, this week, today (in UTC). */
+export type Period = "all" | "week" | "day";
+export const PERIODS: Period[] = ["all", "week", "day"];
+export const PERIOD_NAMES: Record<Period, string> = { all: "All time", week: "This week", day: "Today" };
 
 /** How near a kill you have to be to learn from it, in tiles. */
 const SHARE_RANGE = 16;
@@ -77,6 +92,8 @@ export class Floor {
   specialT = 60;
   /** Seconds to the next wandering monster. */
   wanderT = 120;
+  /** Seconds to the next look for something flying in from the sky (arrivals.ts). */
+  flyT = 12;
 
   /** magicAcc: time since the last turn of clouds and the like. */
   constructor(readonly level: Level, public magicAcc = 0) {}

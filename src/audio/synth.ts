@@ -1,11 +1,11 @@
 // The loops that places sound like, made from noise and sines: fire, water, lava, wind and so on. Plain arrays, no Web Audio.
 
-export type LoopKind = "fire" | "candle" | "water" | "fountain" | "lava" | "wind" | "leaves" | "altar" | "crystal" | "portal";
-/** Stereo loops that surround you: a big room, a narrow passage, and the open air. */
-export type BedKind = "hall" | "narrow" | "gale";
+export type LoopKind = "fire" | "candle" | "water" | "fountain" | "lava" | "wind" | "leaves" | "altar" | "crystal" | "portal" | "rain";
+/** Stereo loops that surround you: a big room, a narrow passage, the open air, and rain all around. */
+export type BedKind = "hall" | "narrow" | "gale" | "downpour";
 
 const SECONDS: Record<LoopKind | BedKind, number> = {
-  fire: 7, candle: 5, water: 9, fountain: 5, lava: 9, wind: 11, leaves: 8, altar: 8, crystal: 8, portal: 8, hall: 10, narrow: 10, gale: 13,
+  fire: 7, candle: 5, water: 9, fountain: 5, lava: 9, wind: 11, leaves: 8, altar: 8, crystal: 8, portal: 8, hall: 10, narrow: 10, gale: 13, rain: 9, downpour: 11,
 };
 const TAU = Math.PI * 2;
 
@@ -17,13 +17,18 @@ function rng(seed: number): Rnd {
 
 /** State variable filter over white noise; `f` is the cutoff at each moment. */
 function noise(out: Float32Array, rate: number, r: Rnd, kind: "low" | "band" | "high", f: (t: number) => number, q: number, amp: (t: number) => number): void {
-  let lo = 0, band = 0, k = 0, a = 0;
+  // The trapezoidal form, which stays stable at any cutoff and q (the older one blew up on high, broad bands: rain, and
+  // a loop of NaN silences every sound there is until the page is loaded again).
+  const damp = 1 / q;
+  let s1 = 0, s2 = 0, a1 = 0, a2 = 0, a3 = 0, a = 0;
   for (let i = 0; i < out.length; i++) {
-    if (i % 32 === 0) { const t = i / rate; k = 2 * Math.sin(Math.PI * Math.min(0.16, f(t) / rate)); a = amp(t); }
-    lo += k * band;
-    const hi = r() * 2 - 1 - lo - band / q;
-    band += k * hi;
-    out[i] += a * (kind === "low" ? lo : kind === "band" ? band / q : hi);
+    if (i % 32 === 0) {
+      const t = i / rate, g = Math.tan(Math.PI * Math.min(0.45, Math.max(1, f(t)) / rate));
+      a1 = 1 / (1 + g * (g + damp)); a2 = g * a1; a3 = g * a2; a = amp(t);
+    }
+    const x = r() * 2 - 1, v3 = x - s2, band = a1 * s1 + a2 * v3, lo = s2 + a2 * s1 + a3 * v3;
+    s1 = 2 * band - s1; s2 = 2 * lo - s2;
+    out[i] += a * (kind === "low" ? lo : kind === "band" ? band : x - damp * band - lo);
   }
 }
 
@@ -103,6 +108,15 @@ function fill(kind: LoopKind | BedKind, out: Float32Array, rate: number, len: nu
       n("low", 150, 0.7, 0.4);
       break;
     }
+    // A hiss of countless drops, with nearer ones pattering on stone, and a low wash under it.
+    case "rain": case "downpour": {
+      const s = swell(len, r, [[2, 1], [5, 0.6]]);
+      n("band", 5200, 0.5, (t) => 0.22 + 0.06 * s(t));
+      n("band", 1400, 0.6, 0.1);
+      n("low", 220, 0.7, 0.12);
+      often(kind === "rain" ? 70 : 110, (t) => snap(out, rate, r, t, 0.004 + r() * 0.008, (0.05 + 0.12 * r()) * (0.7 + 0.3 * s(t))));
+      break;
+    }
     case "leaves": {
       const s = swell(len, r, [[2, 1], [5, 0.8], [11, 0.6]]);
       n("band", 3200, 0.6, (t) => 0.3 + 0.2 * s(t));
@@ -143,9 +157,9 @@ export function makeLoop(kind: LoopKind | BedKind, rate: number, seed = 1): Floa
   // What runs on past the end is blended into the beginning.
   if (!tonal) for (let i = 0; i < fade; i++) { const k = i / fade; out[i] = raw[i] * Math.sqrt(k) + raw[n + i] * Math.sqrt(1 - k); }
   let sum = 0;
-  for (const v of out) sum += v * v;
+  for (let i = 0; i < n; i++) { if (!Number.isFinite(out[i])) out[i] = 0; sum += out[i] * out[i]; }
   // Peaks are rounded off rather than making everything else quieter.
-  const g = 0.14 / Math.sqrt(sum / n);
+  const g = sum > 0 ? 0.14 / Math.sqrt(sum / n) : 0;
   for (let i = 0; i < n; i++) out[i] = 0.9 * Math.tanh((out[i] * g) / 0.9);
   return out;
 }

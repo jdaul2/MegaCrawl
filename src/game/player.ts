@@ -224,8 +224,14 @@ export class Player implements Actor {
       ID?.identify(cure);
       this.addItem(cure, true);
     }
-    // Auto-equip kit
+    // Auto-equip kit. Armour the body can't take is swapped as Crawl does (animal skin for a big torso, barding for a tail), or left out.
     for (const it of [...this.inventory]) {
+      if (it.cls === "armour" && armourBlock(this, it.sub)) {
+        const slot = slotForArmour(it.sub);
+        const swap = slot === "body" ? "ARM_ANIMAL_SKIN" : slot === "boots" ? "ARM_BARDING" : undefined;
+        if (swap && !armourBlock(this, swap)) { it.sub = swap; it.brand = undefined; }
+        else { this.inventory.splice(this.inventory.indexOf(it), 1); continue; }
+      }
       if (it.cls === "weapon" && !this.equip.weapon) this.equip.weapon = it;
       else if (it.cls === "armour") {
         const slot = slotForArmour(it.sub);
@@ -739,6 +745,22 @@ export function slotForArmour(sub: string): EquipSlot | undefined {
     default: return undefined;
   }
 }
+
+/** Whether a body can wear this armour: torso size, hooves and tails, horns and tentacles. Undefined if it can. */
+export function armourBlock(p: Player, sub: string): string | undefined {
+  const a = DATA.items.armour[sub], slot = slotForArmour(sub);
+  if (!a || !slot) return undefined;
+  const ps = SIZE_ORDER.indexOf(p.size());
+  if (slot === "body" && (ps < SIZE_ORDER.indexOf(a.fitMin) || ps > SIZE_ORDER.indexOf(a.fitMax))) return "This armour doesn't fit you.";
+  const barded = BARDED.has(p.species.id);
+  if (slot === "boots" && sub === "ARM_BARDING" && !barded) return "Barding is made for a serpent's or beast's lower body, not yours.";
+  if (slot === "boots" && sub !== "ARM_BARDING" && barded) return "Boots won't go on your lower body; you'd need barding.";
+  if (p.species.id === "SP_OCTOPODE" && slot !== "helmet" && slot !== "offhand") return "Nothing like that fits around your tentacles.";
+  if (sub === "ARM_HELMET" && (mutLevel(p, "MUT_HORNS") >= 3 || mutLevel(p, "MUT_ANTENNAE") >= 3)) return "A helmet won't go over your head.";
+  return undefined;
+}
+/** Species whose lower bodies take barding instead of boots. */
+const BARDED = new Set(["SP_NAGA", "SP_ARMATAUR"]);
 
 /** Parse job kit strings like "dart ego:poisoned q:9" or "wand of flame charges:15". */
 export function parseKitItem(spec: string): Item | undefined {

@@ -5,8 +5,12 @@ import type { SaveSummary } from "../game/save";
 import { Connection, type Lobby } from "../net/client";
 import type { NetGame } from "../net/mirror";
 import type { CharInfo, Mode, NewChar, RoomInfo, ScoreRow, WatchInfo } from "../net/protocol";
+import { MODE_NAMES, PERIODS, PERIOD_NAMES, type Period, type Public, RANKED, type Ranked, isPublic, isRanked } from "../game/world";
 import { CharPicker, esc } from "./charpick";
-import { OPTIONS, bindOptions, onOptions, optionsHtml } from "./options";
+import { graveOpen, graveyardHtml, speak, stones } from "./graves";
+import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl } from "./options";
+import { BUILD } from "../version";
+import notice from "../../NOTICE?raw";
 
 export interface ContinueOption { summary: SaveSummary; onContinue: () => void }
 export interface TitleHost {
@@ -15,21 +19,12 @@ export interface TitleHost {
   cont?: ContinueOption;
 }
 
-type Screen = "main" | "solo" | "coop" | "lobby" | "pve" | "pvp" | "new" | "scores" | "spectate" | "options" | "help";
-type Public = "pve" | "pvp";
+type Screen = "main" | "solo" | "coop" | "lobby" | Public | "new" | "scores" | "spectate" | "options" | "help" | "changes" | "credits" | "terms" | "graves";
 
 const TOKEN = "megacrawl-token", BACK = "megacrawl-back";
 /** Where to go after the page has been loaded again. */
 export const comeBack = (to: string) => { try { sessionStorage.setItem(BACK, to); } catch { /* the main menu then */ } };
 
-function serverUrl(): string {
-  const own = import.meta.env.VITE_SERVER as string | undefined;
-  if (own) return own;
-  const u = new URL("ws", location.href);
-  u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  u.search = u.hash = "";
-  return u.href;
-}
 
 const ago = (t: number) => {
   const m = Math.max(0, (Date.now() - t) / 60_000);
@@ -38,10 +33,11 @@ const ago = (t: number) => {
 
 const MODES: Record<Public, { title: string; about: string }> = {
   pve: { title: "PvE Public Co-op", about: "Up to 32 players share a dungeon, and all are allies. When you die, you drop your gold and everything you don't have equipped, and wake on the first floor. Monsters and treasure slowly return." },
+  hcpve: { title: "PvE Co-op Hardcore", about: "Up to 32 players share a dungeon, and all are allies. Death is permanent, and everything you had is left for whoever comes by. The best are on the leaderboard." },
   pvp: { title: "PvP Public Hardcore", about: "Up to 32 players share a dungeon. From level 2 on they can kill each other. Death is permanent, and everything you had is left for whoever comes by. The best are on the leaderboard." },
 };
 
-const KINDS: Record<Mode, string> = { coop: "PvE Private Co-op", pve: "PvE Public Co-op", pvp: "PvP Public Hardcore" };
+const KINDS: Record<Mode, string> = MODE_NAMES;
 /** Between two looks at who is playing. */
 const LIST_MS = 5000;
 
@@ -56,13 +52,15 @@ export class Title {
   private conn?: Connection;
   private waiting = "";
   private note = "";
-  private online?: { pve: number; pvp: number };
+  private online?: Record<Public, number>;
   private lobby?: Lobby;
   private ready = false;
   private mode: Public = "pve";
   private chars?: CharInfo[];
   private rooms?: RoomInfo[];
   private scores?: ScoreRow[];
+  /** The leaderboard on show, and the screen to go back to from it. */
+  private board: { mode: Ranked; period: Period; back: Screen } = { mode: "hcpve", period: "all", back: "main" };
   private players?: WatchInfo[];
   private code = "";
   private sure = "";
@@ -79,7 +77,7 @@ export class Title {
     else if (where === "spectate") this.openSpectate();
     else if (where === "watch" && arg) this.go("spectate", () => this.watch(arg));
     else if (where === "resume") this.go("main", () => { /* the server puts us back in */ });
-    else if (where === "pve" || where === "pvp") this.openPublic(where);
+    else if (isPublic(where)) this.openPublic(where);
     this.render();
     setInterval(() => { if (this.screen === "spectate" && !this.waiting && this.root.style.display !== "none" && !document.hidden && this.conn?.connected) this.conn.send({ m: "players" }); }, LIST_MS);
   }
@@ -124,7 +122,7 @@ export class Title {
     on.left = (why) => { this.lobby = undefined; if (this.screen === "lobby") this.screen = "coop"; this.note = why ?? ""; this.render(); };
     on.chars = (m) => { this.mode = m.mode; this.chars = m.list; this.render(); };
     on.rooms = (m) => { this.rooms = m.list; this.render(); };
-    on.scores = (m) => { this.scores = m.list; this.render(); };
+    on.scores = (m) => { if (m.mode === this.board.mode && m.period === this.board.period) { this.scores = m.list; this.render(); } };
     on.players = (m) => { this.players = m.list; if (this.screen === "spectate") this.render(); };
     on.lobby = (m) => {
       if (this.screen !== "lobby") { this.ready = false; this.screen = "lobby"; }
@@ -177,23 +175,67 @@ export class Title {
     const counts = `${n(DATA.monsters)} monsters · ${n(DATA.spells)} spells · ${n(D.weapons) + n(D.armour) + n(D.potions) + n(D.scrolls) + n(D.wands) + n(D.jewellery)} item types · ${DATA.unrands.length} unrandarts · ${DATA.vaults.length} vaults`;
     const button = (go: string, text: string) => `<button data-go="${go}">${label(go, text)}</button>`;
     return `<div class="sub">Dungeon Crawl Stone Soup 0.34, in real-time 3D · ${counts}</div>
-      ${c ? `<div class="menu"><button id="cont" class="wide">${label("continue", `Continue: ${esc(c.summary.name)} the ${esc(c.summary.title)} <small>level ${c.summary.xl}, ${esc(c.summary.place)}, ${c.summary.hardcore ? "Hardcore" : "Normal"}</small>`)}</button></div>` : ""}
-      <div class="menu two">${button("normal", "Single Player Normal")}${button("hardcore", "Single Player Hardcore")}</div>
-      <div class="menu three">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("pvp", "PvP Public Hardcore")}</div>
-      <div class="menu three">${button("spectate", "Spectate")}${button("options", "Options")}${button("help", "Help")}</div>`;
+      ${c ? `<div class="menu"><button id="cont" class="wide">${label("continue", `Continue: ${esc(c.summary.name)} the ${esc(c.summary.title)} <small>level ${c.summary.xl}, ${esc(c.summary.place)}, ${c.summary.hardcore ? "Hardcore" : "Casual"}</small>`)}</button></div>` : ""}
+      <div class="menu two">${button("normal", "Single Player Casual")}${button("hardcore", "Single Player Hardcore")}</div>
+      <div class="menu four">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("hcpve", "PvE Co-op Hardcore")}${button("pvp", "PvP Public Hardcore")}</div>
+      <div class="menu four">${button("spectate", "Spectate")}${button("scores", "Leaderboards")}${button("options", "Options")}${button("help", "Help")}</div>
+      <div class="foot">Version ${esc(BUILD.version)}${BUILD.commit ? ` <span class="dim">(${esc(BUILD.commit)}${BUILD.date ? `, ${esc(BUILD.date)}` : ""})</span>` : ""} · <a data-go="changes">What's new</a> · <a data-go="credits">Credits</a>${stones().length ? ` · <a data-go="graves">Graveyard</a>` : ""} · <a data-go="terms">Terms of Service</a></div>`;
+  }
+
+  /** Every change, newest first, from git. */
+  private changes(): string {
+    const log = BUILD.log.map((c) => `<div class="change"><div><span class="dim">${esc(c.d)}</span> <b>${esc(c.s)}</b></div>${c.b.length ? `<ul>${c.b.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("");
+    return `<div class="sub">What's new · version ${esc(BUILD.version)}</div>
+      <div class="box changes">${log || `<div class="dim">This build was made without its history.</div>`}</div>
+      <div class="start"><button data-go="main">Back</button></div>`;
+  }
+
+  private sounds = "";
+  private credits(): string {
+    if (!this.sounds) void fetch("./audio/CREDITS.txt").then((r) => (r.ok ? r.text() : "")).then((t) => { this.sounds = t || " "; if (this.screen === "credits") this.render(); }).catch(() => {});
+    const links = (s: string) => esc(s).replace(/https?:\/\/[^\s)]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+    return `<div class="sub">Credits</div>
+      <div class="box"><div class="text">${links(notice.trim().split(/\n\n/).map((p) => p.replace(/\n(?!\* )\s*/g, " ")).join("\n\n"))}</div></div>
+      <div class="box"><div class="text">${this.sounds.trim() ? links(this.sounds.trim()) : "The sounds' credits are loading..."}</div></div>
+      <div class="box"><div class="text">The source of MegaCrawl: <a href="https://github.com/jdaul2/MegaCrawl" target="_blank" rel="noopener">https://github.com/jdaul2/MegaCrawl</a>. It is free software under the GNU General Public License, version 2 or later.</div></div>
+      <div class="start"><button data-go="main">Back</button></div>`;
+  }
+
+  private terms(): string {
+    return `<div class="sub">Terms of Service</div>
+      <div class="box terms"><div class="text"><b>By playing MegaCrawl, and above all by playing it online, you agree to these terms.</b>
+
+<b>The game</b>
+MegaCrawl is free software, given to you as it is, without any warranty, under the GNU General Public License (version 2 or later). You may copy it, change it and pass it on under that licence. Nobody who made it is liable for any harm that comes from using it.
+
+<b>The online server is not guaranteed</b>
+The online modes (Private Co-op, Public Co-op, PvP, Spectate) run on a server kept up by the people who make the game, for free and as well as they can. It may be slow, unavailable, or shut down at any time, for a while or for good, with or without warning. Rooms, characters, scores, leaderboards and anything else kept on it can be reset, changed or lost at any time, for instance when the game is updated. Nothing you have online is promised to last, and none of it has any money value. The single-player modes don't need the server, and are kept in your own browser.
+
+<b>How you behave</b>
+Be decent to the others. Don't harass, threaten or abuse anybody, in writing, by voice or in your character's name. Don't cheat, break or overload the server, or play with others' accounts. Whoever does may be muted, removed, or kept off the server, and their characters deleted, as the people who run it see fit.
+
+<b>What is shared, and kept</b>
+What you write in the chat, and what you say while your microphone is on, goes to the other players who can hear you; spectators see what you see, and the menus you open, unless you turn spectators off in the options. The server keeps your characters, rooms and scores, under a token kept in your browser instead of an account. It keeps no password, e-mail address or real name; please don't give a real name as your character's. Speech recognition, if you choose the online service in the options, is done by your browser's maker, under their own terms.
+
+<b>Other servers</b>
+In the options you can choose to play on a server somebody else runs. That is up to you and them: these terms only speak for the game's own server.
+
+<b>Changes</b>
+These terms may change as the game does; the newest are always the ones here. If you don't agree with them, don't play online.</div></div>
+      <div class="start"><button data-go="main">Back</button></div>`;
   }
 
   private solo(): string {
     const about = this.hardcore ? "Death is permanent." : "When you die, you drop your gold and everything you don't have equipped, and wake on the first floor.";
-    return `<div class="sub">Single Player ${this.hardcore ? "Hardcore" : "Normal"}. ${about}${this.host.cont ? " <b>Starting a new character replaces your saved game.</b>" : ""}</div>
+    return `<div class="sub">Single Player ${this.hardcore ? "Hardcore" : "Casual"}. ${about}${this.host.cont ? " <b>Starting a new character replaces your saved game.</b>" : ""}</div>
       ${this.picker.html(`<button id="go">Enter the Dungeon</button><button data-go="main">Back</button>`)}`;
   }
 
   private coop(): string {
-    const rooms = this.rooms?.length ? `<table class="list">${this.rooms.map((r) => `<tr><td class="code">${r.code}</td><td>${esc(r.members.join(", "))}</td><td class="dim">${r.hardcore ? "Hardcore" : "Normal"} · ${esc(r.place)} · ${ago(r.played)}</td>
+    const rooms = this.rooms?.length ? `<table class="list">${this.rooms.map((r) => `<tr><td class="code">${r.code}</td><td>${esc(r.members.join(", "))}</td><td class="dim">${r.hardcore ? "Hardcore" : "Casual"} · ${esc(r.place)} · ${ago(r.played)}</td>
       <td><button data-enter="${r.code}">Continue</button> <button data-del="${r.code}">${this.sure === r.code ? "Really leave for good?" : "Leave for good"}</button></td></tr>`).join("")}</table>` : `<div class="dim">${this.rooms ? "You have no rooms yet." : "..."}</div>`;
     return `<div class="sub">PvE Private Co-op: up to four friends, or bots, in a dungeon of their own. Nobody can hurt each other.</div>
-      <div class="box"><h3>Start a new room</h3><div class="start"><button data-create="0">Normal</button><button data-create="1">Hardcore</button><span class="dim">In Hardcore the dead start over at level 1, and it ends when all are dead.</span></div></div>
+      <div class="box"><h3>Start a new room</h3><div class="start"><button data-create="0">Casual</button><button data-create="1">Hardcore</button><span class="dim">In Hardcore the dead start over at level 1, and it ends when all are dead.</span></div></div>
       <div class="box"><h3>Join a room</h3><div class="start"><input id="code" maxlength="8" placeholder="Room code" value="${esc(this.code)}" autocomplete="off"><button id="join">Join</button></div></div>
       <div class="box"><h3>Your rooms</h3>${rooms}</div>
       <div class="start"><button data-go="main">Back</button></div>`;
@@ -204,7 +246,7 @@ export class Title {
     const host = l.seats.find((s) => s.you)?.host, all = l.seats.every((s) => s.ready);
     const go = this.ready ? `<button id="unready">Change character</button>` : `<button id="ready">${l.started ? "Join the others" : "Ready"}</button>`;
     const begin = host && !l.started ? `<button id="begin"${all ? "" : " disabled"}>Start the game</button>` : "";
-    return `<div class="sub">Room code <b class="code big">${l.code}</b> <button id="copy">Copy</button> ${l.hardcore ? "Hardcore" : "Normal"}. ${l.started ? "The others are already in the dungeon." : "Give the code to your friends. The game starts when everybody is ready."}</div>
+    return `<div class="sub">Room code <b class="code big">${l.code}</b> <button id="copy">Copy</button> ${l.hardcore ? "Hardcore" : "Casual"}. ${l.started ? "The others are already in the dungeon." : "Give the code to your friends. The game starts when everybody is ready."}</div>
       <div class="box"><table class="list">${seats}</table>${l.started ? "" : `<div class="start"><button id="addbot" style="white-space: nowrap"${l.seats.length >= 4 ? " disabled" : ""}>Add a bot</button><span class="dim">Played by the computer, with a character at random. You can also add one later, in the party screen (P).</span></div>`}</div>
       ${this.ready ? `<div class="start">${go}${begin}<button data-go="leave">Leave</button></div>${host ? "" : `<div class="dim">Waiting for the host to start the game.</div>`}` : this.picker.html(`${go}${begin}<button data-go="leave">Leave</button>`)}`;
   }
@@ -215,7 +257,7 @@ export class Title {
       <td><button data-play="${c.id}">Play</button> <button data-del="${c.id}">${this.sure === c.id ? "Really delete?" : "Delete"}</button></td></tr>`).join("")}</table>` : `<div class="dim">${this.chars ? "You have no characters here yet." : "..."}</div>`;
     return `<div class="sub">${m.title}. ${m.about}<br>${now ? `${now} ${now === 1 ? "player is" : "players are"} in there now.` : "Nobody is in there at the moment."}</div>
       <div class="box"><h3>Your characters</h3>${list}</div>
-      <div class="start"><button data-go="new">New character</button><input id="code" maxlength="8" placeholder="Invite code (optional)" value="${esc(this.code)}" autocomplete="off">${this.mode === "pvp" ? `<button data-go="scores">Leaderboard</button>` : ""}<button data-go="main">Back</button></div>
+      <div class="start"><button data-go="new">New character</button><input id="code" maxlength="8" placeholder="Invite code (optional)" value="${esc(this.code)}" autocomplete="off">${isRanked(this.mode) ? `<button data-go="scores">Leaderboard</button>` : ""}<button data-go="main">Back</button></div>
       <div class="dim">Without a code you join the fullest room with a free place. Online characters are kept apart from single player, and can be played in any room of this kind.</div>`;
   }
 
@@ -224,10 +266,22 @@ export class Title {
   }
 
   private scoreList(): string {
-    const rows = (this.scores ?? []).map((s) => `<tr class="${s.you ? "you" : ""}"><td>${s.rank}</td><td>${esc(s.name)}</td><td class="dim">${esc(s.title)}</td><td>${s.xl}</td><td>${s.depth}</td><td>${s.runes}</td><td>${s.kills}</td><td><b>${s.points}</b></td><td class="dim">${s.alive ? "alive" : ""}</td></tr>`).join("");
-    return `<div class="sub">PvP Public Hardcore: leaderboard</div><div class="box"><table class="list scores"><tr class="dim"><td></td><td>Name</td><td></td><td>Level</td><td>Deepest</td><td>Runes</td><td>Players killed</td><td>Score</td><td></td></tr>${rows || `<tr><td colspan="9" class="dim">Nobody yet.</td></tr>`}</table></div>
-      <div class="info">Points come from experience, depth, runes (1000 each) and killing other players, more for strong ones. Killing the same player again is worth a quarter of the time before.</div>
-      <div class="start"><button data-go="pvp">Back</button></div>`;
+    const { mode, period, back } = this.board, pvp = mode === "pvp";
+    const rows = (this.scores ?? []).map((s) => `<tr class="${s.you ? "you" : ""}"><td>${s.rank}</td><td>${esc(s.name)}</td><td class="dim">${esc(s.title)}</td><td>${s.xl}</td><td>${s.depth}</td><td>${s.runes}</td>${pvp ? `<td>${s.kills}</td>` : ""}<td><b>${s.points}</b></td><td class="dim">${s.alive ? "alive" : ""}</td></tr>`).join("");
+    const tab = (attr: string, v: string, text: string, on: boolean) => `<button ${attr}="${v}"${on ? ' class="on"' : ""}>${text}</button>`;
+    return `<div class="sub">Leaderboards</div>
+      <div class="tabs">${RANKED.map((m) => tab("data-board", m, MODE_NAMES[m], m === mode)).join("")}</div>
+      <div class="tabs">${PERIODS.map((p) => tab("data-period", p, PERIOD_NAMES[p], p === period)).join("")}</div>
+      <div class="box"><table class="list scores"><tr class="dim"><td></td><td>Name</td><td></td><td>Level</td><td>Deepest</td><td>Runes</td>${pvp ? "<td>Players killed</td>" : ""}<td>Score</td><td></td></tr>${rows || `<tr><td colspan="9" class="dim">${this.scores ? "Nobody yet." : "..."}</td></tr>`}</table></div>
+      <div class="info">${pvp ? "Points come from experience, depth, runes (1000 each), escaping with the Orb (5000) and killing other players, more for strong ones. Killing the same player again is worth a quarter of the time before."
+        : "Points come from experience, depth, runes (1000 each) and escaping with the Orb (5000)."} A week begins on Monday and a day at midnight, in UTC; the top ${50} of each are shown.</div>
+      <div class="start"><button data-go="${back}">Back</button></div>`;
+  }
+
+  private openBoard(mode: Ranked, period: Period, back = this.board.back): void {
+    this.board = { mode, period, back };
+    this.scores = undefined;
+    this.go("scores", () => this.conn!.send({ m: "scores", mode, period }));
   }
 
   private playerList(): string {
@@ -244,7 +298,7 @@ export class Title {
 
   private helpText(): string {
     const keys = [["WASD", "move"], ["Mouse", "look (click the picture first)"], ["Left click", "attack"], ["1-9, 0", "action bar: spells, abilities, potions, scrolls"], ["Wheel, right click", "choose and use a slot of the action bar"], ["Shift", "explore by itself"], ["> <", "travel to the stairs, or take them"],
-      ["E", "stairs, doors, chests, altars, shops"], ["F", "throw or shoot"], ["R", "rest"], ["I", "inventory"], ["Z", "spells and abilities"], ["M", "skills"], ["C", "character"], ["Alt", "large map"], ["P", "party (with others)"], ["Enter", "write to the others, or the name of a spell to cast it"], ["V", "hold to speak, also to cast a spell by its name"], ["Esc", "options, main menu"], ["F1", "all keys"]];
+      ["E", "stairs, doors, chests, altars, shops, fountains, the item you look at"], ["F", "throw or shoot"], ["R", "rest"], ["I", "inventory"], ["Z", "spells and abilities"], ["M", "skills"], ["C", "character"], ["Alt", "large map"], ["P", "party, and the mercenaries you hire"], ["Enter", "write to the others, or the name of a spell to cast it"], ["V", "hold to speak, also to cast a spell by its name"], ["Esc", "options, main menu"], ["F1", "all keys"]];
     return `<div class="sub">Find runes in the branches of the dungeon, take the Orb of Zot from its depths, and carry it out alive.</div>
       <div class="box"><table class="list keys">${keys.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")}</table></div>
       <div class="box"><h3>Playing with others</h3><div class="text">Time never stops and never runs faster. To rest you sit down (R): you recover ten times as fast, but whoever attacks you then finds you helpless. You can't rest within five seconds of a fight.
@@ -261,12 +315,16 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       case "solo": return this.solo();
       case "coop": return this.coop();
       case "lobby": return this.lobby ? this.lobbyHtml(this.lobby) : this.coop();
-      case "pve": case "pvp": return this.public();
+      case "pve": case "hcpve": case "pvp": return this.public();
       case "new": return this.newChar();
       case "scores": return this.scoreList();
       case "spectate": return this.playerList();
       case "options": return this.optionList();
       case "help": return this.helpText();
+      case "changes": return this.changes();
+      case "credits": return this.credits();
+      case "terms": return this.terms();
+      case "graves": return graveyardHtml(this.note);
     }
   }
 
@@ -293,6 +351,8 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     on("#copy", () => void navigator.clipboard?.writeText(this.lobby?.code ?? ""));
     on("[data-watch]", (el) => this.watch(el.dataset.watch!));
     on("[data-play]", (el) => this.play({ id: el.dataset.play! }));
+    on("[data-board]", (el) => this.openBoard(el.dataset.board as Ranked, this.board.period));
+    on("[data-period]", (el) => this.openBoard(this.board.mode, el.dataset.period as Period));
     on("[data-del]", (el) => {
       const id = el.dataset.del!;
       if (this.sure !== id) { this.sure = id; this.render(); return; }
@@ -300,6 +360,15 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       this.conn?.send({ m: "delete", id });
       this.conn?.send(this.screen === "coop" ? { m: "rooms" } : { m: "chars", mode: this.mode });
     });
+    const word = R.querySelector<HTMLInputElement>("#graveword");
+    const speakIt = () => {
+      if (!word) return;
+      this.note = speak(word.value) ? "The earth shifts under the stones. A new background can be chosen: the Gravedigger." : "Nothing stirs.";
+      if (graveOpen()) { this.picker = new CharPicker(); this.picker.onChange = () => this.render(); }
+      this.render();
+    };
+    on("#speak", speakIt);
+    if (word) word.onkeydown = (e) => { if (e.key === "Enter") speakIt(); };
     const code = R.querySelector<HTMLInputElement>("#code");
     if (code) {
       code.oninput = () => { this.code = code.value = code.value.toUpperCase(); };
@@ -313,10 +382,14 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     switch (where) {
       case "normal": case "hardcore": this.hardcore = where === "hardcore"; this.screen = "solo"; break;
       case "coop": this.openCoop(); return;
-      case "pve": case "pvp": this.openPublic(where); return;
+      case "pve": case "hcpve": case "pvp": this.openPublic(where); return;
       case "leave": this.conn?.quit(); this.lobby = undefined; this.openCoop(); return;
       case "spectate": this.openSpectate(); return;
-      case "scores": this.go("scores", () => this.conn!.send({ m: "scores" })); return;
+      case "scores": {
+        const from = this.screen;
+        this.openBoard(isRanked(from) ? from : this.board.mode, "all", isRanked(from) ? from : "main");
+        return;
+      }
       case "main": if (!this.conn?.connected) { this.conn?.close(); this.conn = undefined; } this.screen = "main"; break;
       default: this.screen = where as Screen;
     }

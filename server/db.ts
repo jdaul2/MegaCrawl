@@ -6,6 +6,18 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { CharInfo, RoomInfo, ScoreRow } from "../src/net/protocol";
+import type { Period, Ranked } from "../src/game/world";
+
+/** How many a leaderboard shows: to be on it is to place. */
+export const SHOWN = 50;
+/** When a leaderboard's period began. */
+export function since(p: Period, now = Date.now()): number {
+  if (p === "all") return 0;
+  const d = new Date(now);
+  d.setUTCHours(0, 0, 0, 0);
+  if (p === "week") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.getTime();
+}
 
 export interface Score { points: number; xl: number; depth: number; runes: number; kills: number }
 
@@ -42,6 +54,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS scores_by_points ON scores(points DESC);
       CREATE TABLE IF NOT EXISTS slain (killer TEXT NOT NULL, victim TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (killer, victim));
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
+    // Scores from before there was more than one leaderboard are PvP's.
+    if (!(db.prepare("PRAGMA table_info(scores)").all() as { name: string }[]).some((c) => c.name === "mode")) db.exec("ALTER TABLE scores ADD COLUMN mode TEXT NOT NULL DEFAULT 'pvp'");
+    db.exec("CREATE INDEX IF NOT EXISTS scores_by_mode ON scores(mode, points DESC)");
     db.pragma("foreign_keys = ON");
   }
 
@@ -124,18 +139,24 @@ export class Store {
 
   // ------------------------------------------------------------------ PvP
 
-  saveScore(id: string, account: string, name: string, title: string, s: Score, alive: boolean): void {
-    this.db.prepare(`INSERT INTO scores VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+  saveScore(id: string, account: string, mode: Ranked, name: string, title: string, s: Score, alive: boolean): void {
+    this.db.prepare(`INSERT INTO scores (id, account, name, title, points, xl, depth, runes, kills, alive, at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
       points = excluded.points, xl = excluded.xl, depth = excluded.depth, runes = excluded.runes, kills = excluded.kills, alive = excluded.alive, at = excluded.at`)
-      .run(id, account, name, title, s.points, s.xl, s.depth, s.runes, s.kills, alive ? 1 : 0, Date.now());
+      .run(id, account, name, title, s.points, s.xl, s.depth, s.runes, s.kills, alive ? 1 : 0, Date.now(), mode);
   }
 
-  scores(account: string, n = 50): ScoreRow[] {
-    const rows = this.db.prepare("SELECT account, name, title, points, xl, depth, runes, kills, alive FROM scores WHERE points > 0 ORDER BY points DESC, at LIMIT ?").all(n) as (ScoreRow & { account: string; alive: unknown })[];
+  /** The best of a leaderboard. A week begins on Monday, and a day at midnight, in UTC. */
+  scores(account: string, mode: Ranked = "pvp", period: Period = "all", n = SHOWN): ScoreRow[] {
+    const rows = this.db.prepare("SELECT account, name, title, points, xl, depth, runes, kills, alive FROM scores WHERE mode = ? AND points > 0 AND at >= ? ORDER BY points DESC, at LIMIT ?")
+      .all(mode, since(period), n) as (ScoreRow & { account: string; alive: unknown })[];
     return rows.map(({ account: a, ...r }, i) => ({ ...r, rank: i + 1, alive: !!r.alive, you: a === account }));
   }
 
-  rank(points: number): number { return 1 + (this.db.prepare("SELECT COUNT(*) AS n FROM scores WHERE points > ?").get(points) as { n: number }).n; }
+  /** Where a score stands on each of a mode's leaderboards. */
+  ranks(mode: Ranked, points: number): Record<Period, number> {
+    const at = (p: Period) => 1 + (this.db.prepare("SELECT COUNT(*) AS n FROM scores WHERE mode = ? AND points > ? AND at >= ?").get(mode, points, since(p)) as { n: number }).n;
+    return { all: at("all"), week: at("week"), day: at("day") };
+  }
 
   /** One player kills another. Returns how often that has happened before, in the last week or so. */
   slay(killer: string, victim: string): number {
