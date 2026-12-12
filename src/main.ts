@@ -29,6 +29,9 @@ import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
 import { introShowing, showIntro } from "./ui/intro";
 import { Tutor } from "./ui/tutorial";
+import { OPTIONS } from "./ui/options";
+import { TouchControls, touchWanted } from "./ui/touch";
+import { hostileTo } from "./game/actor";
 
 async function boot(): Promise<void> {
   const loading = document.getElementById("loading")!;
@@ -78,6 +81,7 @@ function startGame(game: Game, conn?: Connection): void {
     /** Only looking through the eyes of somebody else. */
     const watching = game instanceof NetGame && !!game.watching;
     input.free = watching;
+    input.touch = touchWanted();
     document.body.classList.toggle("spectator", watching);
     void SOUND.init();
     const audio = new AudioDirector(game);
@@ -114,6 +118,7 @@ function startGame(game: Game, conn?: Connection): void {
     // A monster interrupting autoexplore pauses the game (like Crawl's --more--) until a key or click.
     const pausedBanner = document.getElementById("paused")!;
     if (net) pausedBanner.textContent = "Click to play (the game goes on without you; Esc: options and main menu, P: party)";
+    if (touchWanted()) pausedBanner.textContent = net ? "Tap to play (the game goes on without you)" : "Paused: tap to play";
     const pausedText = pausedBanner.textContent ?? "";
     let autoPaused = false;
     const resumeAutoPause = () => {
@@ -237,15 +242,74 @@ function startGame(game: Game, conn?: Connection): void {
     let shiftTap = false;
     /** X was pressed in the game, and not in a menu. */
     let xDown = false;
-    input.onKeyUp = (e) => {
-      if (e.code === "KeyV") chat.hold(false);
-      if (e.key !== "Shift" || !shiftTap) return;
-      shiftTap = false;
+    /** Explore by yourself, or stop. */
+    const exploreToggle = () => {
       if (overlays.open || game.over || !(input.locked || debug)) return;
       if (explore.active) explore.stop(net ? undefined : "You stop exploring.");
       else if (net) net.travel("explore");
       else explore.start();
       tutor?.did("explore");
+    };
+    /** '>' / '<': take the stairs you're on, otherwise travel to the nearest known ones. */
+    const stairs = (down: boolean) => {
+      const g = game, f = g.level.get(tileX(g.player), tileY(g.player));
+      const onShaft = g.level.traps.get(g.level.idx(tileX(g.player), tileY(g.player)))?.type === "shaft";
+      const onIt = down ? f === F.STAIRS_DOWN || f === F.BRANCH_DOWN || onShaft : f === F.STAIRS_UP || f === F.BRANCH_UP || f === F.EXIT_DUNGEON;
+      if (onIt) g.useStairs();
+      else if (net) net.travel(down ? "down" : "up");
+      else explore.start(down ? "down" : "up");
+    };
+    /** What can be done in the game, by a key or by a button on the screen (ui/touch.ts). */
+    const cmds = {
+      inventory: () => overlays.show("inventory"),
+      spells: () => overlays.show("spells"),
+      skills: () => overlays.show("skills"),
+      character: () => overlays.show("character"),
+      help: () => overlays.show("help"),
+      potions: () => overlays.show("inventory", "potions"),
+      usable: () => overlays.show("inventory", "usable"),
+      party: () => overlays.show("party"),
+      god: () => overlays.showGod(game.player.god ?? "", false),
+      interact: () => {
+        // The thing whose name shows over it: go and pick up that one.
+        const uid = renderer.lookedLoot;
+        if (uid === undefined || !explore.fetch(uid)) game.interact();
+      },
+      pickup: () => game.pickUp(),
+      fire: () => game.fireQuiver(),
+      close: () => { if (!game.closeDoorNear()) game.msg("There's no open door nearby.", "darkgrey"); },
+      look: () => describeLook(game),
+      map: () => { hud.bigMap = !hud.bigMap; hud.drawMinimap(); },
+      rest: () => {
+        const g = game;
+        if (net) act(g, { k: "rest" });
+        else if (g.timeScale > 1) { g.timeScale = 1; g.msg("You stop resting.", "lightgrey"); }
+        else if (g.visibleHostiles().length) g.msg("You cannot rest with enemies nearby!", "lightred");
+        else if (g.player.hp >= g.player.maxHp && g.player.mp >= g.player.maxMp) g.msg("You are already fully rested.", "darkgrey");
+        else { g.timeScale = 10; g.msg("You start resting.", "lightgrey"); }
+      },
+      explore: exploreToggle,
+      down: () => stairs(true),
+      up: () => stairs(false),
+      menu: () => openMenu(),
+      chat: () => { input.keys.clear(); chat.open(); },
+      mute: () => game.msg(SOUND.toggleMute() ? "Sound muted." : "Sound on.", "darkgrey"),
+    };
+    /** The same as the key for it would do, from a button on the screen. */
+    const run = (c: Cmd) => {
+      if (autoPaused) { resumeAutoPause(); return; }
+      if (c === "menu") { cmds.menu(); return; }
+      if (watching) { if (c === "map") cmds.map(); return; }
+      if (game.over || overlays.open) return;
+      if (explore.active && c !== "explore") explore.stop();
+      tutor?.ran(c);
+      cmds[c]();
+    };
+    input.onKeyUp = (e) => {
+      if (e.code === "KeyV") chat.hold(false);
+      if (e.key !== "Shift" || !shiftTap) return;
+      shiftTap = false;
+      exploreToggle();
     };
     input.onKey = (e) => {
       if (e.key !== "Shift") shiftTap = false;
@@ -269,10 +333,7 @@ function startGame(game: Game, conn?: Connection): void {
       }
       // Like Crawl, any keypress interrupts autoexplore.
       if (explore.active && e.key !== "Shift") explore.stop();
-      if (e.code === "KeyN") {
-        game.msg(SOUND.toggleMute() ? "Sound muted." : "Sound on.", "darkgrey");
-        return;
-      }
+      if (e.code === "KeyN") { cmds.mute(); return; }
       if (e.code === "Minus" || e.code === "Equal" || e.code === "NumpadAdd" || e.code === "NumpadSubtract") {
         const v = SOUND.changeVolume(e.code === "Minus" || e.code === "NumpadSubtract" ? -0.1 : 0.1);
         game.msg(`Volume ${Math.round(v * 100)}%.`, "darkgrey");
@@ -280,59 +341,58 @@ function startGame(game: Game, conn?: Connection): void {
       }
       if (watching) { if (e.key === "Alt") { hud.bigMap = !hud.bigMap; hud.drawMinimap(); } return; }
       if (game.over) return;
-      if (e.key === "^") { overlays.showGod(game.player.god ?? "", false); return; }
+      if (e.key === "^") { cmds.god(); return; }
       const menuKeys = ["KeyI", "KeyZ", "KeyM", "KeyC", "F1", "KeyH", "Tab", "AltLeft", "AltRight", "KeyQ", "KeyU", "KeyP"];
       if (!input.locked && !debug && !menuKeys.includes(e.code)) return;
-      const g = game;
       switch (e.code) {
-        case "KeyI": overlays.show("inventory"); break;
-        case "KeyZ": overlays.show("spells"); break;
-        case "KeyM": overlays.show("skills"); break;
-        case "KeyC": overlays.show("character"); break;
-        case "F1": case "KeyH": overlays.show("help"); break;
-        case "KeyQ": overlays.show("inventory", "potions"); break;
+        case "KeyI": case "Tab": cmds.inventory(); break;
+        case "KeyZ": cmds.spells(); break;
+        case "KeyM": cmds.skills(); break;
+        case "KeyC": cmds.character(); break;
+        case "F1": case "KeyH": cmds.help(); break;
+        case "KeyQ": cmds.potions(); break;
         case "KeyX": xDown = true; break;
-        case "KeyU": overlays.show("inventory", "usable"); break;
-        case "KeyP": overlays.show("party"); break;
-        case "KeyE": {
-          // The thing whose name shows over it: go and pick up that one.
-          const uid = renderer.lookedLoot;
-          if (uid === undefined || !explore.fetch(uid)) g.interact();
-          break;
-        }
-        case "KeyG": g.pickUp(); break;
-        case "Comma": if (!e.shiftKey) g.pickUp(); break;
-        case "KeyF": g.fireQuiver(); break;
-        case "KeyO": if (!g.closeDoorNear()) g.msg("There's no open door nearby.", "darkgrey"); break;
+        case "KeyU": cmds.usable(); break;
+        case "KeyP": cmds.party(); break;
+        case "KeyE": cmds.interact(); break;
+        case "KeyG": cmds.pickup(); break;
+        case "Comma": if (!e.shiftKey) cmds.pickup(); break;
+        case "KeyF": cmds.fire(); break;
+        case "KeyO": cmds.close(); break;
         case "ShiftLeft": case "ShiftRight": shiftTap = true; break;
-        case "KeyL": describeLook(g); break;
-        case "Tab": overlays.show("inventory"); break;
-        case "AltLeft": case "AltRight": hud.bigMap = !hud.bigMap; hud.drawMinimap(); break;
-        case "KeyR":
-          if (net) act(g, { k: "rest" });
-          else if (g.timeScale > 1) { g.timeScale = 1; g.msg("You stop resting.", "lightgrey"); }
-          else if (g.visibleHostiles().length) g.msg("You cannot rest with enemies nearby!", "lightred");
-          else if (g.player.hp >= g.player.maxHp && g.player.mp >= g.player.maxMp) g.msg("You are already fully rested.", "darkgrey");
-          else { g.timeScale = 10; g.msg("You start resting.", "lightgrey"); }
-          break;
+        case "KeyL": cmds.look(); break;
+        case "AltLeft": case "AltRight": cmds.map(); break;
+        case "KeyR": cmds.rest(); break;
         default:
           if (/^Digit[0-9]$/.test(e.code)) {
             const n = Number(e.code.slice(5));
             actionBar.activate(n === 0 ? 9 : n - 1);
           }
       }
-      // '>' / '<': take the stairs you're on, otherwise travel to the nearest known ones.
-      if (e.key === ">" || e.key === "<") {
-        const f = g.level.get(tileX(g.player), tileY(g.player));
-        const down = e.key === ">";
-        const onShaft = g.level.traps.get(g.level.idx(tileX(g.player), tileY(g.player)))?.type === "shaft";
-        const onIt = down ? f === F.STAIRS_DOWN || f === F.BRANCH_DOWN || onShaft : f === F.STAIRS_UP || f === F.BRANCH_UP || f === F.EXIT_DUNGEON;
-        if (onIt) g.useStairs();
-        else if (net) net.travel(down ? "down" : "up");
-        else explore.start(down ? "down" : "up");
-      }
+      if (e.key === ">" || e.key === "<") stairs(e.key === ">");
     };
+    // Played by touch: the stick, the view to drag, and buttons for the keys.
+    const touch = input.touch ? new TouchControls({ game, input, hud, overlays, renderer, explore, chat, actionBar, run, watching, net: !!net }) : undefined;
 
+    /** Aiming with a thumb is hard: attacking turns you, quickly but not at once, towards the nearest foe roughly in front. */
+    const aimHelp = (dt: number) => {
+      const p = game.player, cone = 0.75;
+      let best: { yaw: number; score: number } | undefined;
+      for (const m of game.level.monsters) {
+        if (!game.seen.has(m.uid) || !m.alive() || !hostileTo(p, m) || m.isFirewood()) continue;
+        const dx = m.px - p.px, dy = m.py - p.py, d = Math.hypot(dx, dy);
+        if (d > 8 || d < 0.05) continue;
+        const yaw = Math.atan2(-dx, -dy), off = Math.abs(Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)));
+        if (off > cone) continue;
+        const score = off * 2 + d * 0.15;
+        if (!best || score < best.score) best = { yaw, score };
+      }
+      if (!best) return;
+      const k = Math.min(1, dt * 9), turn = Math.atan2(Math.sin(best.yaw - p.yaw), Math.cos(best.yaw - p.yaw));
+      p.yaw += turn * k;
+      p.pitch -= p.pitch * k * 0.5;
+      game.updateAim(p.yaw);
+    };
     let last = performance.now();
     let gameOverShown = false, buried = false;
     const frame = (now: number) => {
@@ -371,18 +431,21 @@ function startGame(game: Game, conn?: Connection): void {
         const [mx, my] = input.consumeMouse();
         look(mx, my);
         game.updateAim(p.yaw);
-        const fw = (input.down("KeyW", "ArrowUp") ? 1 : 0) - (input.down("KeyS", "ArrowDown") ? 1 : 0);
-        const st = (input.down("KeyD", "ArrowRight") ? 1 : 0) - (input.down("KeyA", "ArrowLeft") ? 1 : 0);
+        const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+        const fw = clamp((input.down("KeyW", "ArrowUp") ? 1 : 0) - (input.down("KeyS", "ArrowDown") ? 1 : 0) + input.moveY);
+        const st = clamp((input.down("KeyD", "ArrowRight") ? 1 : 0) - (input.down("KeyA", "ArrowLeft") ? 1 : 0) + input.moveX);
         if (fw || st) {
           explore.stop();
           const rx = Math.cos(p.yaw), ry = -Math.sin(p.yaw);
           let vx = fw * game.aimX + st * rx, vy = fw * game.aimY + st * ry;
           const len = Math.hypot(vx, vy);
           vx /= len; vy /= len;
-          game.movePlayer(vx, vy, dt);
+          // The stick pushed part of the way walks slower.
+          game.movePlayer(vx, vy, dt * Math.min(1, Math.hypot(fw, st)));
           moving = true;
           if (game.timeScale > 1) game.timeScale = 1;
         }
+        if (input.touch && OPTIONS.aimAssist && (input.lmb || input.rmb) && !out.on) aimHelp(dt);
         if (input.lmb) { explore.stop(); game.playerAttack(); }
         if (explore.active) {
           explore.update(dt);
@@ -405,6 +468,7 @@ function startGame(game: Game, conn?: Connection): void {
       renderer.render(dt, moving);
       chat.frame();
       hud.update(dt);
+      touch?.frame(dt);
       tutor?.frame(dt);
       actionBar.update(dt);
       audio.update(net || (active && !overlays.open) ? dt : 0);
@@ -435,6 +499,10 @@ function startGame(game: Game, conn?: Connection): void {
     requestAnimationFrame(frame);
   }
 }
+
+/** What a button on the screen can ask for: the same as the keys (see `cmds` in startGame). */
+export type Cmd = "inventory" | "spells" | "skills" | "character" | "help" | "potions" | "usable" | "party" | "god" | "interact" | "pickup" | "fire"
+  | "close" | "look" | "map" | "rest" | "explore" | "down" | "up" | "menu" | "chat" | "mute";
 
 /** How many seconds you wait for bots to get well or catch up, before you go on without. */
 const BOT_WAIT = 20;

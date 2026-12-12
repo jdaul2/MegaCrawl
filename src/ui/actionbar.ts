@@ -168,6 +168,8 @@ export class ActionBar {
     el.addEventListener("click", () => {
       const p = this.game.player;
       if (!p.actionBar[i]) return;
+      // On a touch screen a tap uses it: there is no key to press.
+      if (document.body.classList.contains("touch")) { p.actionSel = i; this.activate(i); this.update(0); return; }
       p.actionSel = i;
       this.showLabel(i);
       this.update(0);

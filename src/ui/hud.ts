@@ -460,7 +460,13 @@ export class Hud {
     if (trap?.type === "shaft") parts.push("[E / >] Jump down the shaft");
     else if (trap) parts.push(`You are standing on a ${trapName(trap)}.`);
     this.el("prompt").textContent = parts.join("    ");
+    // What E or G would do here, for the button on a touch screen (ui/touch.ts).
+    const first = parts.map((t) => /^\[(E|G|E \/ >)\] (.+)$/.exec(t)).find(Boolean);
+    this.action = first ? { label: first[2], cmd: first[1] === "G" ? "pickup" : "interact" } : undefined;
   }
+
+  /** What E (or G) would do where you stand, if anything. */
+  action?: { label: string; cmd: "interact" | "pickup" };
 
   private updateTarget(): void {
     const g = this.game;
@@ -518,11 +524,15 @@ export class Hud {
     const g = this.game, l = g.level, p = g.player;
     const canvas = this.mini.canvas;
     const big = this.bigMap;
-    const scale = big ? 9 : 3;
+    // The big map as large as the screen allows; the small one smaller on a small screen.
+    const scale = big ? Math.max(3, Math.min(9, Math.floor(Math.min((innerWidth - 20) / GXM, (innerHeight - 20) / GYM)))) : 3;
     const W = big ? GXM * scale : 240, H = big ? GYM * scale : 210;
+    const shown = big ? 1 : Math.max(0.5, Math.min(1, innerHeight / 700));
     if (canvas.width !== W) { canvas.width = W; canvas.height = H; }
-    canvas.style.width = `${W}px`;
-    canvas.style.height = `${H}px`;
+    canvas.style.width = `${Math.round(W * shown)}px`;
+    canvas.style.height = `${Math.round(H * shown)}px`;
+    document.body.style.setProperty("--mini-h", `${Math.round(H * shown)}px`);
+    document.body.style.setProperty("--mini-w", `${Math.round(W * shown)}px`);
     canvas.style.left = big ? `calc(50% - ${W / 2}px)` : "";
     canvas.style.right = big ? "auto" : "10px";
     canvas.style.top = big ? `calc(50% - ${H / 2}px)` : "10px";

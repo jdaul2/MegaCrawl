@@ -156,7 +156,7 @@ export class Renderer {
   constructor(private canvas: HTMLCanvasElement, private game: Game) {
     SEEN.by = (pc) => !hiddenFrom(this.game, pc);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, document.body.classList.contains("touch") ? 1 : 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -188,7 +188,7 @@ export class Renderer {
     this.hookBlows();
     onOptions(() => {
       this.camera.fov = OPTIONS.fov;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5) * OPTIONS.resolution);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, document.body.classList.contains("touch") ? 1 : 1.5) * OPTIONS.resolution);
       this.resize();
     });
     window.addEventListener("resize", () => this.resize());

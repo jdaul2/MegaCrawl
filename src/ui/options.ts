@@ -3,7 +3,7 @@ import { SOUND } from "../audio/sound";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true };
+export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1 };
 
 /** The game's own server: the one this build was made for, or the one that served the page. */
 export function defaultServer(): string {
@@ -43,7 +43,7 @@ const tick = (k: string, label: string, on: boolean) => `<label><span>${label}</
 const choice = (k: string, label: string, v: string, of: [string, string][]) =>
   `<label><span>${label}</span><select data-opt="${k}">${of.map(([x, t]) => `<option value="${x}"${x === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
 const SHOW: Record<string, (v: number) => string> = {
-  volume: (v) => `${Math.round(v * 100)}%`, sensitivity: (v) => `${v.toFixed(2)}x`, fov: (v) => `${v}°`, resolution: (v) => `${Math.round(v * 100)}%`, voiceVolume: (v) => `${Math.round(v * 100)}%`, npcVolume: (v) => `${Math.round(v * 100)}%`,
+  volume: (v) => `${Math.round(v * 100)}%`, sensitivity: (v) => `${v.toFixed(2)}x`, touchLook: (v) => `${v.toFixed(2)}x`, fov: (v) => `${v}°`, resolution: (v) => `${Math.round(v * 100)}%`, voiceVolume: (v) => `${Math.round(v * 100)}%`, npcVolume: (v) => `${Math.round(v * 100)}%`,
 };
 
 export function optionsHtml(): string {
@@ -55,6 +55,11 @@ export function optionsHtml(): string {
     ${tick("invertY", "Invert vertical look", o.invertY)}
     ${slider("fov", "Field of view", 60, 100, 1, o.fov, SHOW.fov(o.fov))}
     ${slider("resolution", "Picture sharpness (lower is faster)", 0.4, 1, 0.05, o.resolution, SHOW.resolution(o.resolution))}
+    <h3>Touch screen</h3>
+    ${choice("touch", "Controls on the screen", o.touch, [["auto", "On phones (automatic)"], ["on", "Always"], ["off", "Never"]])}
+    ${tick("aimAssist", "Help with aiming: attacking turns you towards the nearest foe in front", o.aimAssist)}
+    ${slider("touchLook", "Speed of looking around with a finger", 0.3, 3, 0.05, o.touchLook, SHOW.sensitivity(o.touchLook))}
+    <div class="hint">Changing whether the controls show takes effect when the page is loaded again.</div>
     ${choice("painVoice", "Your cries when you are hurt", o.painVoice, [["low", "Deep voice"], ["high", "High voice"], ["off", "Off"]])}
     <h3>Tutorial</h3>
     ${tick("tutorial", "Show tips about the controls as you play", o.tutorial)}

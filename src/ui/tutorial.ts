@@ -144,6 +144,44 @@ const TIPS_LIST: Tip[] = [
     text: () => `${k("F1")} or ${k("H")} lists every key. These tips can be turned off, or started again, in the options (${k("Esc")}).` },
 ];
 
+/** Played on a touch screen (ui/touch.ts): the same tips, about the buttons there. Those left out have nothing to say there. */
+const b = (s: string) => `<kbd>${s}</kbd>`;
+const TOUCH_TEXT: Record<string, ((t: Tutor) => string) | null> = {
+  look: () => `Drag a finger on the right half of the screen to look around.`,
+  move: () => `Put your left thumb down anywhere on the left half of the screen and push it the way you want to walk. Walk into a door to open it.`,
+  attack: () => `Turn to face it and hold ${b("&#9876;")} to strike with what you hold, until it falls. Holding it turns you towards the foe in front of you.`,
+  pickup: () => `Walk up to it and look at it: a button with its name comes up on the right. Tap it to pick the thing up.`,
+  inventory: () => `${b("Pack")} at the top opens your pack: everything you carry, and what you wear.`,
+  equip: (t) => `Tap a weapon, armour or jewellery, then the button that comes up below to wear or wield it. Or hold your finger on it a moment and drag it onto your figure.`
+    + (t.wanted.size ? ` What glows gold would serve you better than what you have on now.` : ""),
+  chest: () => `Face it: a button comes up on the right. Tap it to open the chest.`,
+  shop: () => `Face it: a button comes up on the right. Tap it to see what is for sale.`,
+  fountain: () => `Stand by it: a button comes up on the right. Tap it to drink.`,
+  altar: () => `Stand on it and tap the button that comes up, to learn about its god and to join if you wish. Your own god is under ${b("&#8943;")}.`,
+  explore: () => `${b("Explore")} walks you through the level by yourself. It stops for monsters, items and stairs; tap it again to stop.`,
+  map: () => `Tap the small map for the big one, and tap anywhere to put it away.`,
+  stairs: () => `Stand on the stairs and tap the button that comes up to go down. Anywhere else, ${b("&#9660;")} walks you to the nearest stairs down that you know of.`,
+  rest: (t) => t.net ? `${b("&#8943;")} then ${b("Rest")} sits you down: you recover ten times as fast, but are helpless if something comes.`
+    : `${b("&#8943;")} then ${b("Rest")}: time runs fast until you are well again, or until something comes.`,
+  bar: () => `The bar at the bottom holds spells, abilities and things to use: tap a slot to use it. ${b("Use")} uses the last one chosen again.`,
+  quiver: () => `${b("Use")} throws or shoots what is in your quiver, when no slot of the bar is chosen. ${b("&#8943;")} has ${b("Throw / shoot")} too.`,
+  spells: () => `${b("Magic")} lists your spells and abilities: to cast, use or learn them. Hold one a moment and drag it onto the bar.`,
+  incant: (t) => {
+    const name = DATA.spells[t.game.player.spells[0]]?.name ?? "Magic Dart";
+    return OPTIONS.incant === "typed" ? `You can cast a spell by its name: ${b("&#8943;")} then ${b("Chat")}, and write "${name}".`
+      : `You can cast a spell by its name: hold ${b("Talk")} and say "${name}" aloud.`;
+  },
+  potions: () => `${b("&#8943;")} then ${b("Potions")} shows your potions, to drink one. What a new kind does, you learn by drinking it: try them when it is safe.`,
+  evoke: () => `${b("&#8943;")} then ${b("Evoke")} shows what you can evoke: wands, talismans and other tools of magic.`,
+  levelup: () => `${b("&#8943;")} has your ${b("Skills")}, and which of them you are training, and ${b("Character")}: everything about you.`,
+  lookat: () => `${b("&#8943;")} then ${b("Look at")} tells you about the creature in front of you. It is good to know before a fight.`,
+  door: () => `${b("&#8943;")} then ${b("Close door")} closes the nearest open door.`,
+  together: () => `${b("&#8943;")} then ${b("Chat")} writes to the others, and holding ${b("Talk")} speaks to them. Your party is under ${b("&#8943;")} too.`,
+  outside: null,
+  help: () => `Holding a finger on something tells you what it is. These tips can be turned off, or started again, in the options (${b("&#9776;")}).`,
+};
+const touchScreen = () => document.body.classList.contains("touch");
+
 /** Keys, by `KeyboardEvent.code`, and what pressing them is. */
 const KEYS: Record<string, Deed> = {
   KeyE: "interact", KeyG: "pickup", Comma: "pickup", KeyF: "fire", KeyL: "lookat", KeyO: "close", KeyQ: "quaff", KeyU: "evoke", KeyV: "voice",
@@ -190,6 +228,13 @@ export class Tutor {
   did(d: Deed): void {
     this.done.add(d);
     this.since.add(d);
+  }
+
+  /** A button on a touch screen (ui/touch.ts), named as in main.ts. */
+  ran(c: string): void {
+    const d = ({ potions: "quaff", usable: "evoke", look: "lookat", down: "stairs", up: "stairs", pickup: "pickup", interact: "interact", fire: "fire", close: "close",
+      god: "god", chat: "chat", party: "party", help: "help", rest: "rest", explore: "explore", map: "map" } as Record<string, Deed>)[c];
+    if (d) this.did(d);
   }
 
   /** A key in the game. True if it was for the tip (Backspace puts it away), and is used up. */
@@ -293,7 +338,7 @@ export class Tutor {
   private next(ok: (t: Tip) => boolean): Tip | undefined {
     const seen = new Set(TIPS.seen);
     for (const t of TIPS_LIST) {
-      if (seen.has(t.id) || (t.net !== undefined && t.net !== this.net)) continue;
+      if (seen.has(t.id) || (t.net !== undefined && t.net !== this.net) || (touchScreen() && TOUCH_TEXT[t.id] === null)) continue;
       if (!t.always && t.by.some((d) => this.done.has(d))) { this.seen(t); seen.add(t.id); continue; }
       if (!ok(t) || t.after?.some((a) => !seen.has(a)) || (t.played ?? 0) > this.played) continue;
       if (!t.when || t.when(this)) return t;
@@ -307,7 +352,8 @@ export class Tutor {
     this.looked = this.walked = this.shownFor = this.offFor = 0;
     const title = typeof t.title === "string" ? t.title : t.title(this);
     if (t.inside) this.wanted = this.worthWearing();
-    this.el.innerHTML = `<div class="tip-head">${title}</div><div class="tip-text">${t.text(this)}</div>${t.inside ? "" : `<div class="tip-foot">Backspace: put this tip away</div>`}`;
+    const text = (touchScreen() && TOUCH_TEXT[t.id]) || t.text;
+    this.el.innerHTML = `<div class="tip-head">${title}</div><div class="tip-text">${text(this)}</div>${t.inside ? "" : `<div class="tip-foot">Backspace: put this tip away</div>`}`;
     this.el.classList.remove("done");
     this.el.classList.toggle("over", !!t.inside);
     this.fade = 0;
@@ -352,7 +398,7 @@ export class Tutor {
       if (v === "s") setOption("tutorial", false);
       else this.gap = 1;
     }, { desc: `Tips about the controls come up one at a time, when they fit what you are doing, and never in the middle of a fight.
-You can turn them off or on again in the options (Esc).` , noCancel: true });
+You can turn them off or on again in the options (${touchScreen() ? "&#9776;" : "Esc"}).` , noCancel: true });
   }
 
   /** What the player does that shows in the game rather than in a key. */
