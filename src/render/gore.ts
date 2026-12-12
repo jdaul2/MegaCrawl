@@ -297,7 +297,20 @@ export class Gore {
   /** Tear a piece off a monster's model and send it flying. */
   limb(o: THREE.Object3D, dir: THREE.Vector3, trail?: number[]): void {
     this.scene.attach(o);
-    const box = new THREE.Box3().setFromObject(o), c = box.getCenter(V()), size = box.getSize(V());
+    // Only what can be seen: a hidden weapon still in the hand (it fell as an item of its own) would stretch the box far from
+    // the flesh, and that would come to rest on its middle, in the air.
+    o.updateMatrixWorld(true);
+    const box = new THREE.Box3(), part = new THREE.Box3(), seen = (x: THREE.Object3D) => {
+      if (!x.visible) return;
+      if (x instanceof THREE.Mesh) {
+        if (!x.geometry.boundingBox) x.geometry.computeBoundingBox();
+        box.union(part.copy(x.geometry.boundingBox as THREE.Box3).applyMatrix4(x.matrixWorld));
+      }
+      for (const ch of x.children) seen(ch);
+    };
+    seen(o);
+    if (box.isEmpty()) box.setFromObject(o);
+    const c = box.getCenter(V()), size = box.getSize(V());
     // Tumble around its own middle, not the joint it hung from, and in materials of its own.
     const pivot = new THREE.Group(), mats: THREE.Material[] = [];
     pivot.position.copy(c);

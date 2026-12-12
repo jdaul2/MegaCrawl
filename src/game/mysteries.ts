@@ -239,10 +239,10 @@ export function mysteryWords(g: Game, text: string): boolean {
 export function mysteryHint(g: Game): string {
   const lore = loreOf(g);
   return pick([
-    `The Cartographer hid his best on the ${lore.carto.x}th floor. I saw him dig.`,
-    `${lore.hero.name} never came back. Find the pages, find the word.`,
-    `${lore.bells.order.length} bells, and the Temple remembers their order.`,
-    `They painted the sky on ceilings, so they'd remember it. ${lore.stars.names[0]} was first.`,
+    "The Cartographer hid his best. I saw him dig. I never saw where.",
+    `${lore.hero.name} never came back. Nobody says the name any more.`,
+    "The bells remember. The Temple remembers.",
+    "They painted the sky on ceilings, so they'd remember it.",
     "Let me out. Let me out. Let me out.",
   ]);
 }

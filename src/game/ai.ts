@@ -5,7 +5,7 @@ import { F, isSolid } from "../dungeon/feature";
 import { stairFacing } from "../dungeon/stairs";
 import { oneChanceIn, rand, random2, weighted } from "../rng";
 import { type Actor, addStatus, hasStatus, hostileTo, isMerc, tileX, tileY } from "./actor";
-import { hiredAct, mercIdle, mercMend } from "./mercs";
+import { hiredAct, mercIdle, mercMend, orbGreed } from "./mercs";
 import { acReduce, applyAttackFlavour, applyBrand, attackVerb, cap, monAttackDamage, monToHit, testHit } from "./combat";
 import type { Game } from "./game";
 import { afterBlock } from "./gear";
@@ -45,6 +45,7 @@ export function updateMonster(g: Game, m: Monster, dt: number, grace: boolean): 
   }
   m.attackAnim = Math.max(0, m.attackAnim - dt);
   if (isMerc(m) || m.marks.get("hired")) mercMend(m, dt);
+  if (isMerc(m)) orbGreed(g, m);
   if (hasStatus(m, "paralysed") || hasStatus(m, "petrified") || keepsShop(g.level, m)) return;
 
   const p = g.player;
@@ -52,7 +53,7 @@ export function updateMonster(g: Game, m: Monster, dt: number, grace: boolean): 
     m.noticeTimer += dt;
     if (m.noticeTimer >= TURN_SECONDS) {
       m.noticeTimer = 0;
-      if (g.level.los(m.tx, m.ty, tileX(p), tileY(p), sightOf(p)) && (!hasStatus(p, "invisible") || seesInvisible(m))) {
+      if (!g.cheats?.invisible && g.level.los(m.tx, m.ty, tileX(p), tileY(p), sightOf(p)) && (!hasStatus(p, "invisible") || seesInvisible(m))) {
         const chance = ((m.def.hd * 3 + 11) / p.stealth()) * 0.35;
         if (rand() < chance) {
           m.state = "hunt";
@@ -108,6 +109,7 @@ const seesInvisible = (m: Monster) => m.def.flags.includes("see_invis");
 const frenzied = (a: Actor) => a.team === "neutral" && hasStatus(a, "discord");
 
 function monsterSees(g: Game, m: Monster, t: Actor): boolean {
+  if (t === g.player && g.cheats?.invisible && m.team !== "player") return false;
   if (hasStatus(t, "invisible") && !seesInvisible(m)) return false;
   if (hasStatus(m, "blind") && Math.hypot(t.px - m.px, t.py - m.py) > 1.6) return false;
   return g.level.los(m.tx, m.ty, tileX(t), tileY(t), t.isPlayer ? sightOf(g.player) : 7.5);

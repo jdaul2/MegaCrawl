@@ -3,6 +3,7 @@
 // Windows are only drawn: the wall stays solid. Balconies are part of the level (dungeon/balcony.ts). Behind every opening
 // stands a surface painted with the sky as seen in each pixel's direction. It looks infinitely far away, yet it hides
 // whatever other rooms lie behind it. As in decor.ts, everything is chosen by a hash of its position.
+import { ROOF_X, ROOF_Y, isRoof, moonWay, skySeed } from "../dungeon/roof";
 import * as THREE from "three";
 import { GXM, GYM, TILE, WALL_HEIGHT } from "../constants";
 import { AIR_OUT, AIR_SIDE, balconyCell, facesOut } from "../dungeon/balcony";
@@ -121,7 +122,8 @@ export class Outlook {
   private constructor(private level: Level, private terrain: Terrain, sky: Sky) {
     this.sky = sky;
     this.sun = sunDirection(this.sky);
-    if (terrain.theme.built) this.planMasonry();
+    // The top of the tower has no walls to put windows in: the sky is all round it.
+    if (isRoof(level)) { /* below */ } else if (terrain.theme.built) this.planMasonry();
     else this.planCave();
     const quads: number[] = [], faces: number[] = [];
     /** The outer face of the wall an opening is in, and its floor: for the fortress outside (sky.ts). */
@@ -154,11 +156,27 @@ export class Outlook {
       // The sky lights the ledge from above.
       this.lights.push({ pos: p(0, floor + WALL_HEIGHT + 0.8, -TILE * 0.8), colour: this.skyColour(0.35), power: 6 + this.sky.power * 3, cx: dx, cy: dy });
     }
+    if (isRoof(level)) {
+      // A box round the roof, well beyond the railing and the tower's own walls, and no face of a fortress on it.
+      const floor = terrain.ground(ROOF_X + 0.5, ROOF_Y + 0.5), cx = (ROOF_X + 0.5) * TILE, cz = (ROOF_Y + 0.5) * TILE, R = 15, lo = floor - 24, hi = floor + 22;
+      face = [0, 0, 0, floor];
+      lowest = floor;
+      const P = (x: number, y: number, z: number) => new THREE.Vector3(cx + x * R, y, cz + z * R);
+      for (const a of [-1, 1]) {
+        quad(P(a, lo, -1), P(a, lo, 1), P(a, hi, 1), P(a, hi, -1));
+        quad(P(-1, lo, a), P(1, lo, a), P(1, hi, a), P(-1, hi, a));
+      }
+      for (const y of [lo, hi]) quad(P(-1, y, -1), P(1, y, -1), P(1, y, 1), P(-1, y, 1));
+      // The moon lights the roof.
+      const [mx, my, mz] = moonWay();
+      this.lights.push({ pos: new THREE.Vector3(cx + mx * 6, floor + 2 + my * 6, cz + mz * 6), colour: this.skyColour(0.55), power: 9 + this.sky.power * 3, cx: ROOF_X, cy: ROOF_Y });
+    }
     if (!quads.length) return;
-    const seed = level.depth * 13 + level.branch.length * 7;
+    // From the top of the tower, the same spires as over the first floor.
+    const seed = isRoof(level) ? skySeed("BRANCH_DUNGEON", 1) : skySeed(level.branch, level.depth);
     this.mat = this.track(skyPortalMaterial(this.sky, {
       map: [0, 0, GXM * TILE, GYM * TILE], above: Math.max(0, level.depth - 1), xBand: level.cartoBelow ?? 0, built: !!terrain.theme.built,
-      cloudY: lowest - 58 - hash2(seed, 3) * 14, stone: terrain.theme.built ? 0x8c8478 : 0x6c5c4c, seed: seed % 97,
+      cloudY: lowest - 58 - hash2(seed, 3) * 14, stone: terrain.theme.built ? 0x8c8478 : 0x6c5c4c, seed: seed % 97, roof: isRoof(level),
     }));
     const geo = this.track(new THREE.BufferGeometry());
     geo.setAttribute("position", new THREE.Float32BufferAttribute(quads, 3));

@@ -1,3 +1,5 @@
+import { FinaleView } from "./finaleview";
+import { isRoof } from "../dungeon/roof";
 import { waypointMark } from "../game/waypoints";
 import { mutVision } from "../game/mutations";
 import { updateVines } from "./vines";
@@ -37,6 +39,8 @@ import { SOUND } from "../audio/sound";
 import { Arm, PUNCH_SECONDS, Recoil, type StrokeSet, strokesFor } from "./swing";
 import { type Pose, animateWeapon, radiant, weaponModel } from "./weapons";
 import { LevelView } from "./world";
+import { SEEN } from "./pieceview";
+import { hiddenFrom } from "../game/setpieces";
 import { Grade, type GradeLevels } from "./grade";
 import { type ProjView, animateProjectile, buildProjectile, disposeProjectile, endProjectile, lookOf } from "./projlook";
 import { weatherNow } from "../game/weather";
@@ -83,6 +87,8 @@ export class Renderer {
   private spellViews = new Map<number, ProjView>();
   private seenEffects = new WeakSet<object>();
   vfx: Vfx;
+  /** The end, on the top of the tower. */
+  finale!: FinaleView;
   /** Glowing parts of the wielded weapon (for enchantment / brand auras). */
   private vmGlow: { mats: THREE.MeshStandardMaterial[]; meshes: THREE.Mesh[]; colour: number; base: number } = { mats: [], meshes: [], colour: 0, base: 0 };
   private torch: THREE.PointLight;
@@ -107,6 +113,8 @@ export class Renderer {
   private vmWeight = 0;
   /** From 0 on the ground to 1 in full flight. */
   private aloft = 0;
+  /** How far down the steps of a stairwell you are: you go down them as you walk in, and up again as you step out. */
+  private stepY = 0;
   private hover = 0;
   private lagX = 0;
   private lagY = 0;
@@ -133,7 +141,7 @@ export class Renderer {
   private vmKey = "";
   /** Sleep, paralysis and rage, as they show in the view; and the pass that shows them. */
   private grade = new Grade();
-  private gradeLv: GradeLevels = { sleep: 0, held: 0, rage: 0 };
+  private gradeLv: GradeLevels = { sleep: 0, held: 0, rage: 0, orb: 0 };
   private swingT = 1;
   /** Seconds to the next puff of particles drawn into the hand during a cast. */
   private chargeT = 0;
@@ -146,6 +154,7 @@ export class Renderer {
   time = 0;
 
   constructor(private canvas: HTMLCanvasElement, private game: Game) {
+    SEEN.by = (pc) => !hiddenFrom(this.game, pc);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -173,6 +182,7 @@ export class Renderer {
     this.vmLight.position.set(0.3, -0.15, -0.7);
     this.camera.add(this.vmLight);
     this.vfx = new Vfx(this.scene, canvas);
+    this.finale = new FinaleView(this.scene, this.vfx, (x, y) => this.ground(x, y));
     this.snare = new SnareView(canvas);
     this.vfx.camera = this.camera;
     this.hookBlows();
@@ -206,6 +216,7 @@ export class Renderer {
       }
     };
     game.hooks.vfx = (e) => {
+      if (e.k === "finale") { this.finale.event(e, this.game, this.camera.position.clone()); return; }
       if (e.k === "throw" && e.gun) this.fireGun();
       else this.vfx.onEvent(e, (a) => this.heights(a));
       if (e.k === "playerHurt") {
@@ -258,6 +269,10 @@ export class Renderer {
     this.levelView = new LevelView(this.game.level);
     this.levelView.waypointLit = () => this.game.player.marks.has(waypointMark(this.game.level.key));
     // Rubble from rock is the colour its walls are drawn in; from anything else, the colour of what it was.
+    this.vfx.ceilingAt = (x, y) => {
+      const T = this.levelView?.terrain, l = this.game.level;
+      return T && l.inBounds(x, y) && !isSolid(l.get(x, y)) && T.roofed(x, y) ? T.ceiling(x, y) : undefined;
+    };
     this.vfx.wallColour = (f) => (f === F.ROCK || f === F.TREE || f === F.CLEAR_ROCK || f === this.game.level.wallFeat ? this.levelView!.rockShade : featProps(f).colour);
     this.scene.add(this.levelView.group);
     const { sky, fog: indoorFog } = this.levelView.terrain.theme;
@@ -487,6 +502,14 @@ export class Renderer {
       }
       o.children.forEach((c) => {
         if (c.userData.spin) { c.rotation.y = this.time * 1.5; c.position.y = 0.5 + Math.sin(this.time * 2) * 0.08; }
+        // The Orb of Zot: afloat, turning slowly, its glow and light breathing.
+        if (c.userData.hover) {
+          c.position.y = 0.05 + Math.sin(this.time * 1.3) * 0.06;
+          c.rotation.y = this.time * 0.35;
+          const pulse = 0.8 + 0.2 * Math.sin(this.time * 2.1);
+          c.children.forEach((s) => { if (s.userData.orbGlow) ((s as THREE.Sprite).material.opacity = s.userData.orbGlow * pulse); });
+        }
+        if (c.userData.orbLight) (c as THREE.PointLight).intensity = 3 + Math.sin(this.time * 2.1) * 0.8;
       });
     }
     for (const [uid, o] of this.itemViews) {
@@ -949,7 +972,11 @@ export class Renderer {
     }
     const sway = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : Math.sin(this.hover * 1.9) * 0.05 + Math.sin(this.hover * 1.13) * 0.02;
     const bobY = this.aloft * (FLY_LIFT + sway) + (moving ? Math.abs(Math.sin(this.bob * 0.5)) * 0.04 : 0);
-    const floor = this.ground(p.px, p.py);
+    const T = this.levelView?.terrain, inWell = !!T && lvl.get(Math.floor(p.px), Math.floor(p.py)) === F.STAIRS_DOWN;
+    const wantStep = inWell ? T.rest(p.px, p.py, true) - T.stand(p.px, p.py) : 0;
+    // Step by step, but smoothly; a new level or a fall puts you straight where you are.
+    this.stepY = Math.abs(wantStep - this.stepY) > 1 ? wantStep : this.stepY + (wantStep - this.stepY) * (1 - Math.exp(-dt * 10));
+    const floor = this.ground(p.px, p.py) + this.stepY;
     this.camera.position.set(p.px * TILE, floor + EYE_HEIGHT + bobY + (g.over === "dead" ? -1.1 : 0), p.py * TILE);
     this.camera.rotation.set(p.pitch, p.yaw, g.over === "dead" ? 0.5 : 0);
     const flicker = 1 + Math.sin(this.time * 13) * 0.03 + Math.sin(this.time * 7.3) * 0.04;
@@ -957,6 +984,7 @@ export class Renderer {
     this.torch.intensity = 5.5 * flicker;
     if (!g.paused) this.recoil.update(dt);
     if (g.over !== "dead") this.recoil.apply(this.camera);
+    this.finale.frame(dt, g, this.camera);
     if (this.vfx.shake > 0) {
       const s = this.vfx.shake;
       this.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
@@ -984,11 +1012,11 @@ export class Renderer {
     this.vfx.weaponAura(this.vmGlow.meshes, this.vmAura.brand, this.vmAura.plus, this.vmAura.design, vdt);
     animateWeapon(this.vmLive, this.time);
     this.vfx.playerVignette((s) => hasStatus(p, s));
-    const base = this.rest(p.px, p.py), lift = this.aloft * (FLY_LIFT + sway), out = this.outside;
+    const base = this.rest(p.px, p.py) + this.stepY, lift = this.aloft * (FLY_LIFT + sway), out = this.outside;
     if (g.over) out.on = false;
     out.place(g, this.space, dt, base, lift, this.camera);
     out.show(g, vdt, this.time, base, lift, (v, b) => this.shade(v, b));
-    this.viewmodel.visible = this.vmHand.visible = !out.shows;
+    this.viewmodel.visible = this.vmHand.visible = !out.shows && !this.finale.culled;
     this.snare.update(vdt, !out.shows && !g.over && hasStatus(p, "netted") ? (hasStatus(p, "webbed") ? "web" : "net") : undefined, p.yaw, p.pitch);
     this.vfx.update(vdt, this.renderer.domElement.height, this.camera.fov);
     // Sleep comes on slowly and goes at once; being held, and rage, come quickly.
@@ -996,8 +1024,11 @@ export class Renderer {
     lv.sleep = slept ? Math.min(1, lv.sleep + dt / 3.5) : Math.max(0, lv.sleep - dt * 3);
     lv.held = held && !slept ? Math.min(1, lv.held + dt * 4) : Math.max(0, lv.held - dt * 3);
     lv.rage = hasStatus(p, "berserk") && !g.over ? Math.min(1, lv.rage + dt * 3) : Math.max(0, lv.rage - dt * 1.5);
+    // Up on the tower the Orb is quiet: it is home, nearly.
+    const roof = isRoof(lvl);
+    lv.orb = p.hasOrb && !g.over && !roof ? Math.min(1, lv.orb + dt / 2) : Math.max(0, lv.orb - dt);
     const eye = out.shows ? out.camera : this.camera;
-    if (watchMoon(dt, eye.getWorldDirection(this.facing), this.levelView?.moonDir)) SOUND.stinger();
+    if (watchMoon(dt, eye.getWorldDirection(this.facing), this.levelView?.moonDir, !!this.levelView?.moonZot, !!p.hasOrb && !roof, roof)) SOUND.stinger();
     this.grade.render(this.renderer, this.scene, eye, lv, this.time);
   }
   private readonly facing = new THREE.Vector3();

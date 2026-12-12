@@ -1,6 +1,7 @@
 // Creatures that speak: to you, to each other and to themselves. Whoever has something to say about what has just happened
 // says it, as their kind, their character and what they know of you would have it; the words are in lines.ts. While nobody has
 // noticed you they chat among themselves. Runs with the game, so in a shared one everybody hears the same.
+import { isRoof } from "../dungeon/roof";
 import { DATA } from "../data";
 import { F } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
@@ -17,7 +18,8 @@ import { EPITHETS, MATE_TOPICS, RULES, type Register, type Rule, SYLLABLES, type
 import type { Monster } from "./monster";
 import type { Player } from "./player";
 import { rand, random2, randomRange } from "../rng";
-import { skyOver } from "../render/themes";
+import { skyOver, themeOf } from "../render/themes";
+import { balconyCell } from "../dungeon/balcony";
 import { cap } from "./combat";
 import { type Actor as VoiceActor, BODY, SPOKEN, actorFor, clipKey, clipOf, dialect, partOf, ways } from "./voiced";
 
@@ -93,7 +95,8 @@ const EARSHOT = 13;
 /** What interrupts what, and how likely it is to be said at all. */
 const WEIGHT: Partial<Record<Situation, [number, number]>> = {
   notice: [3, 0.85], again: [3, 0.8], gloat: [2, 0.4], hurt: [2, 0.5], dying: [4, 1], flee: [3, 0.8], beg: [2, 1], lastwords: [4, 1], avenge: [4, 0.85], shaken: [4, 0.9], triumph: [5, 1], noise: [4, 1], racket: [4, 1], missed: [1, 0.12], lost: [2, 0.6],
-  mercHail: [3, 0.95], mercIdle: [1, 0.7], seeRead: [2, 0.45], seeDrink: [2, 0.45], allySeeRead: [1, 0.3], allySeeDrink: [1, 0.3], rumor: [1, 1], weather: [1, 1], moon: [1, 1],
+  mercHail: [3, 0.95], mercIdle: [1, 0.7], mercOrb: [5, 1], seeRead: [2, 0.45], seeDrink: [2, 0.45], allySeeRead: [1, 0.3], allySeeDrink: [1, 0.3], rumor: [1, 1], weather: [1, 1], moon: [1, 1], vista: [1, 1], dusk: [1, 1],
+  orbTaken: [5, 1], allyOrb: [5, 1], allyMoon: [5, 1], quake: [3, 0.7], allyQuake: [3, 0.6],
   allyWorry: [4, 1], allyHurt: [3, 0.6], allyCheer: [2, 0.35], allyMourn: [4, 0.9], allyFight: [2, 0.5],
   mateThanks: [2, 1], mateBuy: [2, 1], matePray: [3, 1], mateKneel: [2, 0.8], mateChest: [2, 0.8], mateGear: [1, 0.4], mateDrink: [1, 0.8],
 };
@@ -150,7 +153,7 @@ export function ownName(m: Monster): string {
 }
 
 /** Those who sound higher or lower than others who share their voice. */
-const THROATS: Record<string, number> = { kobold: 1.08, spriggan: 1.12, tengu: 1.08, gnoll: 1.06, dwarf: 0.93, centaur: 0.94, draconian: 0.94, holy: 0.96 };
+const THROATS: Record<string, number> = { kobold: 1.08, spriggan: 1.12, tengu: 1.08, gnoll: 1.14, dwarf: 0.93, centaur: 0.94, draconian: 0.94, holy: 0.96 };
 export function voiceSpec(m: Monster): VoiceSpec {
   const kind = kindOf(m), f = m.def.flags, female = f.includes("female") || /siren|nymph/.test(m.def.name) || ((!m.def.unique || !!m.avatarOf) && !f.includes("male") && seed(m, 3) < (kind === "merfolk" ? 0.6 : 0.35)), actor = actorFor(kind, female);
   // Women among those who have only a man's voice: a little higher.
@@ -406,6 +409,37 @@ export function talkNoise(g: Game): void {
   next(st.busy + 0.1);
 }
 
+/** One after another, up to `most` of those near who are awake and can say something about what has happened. */
+function chorus(g: Game, most: number, about: (m: Monster) => Situation | undefined, sees: boolean): void {
+  const l = g.level, p = g.player, st = stageOf(l), said = new Set<Monster>();
+  st.talk = undefined;
+  const next = (at: number) => st.later.push({ g, at, f: () => {
+    if (st.t < st.busy) { next(st.busy + 0.2); return; }
+    const near = l.monsters.filter((m) => !said.has(m) && able(m) && !isKeeper(m) && m.state !== "asleep" && apart(m, p) < (sees ? 10 : EARSHOT)
+      && (!sees || l.los(m.tx, m.ty, Math.floor(p.px), Math.floor(p.py)))).sort((a, b) => apart(a, p) - apart(b, p));
+    const m = near.find((o) => { const on = about(o); return !!on && talkOn(g, o, on); });
+    if (!m) return;
+    said.add(m);
+    if (said.size < most) next(st.busy + 0.3 + rand() * 0.5);
+  } });
+  next(st.t + 0.6);
+}
+
+/** The Orb of Zot has just been taken: whoever sees it cries out, foes and friends alike. */
+export function talkOrb(g: Game): void {
+  chorus(g, 3, (m) => hostileTo(g.player, m) ? "orbTaken" : friendly(g.player, m) ? "allyOrb" : undefined, true);
+}
+
+/** On the tower top: friends see the moon come for them, and cry out. */
+export function talkMoon(g: Game): void {
+  chorus(g, 2 + (rand() < 0.5 ? 1 : 0), (m) => friendly(g.player, m) ? "allyMoon" : undefined, false);
+}
+
+/** The dungeon shakes, with the Orb taken. */
+export function talkQuake(g: Game): void {
+  chorus(g, 1 + (rand() < 0.4 ? 1 : 0), (m) => hostileTo(g.player, m) ? "quake" : friendly(g.player, m) ? "allyQuake" : undefined, false);
+}
+
 /** The player has been hurt. */
 export function talkWound(g: Game, dmg: number, from: Actor | undefined): void {
   const p = g.player;
@@ -514,6 +548,8 @@ export function talkTick(g: Game, dt: number): void {
   if ((st.check -= dt) > 0) return;
   st.check = 0.3;
   if (g.timeScale > 1) { st.talk = undefined; return; }
+  // On the tower top at the end, nobody makes small talk: they cry out at the moon (finale.ts), and that is all.
+  if (isRoof(g.level)) { st.talk = undefined; return; }
   if (st.talk) { if (st.t > st.busy + 0.25) goOn(g, st); return; }
   if (st.t >= st.busy && (st.rest -= 0.3) <= 0) { st.rest = 2; if (restTalk(g, st)) return; }
   if (st.t < Math.max(st.busy, st.next)) return;
@@ -537,10 +573,23 @@ function aired(v: Game, st: Stage, m: Monster): boolean {
   return weathered(v, st, m) || mooned(v, st, m);
 }
 
-/** The moon with a face, outside: now and then somebody says what they make of it. */
+/** Whether the player can see the moon with a face: under the open sky, or out on a balcony that faces it. */
+/** What there is to talk of in the view, if the player is out in it: under the open sky, or on a balcony (at night, one
+ *  that faces the moon with a face). */
+function viewOf(v: Game): Situation | undefined {
+  const l = v.level, sky = skyOver(l.branch, l.depth), on = sky?.life === "night" ? "moon" : sky?.life === "twilight" ? "dusk" : sky?.life === "morning" ? "vista" : undefined;
+  if (!sky || !on || (on === "moon" && !sky.moonFace)) return undefined;
+  if (themeOf(l.branch).sky) return on;
+  const px = Math.floor(v.player.px), py = Math.floor(v.player.py), az = (sky.sunAt[0] * Math.PI) / 180;
+  return l.balconies.some((b) => (on !== "moon" || b.dx * Math.sin(az) + b.dy * Math.cos(az) > 0.15)
+    && [1, 2].some((row) => [-2, -1, 0, 1, 2].some((i) => { const [x, y] = balconyCell(b, row, i); return x === px && y === py; }))) ? on : undefined;
+}
+
+/** Out in the view: now and then somebody says what they make of it, the moon with a face, the fresh air, the dusk. */
 function mooned(v: Game, st: Stage, m: Monster): boolean {
-  if (st.t - st.mooned < 150 || rand() > 0.2 || !skyOver(v.level.branch, v.level.depth)?.moonFace) return false;
-  if (!talkOn(v, m, "moon")) return false;
+  if (st.t - st.mooned < 150 || rand() > 0.35) return false;
+  const on = viewOf(v);
+  if (!on || !talkOn(v, m, on)) return false;
   st.mooned = st.t;
   return true;
 }

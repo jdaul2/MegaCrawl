@@ -422,6 +422,301 @@ export class SoundSystem {
   }
 
   /** A deep, slow blow of sound and a low discord under it, dying away: the first time you look the moon in the face. */
+  /** A synthesised part: oscillators that slide and swell, and filtered noise, into one output. */
+  private synth(level: number): { t: number; tone: (type: OscillatorType, from: number, to: number, peak: number, rise: number, hold: number, end: number, cutoff?: number, at?: number) => void; hiss: (cut: number, peak: number, rise: number, end: number, at?: number) => void } | undefined {
+    const ctx = this.ctx;
+    if (!ctx || this.muted || !this.noise) return undefined;
+    const t = ctx.currentTime, out = ctx.createGain();
+    out.gain.value = level;
+    out.connect(this.buses.sfx);
+    out.connect(this.reverbSend);
+    const tone = (type: OscillatorType, from: number, to: number, peak: number, rise: number, hold: number, end: number, cutoff?: number, at = 0) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), s = t + at;
+      o.type = type;
+      o.frequency.setValueAtTime(from, s);
+      o.frequency.exponentialRampToValueAtTime(to, s + end);
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(peak, s + rise);
+      g.gain.setValueAtTime(peak, s + hold);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + end);
+      if (cutoff) {
+        const f = ctx.createBiquadFilter();
+        f.type = "lowpass";
+        f.frequency.setValueAtTime(cutoff, s);
+        f.frequency.exponentialRampToValueAtTime(cutoff * 0.35, s + end);
+        o.connect(f).connect(g);
+      } else o.connect(g);
+      g.connect(out);
+      o.start(s);
+      o.stop(s + end + 0.05);
+    };
+    const hiss = (cut: number, peak: number, rise: number, end: number, at = 0) => {
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), s = t + at;
+      src.buffer = this.noise!;
+      src.loop = true;
+      f.type = "lowpass";
+      f.frequency.value = cut;
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(peak, s + rise);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + end);
+      src.connect(f).connect(g).connect(out);
+      src.start(s);
+      src.stop(s + end + 0.05);
+    };
+    return { t, tone, hiss };
+  }
+
+  /** The Orb of Zot is lifted: a blow that shakes everything, a chord of discord rising out of the deep, and a long rumble. */
+  orbTaken(): void {
+    const s = this.synth(1);
+    if (!s) return;
+    s.tone("sine", 95, 26, 1, 0.01, 0.5, 6.5);
+    s.tone("sine", 48, 22, 0.85, 0.02, 0.8, 7.5);
+    s.hiss(220, 0.9, 0.02, 2);
+    // Voices from below: a cluster rising a fifth and swelling, then sinking back.
+    for (const [f, k, at] of [[55, 0.14, 0.2], [58.3, 0.12, 0.35], [82.4, 0.1, 0.5], [110, 0.08, 0.7], [116.5, 0.07, 0.9], [164.8, 0.05, 1.1]] as const) s.tone("sawtooth", f, f * 1.5, k, 2.2, 3.2, 7, 700, at);
+    this.quake(1, 0.3);
+    this.play("rune", { volume: 1, rate: 0.5, force: true });
+    this.play("thunder", { volume: 0.9, rate: 0.55, lowpass: 1800, force: true });
+  }
+
+  /** The Orb set in the Temple's table, for as long as it charges (setpieces.ts, TABLE_SECS): no tune and nothing that
+   *  climbs like a fanfare, only something low and wrong gathering, the stone groaning, and a breath drawn in at the end. */
+  orbCharging(secs: number): void {
+    const s = this.synth(0.85);
+    if (!s) return;
+    // A sub that leans upward a little, as pressure does.
+    s.tone("sine", 38, 46, 0.55, secs * 0.85, secs * 0.97, secs + 0.3);
+    // A dark cluster, a semitone rubbing against its root, coming in one voice at a time and only swelling.
+    for (const [f, k, at] of [[55, 0.12, 0], [58.3, 0.09, 1.5], [82.4, 0.07, 3], [87.3, 0.05, 4.2], [116.5, 0.03, 5.4]] as const) {
+      s.tone("sawtooth", f, f * 1.012, k, secs - at - 0.3, secs - at - 0.1, secs - at + 0.35, 260 + f, at);
+    }
+    // Two tones a breath apart, beating slowly, faster as it fills.
+    s.tone("sine", 110, 110, 0.06, secs * 0.6, secs * 0.95, secs + 0.2);
+    s.tone("sine", 110.6, 113.5, 0.06, secs * 0.6, secs * 0.95, secs + 0.2);
+    // The stone underneath, and air drawn in sharply just before it is done.
+    s.hiss(180, 0.5, secs * 0.8, secs + 0.4);
+    s.hiss(1400, 0.22, 1.1, 1.25, secs - 1.15);
+  }
+
+  /** Done: a blow felt in the chest, the floor dropping out under it, and a low chord of the deep that swells and
+   *  hangs on: power, not a chime. */
+  orbCharged(): void {
+    const s = this.synth(1);
+    if (!s) return;
+    // The blow, and a sub that falls away under it.
+    s.tone("sine", 120, 30, 1, 0.006, 0.15, 3.2);
+    s.tone("sine", 52, 24, 0.9, 0.02, 1.2, 5.5);
+    s.tone("triangle", 82, 41, 0.5, 0.004, 0.1, 1.6, 400);
+    // A low open fifth, a little out of true, blooming after the blow and fading slowly.
+    // Low and close together, a semitone in it: heavy, not bright.
+    for (const [f, k, at] of [[36.7, 0.3, 0.15], [38.9, 0.16, 0.2], [55, 0.2, 0.25], [73.4, 0.12, 0.35], [77.8, 0.06, 0.5]] as const) {
+      s.tone("sawtooth", f, f * 0.985, k, 0.9, 2.4, 6.5, 320, at);
+      s.tone("sawtooth", f * 1.006, f * 0.99, k * 0.7, 1.1, 2.6, 6.5, 260, at + 0.05);
+    }
+    // Air shoved out of the way, and the stone groaning after.
+    s.hiss(160, 1, 0.01, 2.6);
+    s.hiss(900, 0.25, 0.005, 0.5);
+    this.quake(0.6, 0.15);
+    this.play("thunder", { volume: 0.85, rate: 0.45, lowpass: 700, force: true });
+  }
+
+  /** Not enough: the breath let out, the gathered cluster sagging down and away, a hollow knock in the stone. No blow. */
+  orbFizzle(): void {
+    const s = this.synth(0.8);
+    if (!s) return;
+    for (const [f, k, at] of [[116.5, 0.05, 0], [87.3, 0.07, 0.05], [82.4, 0.08, 0.1], [58.3, 0.1, 0.15], [55, 0.12, 0.2]] as const) {
+      s.tone("sawtooth", f, f * 0.6, k, 0.02, 0.3, 2.6, 240 + f, at);
+    }
+    s.tone("sine", 46, 28, 0.45, 0.02, 0.4, 2.4);
+    s.tone("sine", 140, 70, 0.25, 0.003, 0.05, 0.6);
+    s.hiss(900, 0.2, 0.05, 1.6);
+    s.hiss(180, 0.35, 0.02, 1.8);
+  }
+
+  /** The Orb taken back as it was: a dull knock of stone, nothing more. */
+  orbTakenBack(): void {
+    const s = this.synth(0.5);
+    if (!s) return;
+    s.tone("sine", 90, 55, 0.5, 0.004, 0.06, 0.7);
+    s.hiss(300, 0.3, 0.005, 0.4);
+  }
+
+  /** The Orb taken up again, charged: a deep note that hangs on. */
+  orbTakenCharged(): void {
+    const s = this.synth(0.7);
+    if (!s) return;
+    s.tone("sine", 65.4, 65.4, 0.6, 0.05, 1.5, 4);
+    s.tone("sine", 69.3, 69.3, 0.22, 0.3, 1.5, 4);
+    s.hiss(200, 0.5, 0.02, 1.4);
+  }
+
+  /** A beam turned aside by the charged Orb: a great bell-like clang, and a ringing that shimmers away. */
+  ward(power = 1): void {
+    const s = this.synth(0.9 * power);
+    if (!s) return;
+    for (const [f, k] of [[196, 0.3], [293.7, 0.2], [392, 0.18], [587.3, 0.12], [880, 0.08], [1174.7, 0.05]] as const) s.tone("sine", f * 1.02, f, k, 0.003, 0.03, 3.5 + Math.random());
+    s.tone("sine", 70, 35, 0.7, 0.005, 0.1, 1.5);
+    s.hiss(9000, 0.3, 0.002, 0.6);
+  }
+
+  // ------------------------------------------------------------------ the end (game/finale.ts)
+
+  /** The moon's lines are fetched as soon as it all begins, so that they come when they should. */
+  preloadMoon(): void {
+    if (this.ctx) for (let n = 0; n < 7; n++) void this.load(`moon/${n}.ogg`);
+  }
+
+  /** The moon comes nearer: a deep swell rising, and air rushing past. */
+  moonNear(): void {
+    const s = this.synth(0.95);
+    if (!s) return;
+    s.tone("sine", 28, 52, 0.8, 2.6, 3.2, 5);
+    for (const [f, k] of [[41, 0.12], [43.6, 0.1], [61.7, 0.08], [82.4, 0.05]] as const) s.tone("sawtooth", f, f * 1.35, k, 2.8, 3.1, 5.5, 520);
+    s.hiss(500, 0.35, 2.7, 4.2);
+    s.hiss(2400, 0.08, 2.9, 3.6);
+  }
+
+  private hall?: ConvolverNode;
+  /** The hills giving back what comes from far off: one long reverb, made once, that the far moons' beams all share. */
+  private farHall(ctx: AudioContext): AudioNode {
+    if (!this.hall) {
+      this.hall = ctx.createConvolver();
+      this.hall.buffer = this.impulse(5.5, 2.4, 0.15);
+      const out = ctx.createGain();
+      out.gain.value = 1.1;
+      this.hall.connect(out).connect(this.buses.sfx);
+    }
+    return this.hall;
+  }
+
+  /** A beam from its eyes: a screaming, crackling blast through something torn, and a deep blow under it. `far`, 0 to
+   *  1: from another tower, heard through a lot of air: dull, faint, and mostly the hills giving it back; `az` the way
+   *  to it (the sky's azimuth), to hear it from that side. */
+  moonBeam(far = -1, at = 0, az?: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted || !this.noise) return;
+    const away = far >= 0, t = ctx.currentTime + at;
+    const mix = ctx.createGain(), torn = ctx.createWaveShaper(), air = ctx.createBiquadFilter(), level = ctx.createGain(), side = ctx.createStereoPanner();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) { const v = (i / 511.5) - 1; curve[i] = Math.tanh(v * 9) * 0.9 + Math.sign(v) * 0.1 * Math.abs(v) ** 0.3; }
+    torn.curve = curve;
+    // Far off, nobody hears the edge oversampling smooths away; and a dozen of them at once is a lot of work.
+    torn.oversample = away ? "none" : "4x";
+    air.type = "lowpass";
+    air.frequency.value = away ? 1500 - 1100 * far : 14000;
+    air.Q.value = 0.4;
+    level.gain.value = away ? (0.55 - 0.4 * far) : 0.95;
+    const l = this.listener;
+    side.pan.value = az !== undefined && l ? Math.max(-0.9, Math.min(0.9, Math.sin(az) * l.dirX - Math.cos(az) * l.dirY)) : 0;
+    mix.connect(torn).connect(air).connect(level).connect(side);
+    if (away) {
+      // Far off: a little of it straight, the rest from all round, long after.
+      // All of them through the one hall: a long reverb each, all ringing at once, is more than the audio thread can do.
+      const dry = ctx.createGain(), wet = ctx.createGain();
+      dry.gain.value = 0.35;
+      wet.gain.value = 0.6 + 0.6 * far;
+      side.connect(dry).connect(this.buses.sfx);
+      side.connect(wet).connect(this.farHall(ctx));
+    } else {
+      side.connect(this.buses.sfx);
+      side.connect(this.reverbSend);
+    }
+    const end = t + (away ? 2.2 : 1.6);
+    const env = (g: GainNode, peak: number, rise: number, fall: number, from = t) => {
+      g.gain.setValueAtTime(0.0001, from);
+      g.gain.exponentialRampToValueAtTime(peak, from + rise);
+      g.gain.exponentialRampToValueAtTime(0.0001, from + rise + fall);
+    };
+    const osc = (type: OscillatorType, f0: number, f1: number, secs: number) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + secs);
+      o.start(t);
+      o.stop(end);
+      return o;
+    };
+    // The body of it: two saws a little apart, torn by a low wobble, falling.
+    const body = ctx.createGain(), wob = ctx.createGain();
+    env(body, 0.7, 0.006, 1.1);
+    wob.gain.value = 0;
+    const lfo = osc("square", 55, 31, 1.2), depth = ctx.createGain();
+    depth.gain.value = 1;
+    lfo.connect(depth).connect(wob.gain);
+    osc("sawtooth", 240, 52, 1.0).connect(wob);
+    osc("sawtooth", 251, 55, 1.0).connect(wob);
+    wob.connect(body).connect(mix);
+    // A scream falling from high up.
+    const scream = ctx.createGain();
+    env(scream, 0.32, 0.004, 0.55);
+    osc("square", 3400, 210, 0.55).connect(scream).connect(mix);
+    osc("sawtooth", 2900, 160, 0.6).connect(scream);
+    // Sizzle: noise through a band sweeping down, chopped fast.
+    const fizz = ctx.createBufferSource(), band = ctx.createBiquadFilter(), chop = ctx.createGain(), fz = ctx.createGain();
+    fizz.buffer = this.noise;
+    fizz.loop = true;
+    band.type = "bandpass";
+    band.Q.value = 1.4;
+    band.frequency.setValueAtTime(7000, t);
+    band.frequency.exponentialRampToValueAtTime(700, t + 0.9);
+    chop.gain.value = 0.5;
+    osc("square", 47, 23, 1.0).connect(chop.gain);
+    env(fz, 0.9, 0.003, 0.95);
+    fizz.connect(band).connect(chop).connect(fz).connect(mix);
+    fizz.start(t);
+    fizz.stop(end);
+    // The blow, clean of the tearing, felt more than heard.
+    const boom = ctx.createGain();
+    env(boom, away ? 0.6 : 1.1, 0.008, away ? 1.8 : 1.3);
+    osc("sine", 110, 26, 1.2).connect(boom);
+    boom.connect(away ? air : level);
+  }
+
+  /** What the moon says, in its whisper, and the open air giving it back again and again. */
+  moonSays(n: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    void this.load(`moon/${n}.ogg`).then((buf) => {
+      if (!buf || !this.ctx) return;
+      const src = ctx.createBufferSource(), dry = ctx.createGain(), delay = ctx.createDelay(2), back = ctx.createGain(), dull = ctx.createBiquadFilter(), wet = ctx.createGain();
+      const hall = ctx.createConvolver(), far = ctx.createGain();
+      src.buffer = buf;
+      dry.gain.value = 1.25;
+      delay.delayTime.value = 0.43;
+      back.gain.value = 0.45;
+      dull.type = "lowpass";
+      dull.frequency.value = 2400;
+      wet.gain.value = 0.6;
+      hall.buffer = this.impulse(4.8, 2.1, 0.3);
+      far.gain.value = 0.7;
+      src.connect(dry).connect(this.buses.sfx);
+      src.connect(delay);
+      delay.connect(dull).connect(back).connect(delay);
+      dull.connect(wet).connect(this.buses.sfx);
+      src.connect(hall).connect(far).connect(this.buses.sfx);
+      src.start();
+    });
+  }
+
+  /** After the last beam: the world goes quiet. `false`: back again. */
+  hush(on: boolean): void {
+    if (!this.ctx) return;
+    this.buses.amb.gain.setTargetAtTime(on ? 0 : 0.55, this.ctx.currentTime, on ? 0.08 : 1);
+  }
+
+  /** The dungeon shakes, `power` 0 to 1: a long low rumble, rising and falling, with stone grinding in it. */
+  quake(power: number, at = 0): void {
+    const s = this.synth(0.55 + power * 0.5);
+    if (!s) return;
+    const secs = 2.5 + power * 2.5;
+    s.hiss(90, 0.9, secs * 0.35, secs, at);
+    s.hiss(300, 0.25, secs * 0.4, secs * 0.8, at + 0.2);
+    s.tone("sine", 38, 28, 0.6, secs * 0.3, secs * 0.5, secs, undefined, at);
+    s.tone("triangle", 52, 41, 0.18, secs * 0.4, secs * 0.5, secs, 160, at);
+    for (let i = 0; i < 2 + Math.round(power * 3); i++) setTimeout(() => this.play("step_rock", { volume: 0.25 + power * 0.3, rate: 0.4 + Math.random() * 0.2 }), (at + 0.4 + Math.random() * secs * 0.7) * 1000);
+  }
+
   stinger(): void {
     const ctx = this.ctx;
     if (!ctx || this.muted || !this.noise) return;

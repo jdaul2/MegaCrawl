@@ -12,6 +12,7 @@
 import { F, featProps, isStairs } from "../dungeon/feature";
 import { friendly, tileX, tileY } from "./actor";
 import { chestAt, chestName } from "./chests";
+import { hasKey } from "./keys";
 import { act } from "./commands";
 import type { Game } from "./game";
 import { itemName } from "./items";
@@ -191,7 +192,7 @@ export class AutoExplore {
     const greedy = new Set<number>();
     const want = this.goal;
     if (!want && this.heel < 0) for (const fi of l.items) if (l.explored[l.idx(fi.x, fi.y)] && g.wouldAutoPickup(fi.item)) greedy.add(l.idx(fi.x, fi.y));
-    if (!want && this.heel < 0) for (const c of l.chests ?? []) if (!c.open && l.explored[l.idx(c.x, c.y)]) greedy.add(l.idx(c.x, c.y));
+    if (!want && this.heel < 0) for (const c of l.chests ?? []) if (!c.open && (!c.grand || hasKey(g)) && l.explored[l.idx(c.x, c.y)]) greedy.add(l.idx(c.x, c.y));
     let target = -1;
     for (let qi = 0; qi < queue.length; qi++) {
       const c = queue[qi];
@@ -245,7 +246,7 @@ export class AutoExplore {
     g.exploreFast = true;
 
     const chest = chestAt(g.level, tileX(p), tileY(p));
-    if (chest && !chest.open && !this.goal) { g.openChest(chest); return; }
+    if (chest && !chest.open && (!chest.grand || hasKey(g)) && !this.goal) { g.openChest(chest); return; }
 
     this.replan -= dt;
     const here = [tileX(p), tileY(p)];

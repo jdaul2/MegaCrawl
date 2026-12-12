@@ -67,6 +67,15 @@ for (const mode of ["single", "pve", "pvp"] as const) {
   for (let i = 1; i < MAX_HIRED; i++) hire(g);
   const before = g.player.gold, extra = hire(g);
   check(isMerc(extra) && g.player.gold === before && !!g.messages.at(-1)?.text.includes("more than"), `${mode}: no more than ${MAX_HIRED} at once`);
+  // With the Orb in hand, those not in your pay turn on you; those who are stay.
+  const hiredNow = g.level.monsters.filter((o) => o.marks.get("hired") && o.alive());
+  g.player.hasOrb = true;
+  g.world.run(g, () => { for (let i = 0; i < 10; i++) g.update(0.1); });
+  check(!isMerc(extra) && extra.team === "hostile" && hostileTo(g.player, extra), `${mode}: with the Orb, one not hired turns on you`);
+  check(hiredNow.every((o) => o.team === "player" && friendly(g.player, o)), `${mode}: those in your pay stay yours`);
+  const later = g.world.run(g, () => makeMerc(g, ...spot(g), []))!;
+  g.world.run(g, () => { for (let i = 0; i < 10; i++) g.update(0.1); });
+  check(later.team === "hostile", `${mode}: and so does one met after`);
 }
 console.log(fails ? `${fails} failed` : "all good");
 process.exit(fails ? 1 : 0);

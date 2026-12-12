@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { defineConfig } from "vite";
+import { markSpoilers } from "./tools/spoilers";
 
 /** The version, and what changed in each commit, from git when the game is built: shown in the main menu. */
 function buildInfo(): { version: string; commit: string; date: string; log: { h: string; d: string; s: string; b: string[] }[] } {
@@ -8,7 +9,7 @@ function buildInfo(): { version: string; commit: string; date: string; log: { h:
   try {
     const git = (args: string) => execSync(`git ${args}`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     const count = git("rev-list --count HEAD"), commit = git("rev-parse --short HEAD");
-    // Each commit: its short hash, its day, its subject, and the points listed under it. Who made it is left out.
+    // Each commit: its short hash, its day, its subject, and the points listed under it. Who made it is left out. What gives a secret away is marked ||like this||.
     const log = git("log -n 400 --date=short --format=%x1e%h%x1f%ad%x1f%s%x1f%b").split("\x1e").filter(Boolean).map((c) => {
       const [h, d, s, body] = c.split("\x1f");
       // A point may go on over the lines after it, indented.
@@ -19,7 +20,7 @@ function buildInfo(): { version: string; commit: string; date: string; log: { h:
         else if (on && /^\s+\S/.test(l)) b[b.length - 1] += ` ${l.trim()}`;
         else on = false;
       }
-      return { h, d, s: s.trim(), b };
+      return { h, d, s: markSpoilers(s.trim()), b: b.map(markSpoilers) };
     });
     return { version: `${base}.${count}`, commit, date: log[0]?.d ?? "", log };
   } catch {

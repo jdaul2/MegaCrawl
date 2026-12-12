@@ -2,6 +2,7 @@
 import { picture } from "../files";
 import type { Item } from "../game/items";
 import { ID } from "../game/items";
+import { KEY_COLOURS } from "../game/keys";
 import type { Player } from "../game/player";
 
 interface TileData {
@@ -24,6 +25,8 @@ export async function loadTiles(): Promise<void> {
   } catch {
     T = null;
   }
+  // Not one of Crawl's (data.ts), with an icon of its own drawn by tools/icon_pick_lock.py.
+  if (T?.spells) T.spells.SPELL_PICK_LOCK ??= "gui/gui_spells_forgecraft_pick_lock.png";
   // Warm the cache so the doll draws immediately the first time the inventory opens.
   if (T) for (const p of [...Object.values(T.base), ...Object.values(T.doll).map((d) => d.path)]) void img(url(p));
 }
@@ -50,6 +53,7 @@ function appearance(kind: string, desc: string): string | undefined {
 
 /** Image layers (bottom to top) for an item icon; empty if no tile is known. */
 export function itemIcon(item: Item, forceKnown = false): string[] {
+  if (item.cls === "key") return [keyIcon(item.sub)];
   if (!T) return [];
   const known = forceKnown || (ID ? ID.isKnown(item) : true);
   const app = ID?.appearance.get(item.sub) ?? item.sub;
@@ -86,6 +90,58 @@ export function itemIcon(item: Item, forceKnown = false): string[] {
       layers.push(ov);
   }
   return layers.filter((x): x is string => !!x).map(url);
+}
+
+const keyIcons = new Map<string, string>();
+/**
+ * Crawl has no keys, so they are drawn here, in its manner: 32 pixels, outlined, lit from the top left. A big old key across
+ * the tile, its bow at the bottom left with knobs round its back, and a toothed bit at the top right.
+ */
+function keyIcon(sub: string): string {
+  const hit = keyIcons.get(sub);
+  if (hit) return hit;
+  const S = 32, c = KEY_COLOURS[sub] ?? 0xe8b84a, iron = sub === "KEY_IRON", base = iron ? 0x56566a : c;
+  const rgb = (x: number): [number, number, number] => [x >> 16, (x >> 8) & 255, x & 255];
+  const mixc = (a: number, b: number, t: number): [number, number, number] => { const p = rgb(a), q = rgb(b); return [0, 1, 2].map((i) => Math.round(p[i] + (q[i] - p[i]) * t)) as [number, number, number]; };
+  const teeth = [7.5, 4.5, 6.8, 3.8, 6];
+  const inKey = (px: number, py: number): boolean => {
+    const dx = px - 16.5, dy = py - 15.5, u = (dx - dy) / Math.SQRT2, v = (dx + dy) / Math.SQRT2;
+    const bu = u + 11.5, r = Math.hypot(bu, v);
+    if (r < 7.6 && r > 4.4) return true;
+    if (r < 1.9) return true;
+    for (const t of [Math.PI, Math.PI - 0.95, Math.PI + 0.95]) if (Math.hypot(bu - Math.cos(t) * 8.6, v - Math.sin(t) * 8.6) < 2) return true;
+    if (Math.abs(u + 2.8) < 1.3 && Math.abs(v) < 2.9) return true;
+    if (u > -4.5 && u < 14 && Math.abs(v) < 1.45) return true;
+    if (u > 12.6 && u < 15 && Math.abs(v) < 2.1) return true;
+    if (u > 6 && u < 12.5 && v > 0) { const i = Math.min(4, Math.floor((u - 6) / 1.3)); return v < teeth[i]; }
+    return false;
+  };
+  const inside: boolean[] = [];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let n = 0;
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) if (inKey(x + (i + 0.5) / 4, y + (j + 0.5) / 4)) n++;
+    inside.push(n >= 8);
+  }
+  const at = (x: number, y: number) => x >= 0 && y >= 0 && x < S && y < S && inside[y * S + x];
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const ctx = cv.getContext("2d")!, img = ctx.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let col: [number, number, number] | undefined;
+    if (at(x, y)) {
+      const lit = !at(x - 1, y) || !at(x, y - 1) || !at(x - 1, y - 1), dim = !at(x + 1, y) || !at(x, y + 1) || !at(x + 1, y + 1);
+      col = lit && !dim ? mixc(base, 0xffffff, iron ? 0.4 : 0.45) : dim && !lit ? mixc(base, 0x000000, 0.45) : mixc(base, (x + y) < 30 ? 0xffffff : 0x000000, Math.abs(x + y - 30) / 120);
+    } else if (at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1)) col = mixc(base, 0x000000, 0.85);
+    if (!col) continue;
+    img.data.set([...col, 255], (y * S + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  // A glint on the bow.
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(4, 19, 1, 1);
+  const url = cv.toDataURL();
+  keyIcons.set(sub, url);
+  return url;
 }
 
 /** Paper-doll layers for the player, bottom to top (Crawl's drawing order). */

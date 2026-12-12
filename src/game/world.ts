@@ -57,6 +57,10 @@ const SHARE_RANGE = 16;
 
 /** Places that are made for one player's visit: everybody has their own. */
 export const PRIVATE = ["BRANCH_ABYSS", "BRANCH_ARENA", "BRANCH_CRUCIBLE"];
+
+/** How many monsters there are with this many players, against one alone: half as many again for each doubling of the
+ *  players, and never more than three times as many (sixteen players or more), so that a full server stays playable. */
+export const crowdFor = (players: number): number => Math.min(3, 1 + 0.5 * Math.log2(Math.max(1, players)));
 const isPrivate = (key: string) => PRIVATE.includes(key.split(":")[0]);
 
 /** The world's map with a player's private places in it. */
@@ -146,6 +150,8 @@ export class World {
   }
 
   get shared(): boolean { return !!this.rules; }
+  /** More monsters for more players in the world (see crowdFor). */
+  get crowd(): number { return this.shared ? crowdFor(this.games.length) : 1; }
 
   // ------------------------------------------------------------------ players
 

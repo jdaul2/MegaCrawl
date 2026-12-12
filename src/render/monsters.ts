@@ -588,7 +588,8 @@ export class MonsterView {
   /** The separate pieces a body comes apart into: limbs, heads, wings, segments. */
   pieces(): THREE.Object3D[] {
     const P = this.parts, out: THREE.Object3D[] = [], limbs = new Set<THREE.Object3D>([...P.legs, ...P.arms, ...P.wings, ...(P.face ? [P.face.head] : [])]);
-    const solid = (o: THREE.Object3D) => { let n = 0; o.traverse((c) => { if (c instanceof THREE.Mesh) n++; }); return n > 0; };
+    // What can be seen: what it held is hidden by now, and falls as an item.
+    const solid = (o: THREE.Object3D) => { let n = 0; o.traverseVisible((c) => { if (c instanceof THREE.Mesh) n++; }); return n > 0; };
     const visit = (o: THREE.Object3D) => {
       for (const c of o.children) {
         if (c instanceof THREE.Mesh) continue;
@@ -900,12 +901,16 @@ export class MonsterView {
     const rl = this.reel, root = this.root, P = this.parts;
     // Killed in its sleep: it stays where it lies.
     if (this.bed.k > 0.4) { const s = 0.15 * Math.min(1, t / 0.3); root.position.set(wx + rl.x * s, 0, wz + rl.z * s); return; }
-    const tall = this.top - this.lift, low = tall < 0.75, turn = low ? Math.PI : Math.PI / 2;
+    const tall = this.top - this.lift, long = this.bed.long, low = tall < 0.75 && !long, turn = low ? Math.PI : Math.PI / 2;
     const land = 0.42, k = Math.min(1, t / land), settle = t > land ? Math.abs(Math.sin((t - land) * 14)) * Math.exp(-(t - land) * 9) * 0.12 : 0;
     const a = turn * k * k - settle, slide = 0.45 * (1 - (1 - Math.min(1, t / 0.6)) ** 2);
-    root.quaternion.setFromAxisAngle(new THREE.Vector3(rl.z, 0, -rl.x), a);
+    if (long) {
+      // A beast goes over sideways, rolling about its own length, away from the blow, and lies on its flank: not up on end.
+      const y = P.root.rotation.y, along = new THREE.Vector3(Math.sin(y), 0, Math.cos(y)), across = rl.x * Math.cos(y) - rl.z * Math.sin(y);
+      root.quaternion.setFromAxisAngle(along, (across < 0 || (across === 0 && this.m.uid % 2) ? 1 : -1) * a);
+    } else root.quaternion.setFromAxisAngle(new THREE.Vector3(rl.z, 0, -rl.x), a);
     root.position.set(wx + rl.x * slide, 0, wz + rl.z * slide);
-    this.rise = low ? tall * (1 - Math.cos(a)) / 2 + Math.sin(Math.PI * k) * 0.25 : 0.16 * Math.sin(a);
+    this.rise = low ? tall * (1 - Math.cos(a)) / 2 + Math.sin(Math.PI * k) * 0.25 : long ? this.bed.flank * Math.sin(a) : 0.16 * Math.sin(a);
     P.root.position.y = Math.max(0, this.lift - 9 * t * t);
     if (!low) this.fallen = Math.sin(Math.min(a, Math.PI / 2));
   }

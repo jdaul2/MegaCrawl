@@ -1,3 +1,5 @@
+import { TABLE_SECS } from "../game/setpieces";
+import { TOWERS } from "../dungeon/roof";
 import { F } from "../dungeon/feature";
 import { type Actor, tileX, tileY } from "../game/actor";
 import type { Game, SfxEvent } from "../game/game";
@@ -64,6 +66,8 @@ function ambienceFor(branch: string, depth: number): { event: string; reverb: nu
     case "BRANCH_LAIR": case "BRANCH_SWAMP": case "BRANCH_SHOALS": return { event: "amb_dark", reverb: 0.15, drips: branch !== "BRANCH_LAIR" };
     case "BRANCH_CRYPT": case "BRANCH_TOMB": case "BRANCH_ZOT": case "BRANCH_DEPTHS": case "BRANCH_SLIME": return { event: "amb_horror", reverb: 0.45, drips: branch === "BRANCH_SLIME" || branch === "BRANCH_CRYPT" };
     case "BRANCH_TEMPLE": return { event: "amb_dungeon", reverb: 0.55, drips: false };
+    // The top of the tower at the end: open air, and something wrong with it.
+    case "BRANCH_ROOF": return { event: "amb_horror", reverb: 0.08, drips: false };
     default: return { event: "amb_dark", reverb: 0.4, drips: true };
   }
 }
@@ -104,6 +108,7 @@ export class AudioDirector {
     this.walks.clear();
     const l = this.game.level;
     const a = ambienceFor(l.branch, l.depth);
+    if (l.branch !== "BRANCH_ROOF") SOUND.hush(false);
     SOUND.setAmbience(a.event);
     this.ambience.echo = a.reverb;
     this.drips = a.drips;
@@ -337,6 +342,11 @@ export class AudioDirector {
           case "spring": play("zap", 1.2, 0.6); break;
           case "scrape": play("step_drag", 0.8, 0.9); break;
           case "dig": play("step_rock", 0.7, 0.9); play("step_rock", 0.6, 0.9, 350); play("pickup_gem", 1, 0.8, 900); break;
+          case "empower": SOUND.orbCharging(TABLE_SECS); break;
+          case "orbready": SOUND.orbCharged(); break;
+          case "orbtaken": SOUND.orbTakenCharged(); break;
+          case "orbfizzle": SOUND.orbFizzle(); break;
+          case "orbback": SOUND.orbTakenBack(); break;
         }
         break;
       }
@@ -378,6 +388,23 @@ export class AudioDirector {
       }
       case "stairs": SOUND.play("stairs", { volume: 0.8 }); break;
       case "levelUp": SOUND.play("level_up", { volume: 0.7 }, "ui"); break;
+      case "orbTaken": SOUND.orbTaken(); break;
+      case "quake": SOUND.quake(e.power); break;
+      case "finale":
+        switch (e.s) {
+          case "begin": SOUND.preloadMoon(); SOUND.hush(false); break;
+          case "sting": SOUND.stinger(); break;
+          case "near": SOUND.moonNear(); break;
+          case "beam": SOUND.moonBeam(); if (e.ward) setTimeout(() => SOUND.ward(0.8), 60); break;
+          case "say": SOUND.moonSays(e.n ?? 0); break;
+          // The other towers' moons fire too, and the sound of it comes over the cloud a while later.
+          case "others": for (const t of TOWERS) for (const at of t.shots) SOUND.moonBeam(Math.min(1, Math.max(0, (t.dist - 250) / 450)), at + t.dist / 343, t.az); break;
+          case "end": SOUND.moonBeam(); if (e.ward) setTimeout(() => SOUND.ward(1), 60); else setTimeout(() => SOUND.hush(true), 250); break;
+          // Charged: it pours its light at you again and again, and the Orb turns each away; then it leaves.
+          case "fury": for (let i = 0; i < 6; i++) setTimeout(() => { SOUND.moonBeam(); setTimeout(() => SOUND.ward(1.1 - i * 0.08), 60); }, i * 600); break;
+          case "leave": SOUND.moonNear(); break;
+        }
+        break;
       case "death": this.groan(0); SOUND.play("death", { volume: 1, rate: 0.6, force: true }); break;
     }
   }

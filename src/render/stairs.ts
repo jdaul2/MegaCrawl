@@ -105,12 +105,15 @@ export interface Stairs {
   disposables: { dispose(): void }[];
 }
 
+/** Half the width of the shaft a ladder up goes through: the ceiling has a hole this size round the middle of the tile. */
+export const LADDER_HOLE = 0.62;
+
 /** A rope ladder hanging from a hole in the ceiling `high` above the floor (none: from a beam on two posts), with light in
  * the stairs' colour far up the shaft. */
 export function buildLadder(colour: number, high: number | undefined, stone: THREE.Texture): Stairs {
   const group = new THREE.Group(), rope = new Parts(), wood = new Parts(), masonry = new Parts();
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const top = high ?? 3.1, SHAFT = 2.4, R = 0.62, w = 0.24;
+  const top = high ?? 3.1, SHAFT = 2.4, R = LADDER_HOLE, w = 0.24;
   // It hangs straight down and stops above your head, so that it doesn't stand in the way of what is behind it.
   const foot = Math.min(1.95, top - 0.6);
   for (const s of [-1, 1]) {
@@ -134,7 +137,8 @@ export function buildLadder(colour: number, high: number | undefined, stone: THR
   const parts: THREE.Mesh[] = [rope.mesh(stuff("leather", 0x8a6a40, { vertexColors: true }, 1.4)), wood.mesh(stuff("wood", 0x6a4a2a, { vertexColors: true }, 1.4))];
   if (high !== undefined) {
     parts.push(masonry.mesh(new THREE.MeshStandardMaterial({ map: stone, vertexColors: true, roughness: 0.92 })));
-    const light = new THREE.Mesh(new THREE.PlaneGeometry(R * 2 - 0.2, R * 2 - 0.2).rotateX(Math.PI / 2), glass);
+    // Far up the shaft it is dark.
+    const light = new THREE.Mesh(new THREE.PlaneGeometry(R * 2 - 0.2, R * 2 - 0.2).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x060504 }));
     light.position.y = high + SHAFT - 0.02;
     parts.push(light);
   }

@@ -10,11 +10,13 @@ export interface GradeLevels {
   held: number;
   /** 0..1: berserk. */
   rage: number;
+  /** 0..1: carrying the Orb of Zot. */
+  orb: number;
 }
 
 const VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const FRAG = `
-uniform sampler2D tScene; uniform vec2 uTexel; uniform float uSleep, uHeld, uRage, uTime;
+uniform sampler2D tScene; uniform vec2 uTexel; uniform float uSleep, uHeld, uRage, uOrb, uTime;
 varying vec2 vUv;
 void main() {
   vec3 c = texture2D(tScene, vUv).rgb;
@@ -41,6 +43,10 @@ void main() {
   c = mix(c, cold, uHeld * 0.75);
   float pulse = 0.85 + 0.15 * sin(uTime * 2.2);
   c = mix(c, vec3(0.32, 0.42, 0.62) * (grey + 0.15), edge * uHeld * 0.7 * pulse);
+  // The Orb of Zot: a purple glow at the edges, slowly breathing.
+  float orbEdge = smoothstep(0.42, 0.95, length(d * vec2(1.25, 1.0)));
+  c = mix(c, c * vec3(0.85, 0.7, 1.1), orbEdge * uOrb * 0.7);
+  c += vec3(0.3, 0.04, 0.46) * orbEdge * orbEdge * uOrb * (0.7 + 0.3 * sin(uTime * 1.3));
   // Asleep: the dark closes in from the edges, then over everything.
   c *= 1.0 - uSleep * 0.82;
   c *= 1.0 - edge * uSleep * 0.9;
@@ -53,7 +59,7 @@ export class Grade {
   private target?: THREE.WebGLRenderTarget;
   private readonly mat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false,
-    uniforms: { tScene: { value: null }, uTexel: { value: new THREE.Vector2() }, uSleep: { value: 0 }, uHeld: { value: 0 }, uRage: { value: 0 }, uTime: { value: 0 } },
+    uniforms: { tScene: { value: null }, uTexel: { value: new THREE.Vector2() }, uSleep: { value: 0 }, uHeld: { value: 0 }, uRage: { value: 0 }, uOrb: { value: 0 }, uTime: { value: 0 } },
   });
   private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
   private readonly cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -76,7 +82,7 @@ export class Grade {
 
   /** Draws the scene, through the grade if any of it is there. */
   render(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, l: GradeLevels, time: number): void {
-    if (l.sleep < 0.005 && l.held < 0.005 && l.rage < 0.005) {
+    if (l.sleep < 0.005 && l.held < 0.005 && l.rage < 0.005 && l.orb < 0.005) {
       // Nothing to grade: its memory isn't kept for nothing.
       if (this.target) { this.target.dispose(); this.target = undefined; }
       r.render(scene, camera);
@@ -96,6 +102,7 @@ export class Grade {
     u.uSleep.value = l.sleep;
     u.uHeld.value = l.held;
     u.uRage.value = l.rage;
+    u.uOrb.value = l.orb;
     u.uTime.value = time;
     r.render(this.quad, this.cam);
   }

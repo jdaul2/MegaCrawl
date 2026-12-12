@@ -49,8 +49,92 @@ function build(enchanted: boolean): { base: Proto; lid: Proto } {
   return { base: k.done(), lid: l.done() };
 }
 
+/** How high the body of a grand chest stands on its feet, and how high its lid is hung. */
+const FOOT = 0.07, GH = 0.4, GTOP = FOOT + GH;
+
+/** A grand treasure chest: black-brown wood under heavy gilt, on four ball feet, a round lid, and a great lock plate on the front. */
+function buildGrand(): { base: Proto; lid: Proto } {
+  const wood = 0x3a2214, dark = 0x22120a, gold = 0xc08a2a, deep = 0x6e4814, hole = 0x0c0806, ruby = 0xe02030;
+  const k = new Kit(), mid = HINGE + D / 2, front = HINGE + D, back = HINGE;
+  const stud = (p: [number, number, number], face: "z" | "x", s = 1) => k.add(new THREE.SphereGeometry(0.017 * s, 6, 4), gold, p, face === "z" ? [0, 0, 0] : [0, Math.PI / 2, 0], [1, 1, 0.6]);
+  // Planks on a frame, hollow inside, on a heavy plinth.
+  for (let i = 0; i < 3; i++) {
+    const y = FOOT + 0.05 + (GH - 0.05) * ((i + 0.5) / 3), h = (GH - 0.05) / 3 - 0.008;
+    k.box(W, h, 0.04, i % 2 ? dark : wood, [0, y, front - 0.02]).box(W, h, 0.04, i % 2 ? dark : wood, [0, y, back + 0.02]);
+    for (const x of [-1, 1]) k.box(0.04, h, D - 0.08, i % 2 ? wood : dark, [x * (W / 2 - 0.02), y, mid]);
+  }
+  k.box(W + 0.05, 0.06, D + 0.05, dark, [0, FOOT + 0.03, mid]);
+  k.box(W + 0.07, 0.022, D + 0.07, deep, [0, FOOT + 0.06, mid]);
+  // Ball feet in gilt cups.
+  for (const x of [-1, 1]) for (const z of [back + 0.05, front - 0.05]) {
+    k.add(new THREE.IcosahedronGeometry(0.048, 1), deep, [x * (W / 2 - 0.05), 0.042, z]);
+    k.cyl(0.06, 0.04, 0.035, gold, [x * (W / 2 - 0.05), FOOT - 0.005, z], undefined, 8);
+  }
+  // Broad gilt bands over the front, top and back, studded down the front.
+  for (const x of [-0.3, 0.3]) {
+    k.box(0.085, GH + 0.01, D + 0.03, gold, [x, FOOT + GH / 2, mid]);
+    k.box(0.12, 0.02, D + 0.035, deep, [x, FOOT + 0.09, mid]);
+    for (let i = 0; i < 4; i++) stud([x, FOOT + 0.13 + i * 0.075, front + 0.017], "z");
+  }
+  // Gilt corner pieces, an angle up each corner with a cap top and bottom, and studs.
+  for (const x of [-1, 1]) for (const z of [back, front]) {
+    const sz = z === front ? 1 : -1, cx = x * (W / 2 + 0.004), cz = z + sz * 0.004;
+    k.box(0.08, GH - 0.02, 0.016, gold, [x * (W / 2 - 0.035), FOOT + GH / 2 + 0.01, cz]);
+    k.box(0.016, GH - 0.02, 0.08, gold, [cx, FOOT + GH / 2 + 0.01, z - sz * 0.035]);
+    for (const y of [FOOT + 0.1, FOOT + GH - 0.06]) {
+      k.box(0.11, 0.05, 0.02, deep, [x * (W / 2 - 0.05), y, cz + sz * 0.004]);
+      k.box(0.02, 0.05, 0.11, deep, [cx + x * 0.004, y, z - sz * 0.05]);
+    }
+    for (let i = 0; i < 3; i++) { const y = FOOT + 0.16 + i * 0.07; stud([x * (W / 2 - 0.035), y, cz + sz * 0.01], "z"); stud([cx + x * 0.01, y, z - sz * 0.035], "x"); }
+  }
+  // The rim, gilt all round.
+  k.box(W + 0.03, 0.045, 0.05, gold, [0, GTOP - 0.02, front - 0.012]).box(W + 0.03, 0.045, 0.05, gold, [0, GTOP - 0.02, back + 0.012]);
+  for (const x of [-1, 1]) k.box(0.05, 0.045, D + 0.03, gold, [x * (W / 2 - 0.012), GTOP - 0.02, mid]);
+  // Covers the bands where they'd show inside.
+  k.box(W - 0.09, 0.02, D - 0.09, 0x140c08, [0, GTOP - 0.012, mid]);
+  // The lock plate: a gilt shield with an arched top, a raised edge, studs, and a great keyhole.
+  const ly = FOOT + 0.18, lz = front + 0.02;
+  k.box(0.26, 0.24, 0.03, deep, [0, ly, lz]);
+  k.box(0.23, 0.21, 0.036, gold, [0, ly, lz + 0.004]);
+  k.add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12, 1, false, 0, Math.PI), deep, [0, ly + 0.12, lz], [-Math.PI / 2, -Math.PI / 2, 0]);
+  k.add(new THREE.CylinderGeometry(0.115, 0.115, 0.036, 12, 1, false, 0, Math.PI), gold, [0, ly + 0.105, lz + 0.004], [-Math.PI / 2, -Math.PI / 2, 0]);
+  for (const [x, y] of [[-0.09, -0.08], [0.09, -0.08], [-0.09, 0.08], [0.09, 0.08]]) stud([x, ly + y, lz + 0.024], "z", 1.1);
+  k.cyl(0.03, 0.03, 0.01, hole, [0, ly + 0.03, lz + 0.022], [Math.PI / 2, 0, 0], 10);
+  k.add(new THREE.CylinderGeometry(0.012, 0.024, 0.07, 4), hole, [0, ly - 0.02, lz + 0.022], [0, 0, 0], [1, 1, 0.3]);
+  k.add(new THREE.TorusGeometry(0.04, 0.008, 4, 12), deep, [0, ly + 0.03, lz + 0.022]);
+  k.add(new THREE.OctahedronGeometry(0.022), ruby, [0, ly - 0.09, lz + 0.03], [0, 0, 0], [1, 1, 0.6], true);
+  // A staple above the plate for the hasp to drop over.
+  k.add(new THREE.TorusGeometry(0.03, 0.009, 4, 10, Math.PI), deep, [0, GTOP - 0.08, front + 0.04], [Math.PI / 2, 0, 0]);
+  // Heavy ring handles at the ends.
+  for (const x of [-1, 1]) {
+    k.box(0.03, 0.07, 0.09, gold, [x * (W / 2 + 0.02), FOOT + GH * 0.68, mid]);
+    k.add(new THREE.TorusGeometry(0.07, 0.013, 5, 14), deep, [x * (W / 2 + 0.035), FOOT + GH * 0.6, mid], [0, Math.PI / 2, 0], [1, 1, 1]);
+  }
+  // The lid: a full round dome under gilt bands, studded along them, a jewelled boss on top and a hasp hanging over the plate.
+  const l = new Kit(), r = D / 2;
+  const half = (w: number, rad: number, c: number, x: number) => l.add(new THREE.CylinderGeometry(rad, rad, w, 14, 1, false, 0, Math.PI), c, [x, 0.01, r], [0, 0, Math.PI / 2]);
+  half(W, r, wood, 0);
+  half(W - 0.16, r + 0.004, dark, 0);
+  l.box(W - 0.02, 0.02, D - 0.02, 0x3a1c10, [0, 0.005, r]).box(W - 0.14, 0.012, D - 0.14, 0x701420, [0, -0.008, r]);
+  for (const x of [-0.3, 0.3]) {
+    half(0.1, r + 0.016, gold, x);
+    half(0.12, r + 0.006, deep, x);
+    for (let i = 1; i < 6; i++) { const t = (i / 6) * Math.PI, rr = r + 0.022; l.add(new THREE.SphereGeometry(0.017, 6, 4), gold, [x, 0.01 + Math.sin(t) * rr, r + Math.cos(t) * rr]); }
+  }
+  for (const x of [-1, 1]) { half(0.06, r + 0.014, gold, x * (W / 2 - 0.025)); half(0.02, r + 0.02, deep, x * (W / 2 - 0.005)); }
+  l.box(W + 0.03, 0.05, 0.045, gold, [0, 0.02, D - 0.005]).box(W + 0.03, 0.05, 0.045, gold, [0, 0.02, 0.005]);
+  // The boss and its stone.
+  l.cyl(0.07, 0.085, 0.03, deep, [0, r + 0.02, r], undefined, 8).cyl(0.05, 0.065, 0.03, gold, [0, r + 0.045, r], undefined, 8);
+  l.add(new THREE.OctahedronGeometry(0.04), ruby, [0, r + 0.075, r], [0, Math.PI / 4, 0], [1, 0.7, 1], true);
+  // The hasp.
+  l.box(0.08, 0.15, 0.022, gold, [0, -0.045, D + 0.05]).box(0.1, 0.03, 0.05, deep, [0, 0.02, D + 0.035]);
+  l.add(new THREE.ConeGeometry(0.04, 0.05, 4), gold, [0, -0.135, D + 0.05], [Math.PI, 0, 0], [1, 1, 0.3]);
+  return { base: k.done(), lid: l.done() };
+}
+
 let wood: THREE.MeshStandardMaterial | undefined;
-const protos = new Map<boolean, { base: Proto; lid: Proto }>();
+type Look = "plain" | "enchanted" | "grand";
+const protos = new Map<Look, { base: Proto; lid: Proto }>();
 
 export class ChestView {
   readonly root = new THREE.Group();
@@ -61,8 +145,9 @@ export class ChestView {
   private spot: THREE.Vector3;
 
   constructor(private chest: Chest, floor: (x: number, z: number) => number) {
-    let p = protos.get(chest.enchanted);
-    if (!p) protos.set(chest.enchanted, (p = build(chest.enchanted)));
+    const look: Look = chest.grand ? "grand" : chest.enchanted ? "enchanted" : "plain";
+    let p = protos.get(look);
+    if (!p) protos.set(look, (p = look === "grand" ? buildGrand() : build(chest.enchanted)));
     const solid = (wood ??= decorMaterial()), glow = (this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true }));
     const part = (o: THREE.Group, q: Proto) => {
       for (const [geo, mat] of [[q.solid, solid], [q.glow, glow]] as const) {
@@ -73,11 +158,12 @@ export class ChestView {
     };
     part(this.root, p.base);
     part(this.lid, p.lid);
-    this.lid.position.set(0, H, HINGE);
+    this.lid.position.set(0, chest.grand ? GTOP : H, HINGE);
     this.root.add(this.lid);
     const x = (chest.x + 0.5 + chest.dx * 0.5) * TILE, z = (chest.y + 0.5 + chest.dy * 0.5) * TILE;
     this.root.position.set(x - chest.dx * 0.04, floor(x - chest.dx * 0.3, z - chest.dy * 0.3), z - chest.dy * 0.04);
-    this.root.scale.setScalar(1.2);
+    // A grand one is a good deal bigger.
+    this.root.scale.setScalar(chest.grand ? 1.2 * 1.3 : 1.2);
     this.root.rotation.y = Math.atan2(-chest.dx, -chest.dy);
     const [sx, sy] = chestSpot(chest);
     this.spot = V(sx * TILE, 0, sy * TILE);
@@ -92,6 +178,10 @@ export class ChestView {
         vfx.spray(c, { cols: [0xa09070, 0x80705a], n: 14, speed: [0.3, 1.2], life: [0.6, 1.2], size: [0.15, 0.3], grow: 2, norm: true, alpha: 0.35, drag: 2, spread: 0.3 });
         vfx.spray(c, { cols: [0xffd860, 0xfff0b0], n: 26, speed: [0.6, 2], life: [0.5, 1], size: [0.02, 0.05], dir: out, cone: 0.5, grav: 1.5 });
         vfx.light(c, 0xffc860, 3, 5, 0.6);
+        // A grand one shines with what is inside it.
+        if (!this.chest.grand) return;
+        vfx.spray(c.clone().setY(GTOP), { cols: [0xffd860, 0xfff0b0, 0xffb030], n: 60, speed: [0.8, 2.8], life: [0.6, 1.4], size: [0.03, 0.07], dir: out, cone: 0.6, grav: 1.8 });
+        vfx.light(c, 0xffd070, 7, 8, 1.2);
       });
       return;
     }

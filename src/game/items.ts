@@ -7,7 +7,7 @@ import { curseLabel } from "./curses";
 
 export type ItemClass =
   | "weapon" | "armour" | "missile" | "potion" | "scroll" | "wand" | "jewellery" | "staff"
-  | "book" | "misc" | "talisman" | "gold" | "gem" | "rune" | "orb";
+  | "book" | "misc" | "talisman" | "gold" | "gem" | "rune" | "orb" | "key";
 
 export interface Artefact {
   name: string;
@@ -194,6 +194,7 @@ export function baseName(item: Item): string {
     case "talisman": return it.talismans[item.sub]?.name ?? "talisman";
     case "gold": return "gold piece";
     case "gem": return `${item.sub} gem`;
+    case "key": return KEY_NAMES[item.sub] ?? "key";
     case "rune": return `${item.sub} rune of Zot`;
     case "orb": return "Orb of Zot";
   }
@@ -270,6 +271,7 @@ export function itemGlyph(item: Item): string {
     case "talisman": return "%";
     case "gold": return "$";
     case "gem": return "*";
+    case "key": return "-";
     case "rune": return "|";
     case "orb": return "0";
   }
@@ -283,7 +285,9 @@ export function itemDescription(item: Item, forceKnown = false): string {
     const d = describe(item.art.name.replace(/^the /i, "")) ?? describe(item.art.name);
     if (d) lines.push(d);
   }
-  if (known || !["potion", "scroll", "wand", "jewellery"].includes(item.cls)) {
+  if (item.cls === "key") lines.push("A heavy old key, worn smooth with use. Any key fits any lock: it opens a locked door, a grand treasure chest, or a locked cell, and stays in the lock once turned.");
+  else if (item.cls === "talisman") lines.push(...talismanLines(item));
+  else if (known || !["potion", "scroll", "wand", "jewellery"].includes(item.cls)) {
     const base = baseName(item);
     const d = describe(base) ?? describe(base.replace(/^(potion|scroll|wand|ring|amulet) of /, ""));
     if (d) lines.push(d);
@@ -302,6 +306,31 @@ export function itemDescription(item: Item, forceKnown = false): string {
   }
   lines.push(...effectLines(item, known, (b) => b.startsWith("SPMSL_") ? b.slice(6).toLowerCase().replace(/_/g, " ") : b.startsWith("SPARM_") ? egoName(b) : brandName(b)));
   return lines.join("\n\n");
+}
+
+/** The colours keys come in (keys.ts): all of them open the same locks. */
+export const KEY_NAMES: Record<string, string> = { KEY_GOLD: "golden key", KEY_SILVER: "silver key", KEY_COPPER: "copper key", KEY_IRON: "black iron key" };
+
+/** Talismans whose description goes by another name than the talisman's own. */
+const TALISMAN_DESC: Record<string, string> = {
+  TALISMAN_STATUE: "granite talisman", TALISMAN_DRAGON: "dragon-coil talisman", TALISMAN_DEATH: "talisman of death", TALISMAN_VAMPIRE: "sanguine talisman",
+  TALISMAN_AQUA: "wellspring talisman", TALISMAN_SPHINX: "riddle talisman", TALISMAN_WEREWOLF: "lupine talisman",
+};
+/** What Crawl works out in its descriptions as it shows them, said once for everybody. */
+const TALISMAN_SAYS: Record<string, string> = {
+  TALISMAN_DRAGON: "Transforms the wearer into a mighty golden dragon. The wearer becomes resistant to fire, cold, and poison, and gains a powerful breath attack that inflicts all three types of damage at once, but only recharges as you gain XP. A draconian keeps their own colour instead, and their breath weapon grows far stronger and recharges much faster.",
+  TALISMAN_EEL: "Causes the wearer's hands",
+  TALISMAN_SPHINX: "capable of wearing a cloak and barding",
+};
+
+/** A talisman: what it is, what it turns you into, and the Shapeshifting skill it wants. */
+function talismanLines(item: Item): string[] {
+  const out: string[] = [], text = describe(TALISMAN_DESC[item.sub] ?? baseName(item));
+  // Crawl's own descriptions are wrapped at 80 columns: put the lines of a paragraph back together.
+  if (text) out.push(...text.replace(/\{\{[\s\S]*?\}\}/g, TALISMAN_SAYS[item.sub] ?? "").split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").replace(/\s{2,}/g, " ").trim()).filter(Boolean));
+  const name = item.sub.replace(/^TALISMAN_/, "").toLowerCase(), f = Object.values(DATA.forms ?? {}).find((x) => x.talisman === name), sk = f?.skill;
+  if (sk) out.push(`Shapeshifting skill: minimum ${sk.min}${sk.min ? " (any less and the form costs you health)" : ""}, maximum ${sk.max} (the form is at its strongest).`);
+  return out;
 }
 
 export function skillName(sk: string): string {
@@ -428,7 +457,7 @@ export function makeMissile(level: number, sub?: string): Item {
   return item;
 }
 
-function wandCharges(sub: string, level: number): number {
+export function wandCharges(sub: string, level: number): number {
   // wand_charge_value
   const base: Record<string, number> = { WAND_FLAME: 16, WAND_DIGGING: 9, WAND_POLYMORPH: 9, WAND_MINDBURST: 9 };
   const max = base[sub] ?? 5;

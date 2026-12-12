@@ -11,6 +11,11 @@ type How = "side" | "back" | "front" | "belly" | "slump" | "none";
 /** Seconds it takes to lie down, and to get up. */
 const DOWN = 0.9, UP = 0.3;
 
+/** A body that goes along the ground rather than up from it: a beast, not a person. It lies down flat, and falls on its side. */
+export function lengthwise(m: Monster, tall: number, long: number): boolean {
+  return !/^(humanoid|centaur|naga)/.test(m.def.shape) && long > tall * 0.9;
+}
+
 function howOf(m: Monster, P: Parts, tall: number, long: number, wide: number): How {
   // Wings would be in the way, and the broad ones would roll over.
   const person = (): How => P.wings.length ? "front" : P.legs.length === 2 && (wide > 0.42 * tall || m.uid % 3 === 0) ? "back" : "side";
@@ -18,6 +23,8 @@ function howOf(m: Monster, P: Parts, tall: number, long: number, wide: number): 
   if (m.avatarOf || m.rooted() || m.def.habitat === "water" || s === "fish") return "none";
   if (/^(blob|orb|snail|fungus|plant)$/.test(s)) return "slump";
   if (/^humanoid/.test(s)) return person();
+  // Four legs and a long back: down on its belly, never tipped up on end.
+  if (lengthwise(m, tall, long) && !/^(snake|centipede)/.test(s)) return "belly";
   if (/^(naga|snake|centaur)/.test(s)) return "side";
   if (/^(quadruped|arachnid|insect|bat|bird|centipede)/.test(s)) return "belly";
   return P.legs.length > 2 || P.wings.length || tall < long ? "belly" : P.legs.length === 2 ? person() : "slump";
@@ -31,6 +38,9 @@ export class Bed {
   readonly how: How;
   /** How far its side (or back, or front) is from its middle, how high its belly is, and how high it is when it lies. */
   private side: number;
+  /** A beast's body, longer than it is tall, and half as wide as it is (see `lengthwise`). */
+  readonly long: boolean;
+  get flank(): number { return this.side; }
   private belly: number;
   private flat: number;
   private roll: number;
@@ -69,6 +79,7 @@ export class Bed {
     reach(P.root);
     const at = new THREE.Vector3(), shoulders = P.arms.length > 1 ? P.arms[1].getWorldPosition(at).x * 2 : 0;
     const how = howOf(m, P, upright.max.y - upright.min.y, upright.max.z - upright.min.z, shoulders);
+    this.long = lengthwise(m, upright.max.y - upright.min.y, upright.max.z - upright.min.z);
     this.how = how === "side" && flank > 0 && Math.max(upright.max.x, -upright.min.x) > flank * 1.4 ? "back" : how;
     // Whoever has a weapon lies on that side, so that it rests on the floor too.
     this.roll = ((m.inv.weapon || m.uid % 2 ? -1 : 1) * Math.PI) / 2;

@@ -36,10 +36,18 @@ ON = {
     "rumor": "Passing on a rumour to a fellow traveller, in a low, confiding voice, as if telling a story by a fire. Intrigued, a little uneasy.",
     "weather": "Noticing weather blowing in from outside, deep in a dungeon: wondering, quiet, a little homesick.",
     "moon": "Glancing out at a moon that has a face and seems to stare back: hushed, uneasy, creeped out, half to themselves.",
+    "vista": "Stepping out onto a high balcony after days underground, breathing fresh air and taking in a vast view: awed, relieved, quietly glad.",
+    "dusk": "Standing on a balcony at dusk, watching the sky glow and fade: calm, hushed, wistful, at peace for a moment.",
     "mutter": "Alone in the dark, muttering under the breath, tired and lost in thought, trailing off.", "dream": "Asleep, mumbling drowsily and slurring in a dream.",
     "allyIdle": "To a trusted companion, quietly, warm and wary in a dangerous place.", "allyFight": "To a companion in battle: fired up, shouting over the noise.", "allyWorry": "Frightened for a badly wounded companion, shouting urgently.",
     "allyHurt": "Wounded in battle, calling for help through gritted teeth.", "allyCheer": "After winning a fight: relieved, proud, catching the breath.", "allyMourn": "A companion has just died: heartbroken, voice breaking.",
     "noise": "Startled by a sudden deafening blast of trumpets in the dark: alarmed, on edge, calling out to the others.", "racket": "Flinching from a deafening noise, hands over the ears, shouting furiously at whoever makes it.",
+    "orbTaken": "Watching an intruder lift the Orb of Zot, the treasure of the whole dungeon, from its pedestal: horrified, disbelieving, shouting the alarm.",
+    "allyOrb": "To a companion who has just lifted the Orb of Zot after a long, deadly journey: breathless and awed, then urgent, knowing everything will now come after them.",
+    "quake": "The whole dungeon suddenly rumbles and shakes, dust falling from the ceiling: startled and uneasy, looking up and around.",
+    "allyQuake": "To a companion while the dungeon shakes and dust falls around them, fleeing with a stolen treasure: tense, urgent, pushing them on.",
+    "allyMoon": "On a tower top at night, as a vast moon with a face comes down out of the sky toward them, staring: pure terror, the voice cracking, barely able to breathe.",
+    "mercOrb": "A sellsword who was friendly a moment ago catches sight of the Orb of Zot in your hands: greed takes over, sudden and ugly, turning on you with a drawn blade.",
     "whosThere": "Startled by a voice in the dark: nervous, hushed, alert.", "reThreat": "Answering a threat with a sneer.", "reMercy": "Answering a plea for mercy: cold and pitiless.", "reWho": "Giving an answer proudly and menacingly.",
     "shopGreet": "A trader greeting a rare customer in a dangerous dungeon: kind, relieved, welcoming, a little hushed.", "shopHawk": "A trader recommending wares, friendly and persuasive, with a smile.", "shopBrowse": "A trader speaking gently and patiently to a customer.",
     "shopBought": "A trader after a sale: pleased and sincere, wishing well.", "shopPoor": "A trader refusing with real regret.", "shopDanger": "A trader in sudden fear of a monster, shouting a warning.", "shopRobbed": "A trader who has just been attacked: outraged, betrayed, shouting.",
@@ -170,13 +178,22 @@ def ghost(x, voiced):
     return pad + 0.25 * np.interp(t - 0.0055 * SR * (1 + np.sin(2 * np.pi * 0.7 * t / SR)), t, pad, left=0) + 0.3 * fftconvolve(pad, ir)[:n]
 # How much larger a body than the recorded one, and how high it may get when it shouts
 BODY = {"orc": (0.92, 240), "goblin": (1.12, 600), "ogre": (0.8, 125), "elf": (1, 260), "naga": (0.94, 220), "undead": (1, 999), "demon": (0.88, 260), "man": (1, 300), "woman": (1, 480)}
+# How high each one's takes usually come out, before the body is changed (Hz, the median over all of them)
+TYPICAL = {"orc": 165, "goblin": 404, "ogre": 102, "elf": 104, "naga": 106, "undead": 128, "demon": 225, "man": 108, "woman": 178}
 
 
 def finish(job):
     import librosa, soundfile as sf
     src, out, actor = job; x = ends(sf.read(src, dtype="float32")[0]); f, v, _ = librosa.pyin(x, fmin=55, fmax=600, sr=SR); voiced = float(np.mean(v)); f = f[v & ~np.isnan(f)]; pitch = float(np.median(f)) if len(f) > 8 else 0
     k, top = BODY[actor]
-    if pitch * k > top: k = max(k * 0.62, top / pitch)
+    # Too high for this voice: most often the pitch was misheard an octave up, so listen again within its range.
+    if pitch * k > top:
+        f, v, _ = librosa.pyin(x, fmin=55, fmax=TYPICAL[actor] * 2.2, sr=SR); f = f[v & ~np.isnan(f)]
+        if len(f) > 8: pitch = min(pitch, float(np.median(f)))
+    # A shout is brought down a little, never so far that the speaker turns into somebody else.
+    if pitch * k > top: k = max(k * 0.85, top / pitch)
+    # One read far below the rest is brought up a little towards them.
+    elif actor not in WHISPERS and 0 < pitch < TYPICAL[actor] * 0.75: k *= min(1.15, TYPICAL[actor] * 0.75 / pitch)
     y = body(x, k); y = tempo(y, (1 / k) ** 0.6, out) if k < 1 else y; y = np.asarray(y, np.float64); secs = len(y) / SR
     if actor == "orc": y = 0.6 * y + 0.4 * growl(y, 0.35, 42, 2.0) * np.abs(y).max()
     elif actor == "ogre": y = mix(y, band(y, hi=170), 0.6)

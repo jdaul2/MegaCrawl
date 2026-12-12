@@ -1,3 +1,6 @@
+import { cheated } from "./game/cheats";
+import { runStats } from "./game/tally";
+import { keepVictory, runKit } from "./ui/victory";
 import { AudioDirector } from "./audio/director";
 import { SOUND } from "./audio/sound";
 import { DATA, loadData } from "./data";
@@ -25,6 +28,7 @@ import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
 import { introShowing, showIntro } from "./ui/intro";
+import { Tutor } from "./ui/tutorial";
 
 async function boot(): Promise<void> {
   const loading = document.getElementById("loading")!;
@@ -101,6 +105,8 @@ function startGame(game: Game, conn?: Connection): void {
       mayCast: () => { if (overlays.open || game.over) return false; explore.stop(); return true; },
     });
     if (net) net.chat = chat;
+    // Tips about the controls, for those new to them (ui/tutorial.ts). Not for those only watching.
+    const tutor = watching ? undefined : new Tutor({ game, overlays, hud, explore, renderer, input, chat, net: !!net });
     const sounds = game.hooks.sfx;
     game.hooks.sfx = (e) => { if (e.k === "talk" && e.m && chat.isMuted(e.m.uid)) return; sounds?.(e); if (e.k === "talk") chat.creature(e); };
     const prevHurt = game.hooks.playerHurt;
@@ -141,6 +147,7 @@ function startGame(game: Game, conn?: Connection): void {
     window.addEventListener("wheel", (e) => {
       if (watching || overlays.open || game.over || !(input.locked || debug)) return;
       if (renderer.outside.on) { renderer.outside.zoom(e.deltaY); return; }
+      tutor?.did("bar");
       actionBar.wheel(e.deltaY > 0 ? 1 : -1);
     }, { passive: true });
     // Autosave: on every level change, every 30 s of play, and when the tab is hidden or closed.
@@ -187,7 +194,7 @@ function startGame(game: Game, conn?: Connection): void {
     document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
     window.addEventListener("pagehide", leave);
     autosave();
-    (window as unknown as { megacrawl: unknown }).megacrawl = { game, renderer, hud, overlays, audio, sound: SOUND, input, actionBar, explore, data: DATA };
+    (window as unknown as { megacrawl: unknown }).megacrawl = { game, renderer, hud, overlays, audio, sound: SOUND, input, actionBar, explore, tutor, data: DATA };
     canvas.addEventListener("click", () => void SOUND.init());
 
     const debug = new URLSearchParams(location.search).has("debug");
@@ -218,6 +225,8 @@ function startGame(game: Game, conn?: Connection): void {
     });
     overlays.resume = () => { overlays.close(); input.capture(); };
     // Notes, pages and the like are read in a box of their own.
+    game.hooks.listing = (text) => { if (!watching) overlays.listing(text); };
+    game.hooks.confirm = (text, yes, no, then) => overlays.select(text, [{ key: "y", label: yes, value: "y" }, { key: "n", label: no, value: "n" }], (v) => { if (v === "y") then(); });
     game.hooks.read = (text) => { if (!watching && !overlays.open) overlays.select(text, [{ key: "e", label: "Put it away", value: "" }], () => {}); };
     overlays.toMain = () => {
       if (net) { net.quit(); return; }
@@ -236,6 +245,7 @@ function startGame(game: Game, conn?: Connection): void {
       if (explore.active) explore.stop(net ? undefined : "You stop exploring.");
       else if (net) net.travel("explore");
       else explore.start();
+      tutor?.did("explore");
     };
     input.onKey = (e) => {
       if (e.key !== "Shift") shiftTap = false;
@@ -249,6 +259,7 @@ function startGame(game: Game, conn?: Connection): void {
         return;
       }
       if (overlays.handleKey(e)) return;
+      if (tutor?.key(e)) return;
       if (watching && e.code === "KeyQ" && !overlays.open) { net?.list(); return; }
       // Talking interrupts nothing.
       if (!watching && !e.ctrlKey && !e.metaKey && !e.altKey && !game.over) {
@@ -379,6 +390,7 @@ function startGame(game: Game, conn?: Connection): void {
         }
         if (input.rmbPressed) {
           explore.stop();
+          tutor?.did("bar");
           if (!actionBar.activateSelected()) game.fireQuiver();
         } else if (input.rmb && !p.actionBar[p.actionSel]) game.fireQuiver();
         input.rmbPressed = false;
@@ -393,6 +405,7 @@ function startGame(game: Game, conn?: Connection): void {
       renderer.render(dt, moving);
       chat.frame();
       hud.update(dt);
+      tutor?.frame(dt);
       actionBar.update(dt);
       audio.update(net || (active && !overlays.open) ? dt : 0);
       if (game.over === "dead" && !watching && !buried) {
@@ -414,6 +427,7 @@ function startGame(game: Game, conn?: Connection): void {
       } else if (!net && game.over && !gameOverShown) {
         gameOverShown = true;
         void deleteSave();
+        if (game.over === "won") { overlays.winStats = { ...runStats(game, game.hardcore ? "Single Player Hardcore" : "Single Player Casual"), kit: runKit(game) }; if (!cheated(game)) keepVictory(overlays.winStats); }
         setTimeout(() => overlays.show("gameover"), game.over === "dead" ? 1500 : 300);
       }
       requestAnimationFrame(frame);
@@ -455,10 +469,15 @@ function together(game: NetGame, conn: Connection, overlays: Overlays, explore: 
     voice: (d) => it.chat?.voice(d),
     end: (m) => {
       overlays.ended = m;
+      if (m.stats && !watching) { m.stats.kit = runKit(game); keepVictory(m.stats); }
       comeBack(m.over === "dead" && m.again ? `coop:${game.code}` : mode);
       setTimeout(() => overlays.show("gameover"), m.over === "dead" ? 1800 : 300);
     },
-    left: (why) => { if (!overlays.ended) over(why ?? "You have left the game."); },
+    left: (why) => { afkBanner(0); if (!overlays.ended) over(why ?? "You have left the game."); },
+    afk: (secs) => {
+      afkBanner(secs);
+      if (secs > 0) game.msg(`You have been idle for 9 minutes. Move, or you will be logged off in ${secs} seconds.`, "lightred");
+    },
     no: (why, fatal) => { if (fatal || watching) over(why); else game.msg(why, "lightred"); },
     // Put back into the room as somebody else: that takes a fresh page.
     start: (g) => { if (g !== game) location.reload(); },
@@ -548,3 +567,16 @@ function together(game: NetGame, conn: Connection, overlays: Overlays, explore: 
 }
 
 void boot();
+
+/** A warning at the top of the screen, counting down to being logged off for doing nothing; 0 takes it away. */
+let afkTick: number | undefined;
+function afkBanner(secs: number): void {
+  let el = document.getElementById("afk");
+  window.clearInterval(afkTick);
+  if (secs <= 0) { el?.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "afk"; document.body.appendChild(el); }
+  const until = Date.now() + secs * 1000, box = el;
+  const show = () => { box.textContent = `You are idle. Move, or you will be logged off in ${Math.max(0, Math.ceil((until - Date.now()) / 1000))} seconds.`; };
+  show();
+  afkTick = window.setInterval(show, 1000);
+}

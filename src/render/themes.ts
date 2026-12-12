@@ -1,5 +1,6 @@
 // What each branch is dressed with: architecture, light fixtures, props, floor stains, fog and drifting particles.
 // Purely visual; see decor.ts for how it is placed.
+import { MOON_AT } from "../dungeon/roof";
 
 export type FixtureKind = "torch" | "lantern" | "candles" | "mushrooms" | "crystal";
 export type FloorProp = "barrel" | "crate" | "urn" | "bones" | "skulls" | "rubble" | "rocks" | "stalagmite" | "mushrooms" | "crystal" | "ice"
@@ -43,8 +44,8 @@ export interface Sky {
   cloud: number;
   /** Clouds wind around the zenith. */
   swirl?: number;
-  /** The moon has a face. */
-  moonFace?: boolean;
+  /** The moon has a face; over Zot it is nearer, and it knows what you carry. */
+  moonFace?: boolean | "zot";
   /** What is about, far off: shooting stars and torches in the mountains, bats, or birds and something larger. */
   life?: "night" | "twilight" | "morning";
   /** Strength of the sunlight and of the general skylight. */
@@ -109,6 +110,11 @@ const OVERCAST: Sky = { ...DAY, zenith: 0x58707c, horizon: 0xa4b4a8, sun: 0xf0f0
 const ASTRAL: Sky = {
   air: "void", zenith: 0x0a0420, horizon: 0x4a1c80, sun: 0xb070ff, sunAt: [200, 40], sunSize: 0.004, stars: 1.4, clouds: 0.6, cloud: 0x4c1c80, swirl: 1, power: 1.5, ambient: 1, far: 26,
 };
+
+/** Over Zot. */
+const ZOT_MOON: Sky = { ...ASTRAL, moonFace: "zot", sunAt: [200, 14], sunSize: 0.0064 };
+/** Over the top of the tower at the end (game/finale.ts): a clear night, the moon low over the cloud. */
+const ROOF_NIGHT: Sky = { ...MOONLIT, zenith: 0x040714, horizon: 0x182240, sunAt: MOON_AT, sunSize: 0.002, clouds: 0.22, cloud: 0x1a2236, power: 1.4, ambient: 1.25 };
 
 const DUNGEON: Theme = {
   outlook: [DUSK, DAY, MOONRISE],
@@ -221,7 +227,11 @@ const THEMES: Record<string, Theme> = {
     ...CRYPT, outlook: [{ ...DAY, air: "waste", zenith: 0x5080a8, horizon: 0xe0c890, cloud: 0xe8dcc0, clouds: 0.3, power: 2.8 }], fog: 0x0c0905, fixture: "torch", light: 0xffa850, accent: 0x806020, floor: [["sarcophagus", 6], ["urn", 6], ["coffer", 1], ["skulls", 1]],
     wall: [["plaque", 5], ["banner", 1]], webs: 0.3, motes: dust(0xffd890, 0.5), mist: undefined, stains: [[0xb09050, 0.1]],
   },
-  BRANCH_ZOT: ARCANE,
+  BRANCH_ZOT: { ...ARCANE, outlook: [ZOT_MOON] },
+  BRANCH_ROOF: {
+    ...DUNGEON, outlook: [ROOF_NIGHT], fog: 0x0a1020, relief: 0, floor: [], floorDensity: 0, wall: [], wallDensity: 0, ceil: [], ceilDensity: 0, webs: 0,
+    motes: { ...dust(0xb8c4ff, 0.18), n: 60 }, stains: [], drips: false,
+  },
   BRANCH_VESTIBULE: HELL,
   BRANCH_DIS: { ...HELL, outlook: [{ ...BURNING, zenith: 0x141210, horizon: 0x6a4418, sun: 0xffa040, cloud: 0x2c2018 }], fog: 0x0a0806, light: 0xffa040, accent: 0x505860, floor: [["rack", 3], ["skulls", 3], ["rubble", 2], ["coffer", 1]] },
   BRANCH_GEHENNA: { ...FIRE, sky: BURNING, relief: 0.8 },

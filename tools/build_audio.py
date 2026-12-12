@@ -175,6 +175,8 @@ EVENTS = {
     "ui_close": [K_UI + "close_00[1-4].ogg"],
     "ui_select": [K_UI + "select_00[1-4].ogg"],
     "ui_error": [K_UI + "error_00[1-4].ogg"],
+    "ui_hover": [K_UI + "tick_00[124].ogg"],
+    "ui_click": [K_UI + "click_00[1-5].ogg"],
     "level_up": [K_UI + "confirmation_00[1-4].ogg"],
     "rune": [K_IMP + "impactBell_heavy_00[0-2].ogg"],
     "death": [K_IMP + "impactBell_heavy_00[3-4].ogg"],

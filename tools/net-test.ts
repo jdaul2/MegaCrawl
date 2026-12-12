@@ -18,6 +18,8 @@ import type { Game } from "../src/game/game";
 import { newItem } from "../src/game/items";
 import { isKeeper, onDisplay, staffShops } from "../src/game/keepers";
 import { Monster } from "../src/game/monster";
+import { tickFinale } from "../src/game/finale";
+import { isRoof } from "../src/dungeon/roof";
 import { Connection, type End, type Lobby } from "../src/net/client";
 import { type Heard, packVoice, unpackVoice } from "../src/net/speech";
 import type { NetGame } from "../src/net/mirror";
@@ -58,6 +60,7 @@ class Client {
   players?: WatchInfo[];
   ended?: End;
   left?: string;
+  afk: number[] = [];
   said: string[] = [];
   nos: string[] = [];
   asked: string[] = [];
@@ -73,7 +76,7 @@ class Client {
     this.conn = new Connection(url, { get: () => this.token, set: (t) => { this.token = t; } }, WebSocket as never);
     this.conn.on = {
       lobby: (m) => { this.lobby = m; }, chars: (m) => { this.chars = m.list; }, rooms: (m) => { this.rooms = m.list; }, scores: (m) => { this.scores = m.list; }, players: (m) => { this.players = m.list; },
-      end: (m) => { this.ended = m; }, left: (w) => { this.left = w ?? "left"; }, no: (w) => { this.nos.push(w); }, ask: (m) => { this.asked.push(m.title); this.conn.send({ m: "say", id: m.id, v: m.opts[0]?.value }); },
+      end: (m) => { this.ended = m; }, left: (w) => { this.left = w ?? "left"; }, afk: (s) => { this.afk.push(s); }, no: (w) => { this.nos.push(w); }, ask: (m) => { this.asked.push(m.title); this.conn.send({ m: "say", id: m.id, v: m.opts[0]?.value }); },
       start: (g) => {
         this.starts++;
         this.explore = new AutoExplore(g);
@@ -671,6 +674,71 @@ await section("spectating", async () => {
   await until("and the end", () => w.left, 8);
   check(/Dee has died, killed by a test/.test(w.left!) && r.watchers.size === 0, `of which they are told (${w.left})`);
   w.bye(); v.bye(); d.bye();
+});
+
+await section("idle", async () => {
+  // Who does nothing is warned, then logged off; who keeps moving isn't; moving after the warning takes it back.
+  const a = new Client("Ida"), b = new Client("Ben"), was = hub.afk;
+  await coop(a, b);
+  hub.afk = { warn: 3000, off: 6000 };
+  a.left = b.left = undefined;
+  let t = 0;
+  b.each = (g, dt) => { t += dt; g.player.yaw = Math.sin(t); };
+  await until("the idle one is warned", () => a.afk.some((s) => s > 0), 6);
+  check(a.afk.some((s) => s > 0 && s <= 3), `warned with seconds to go (${a.afk})`);
+  a.each = (g, dt) => { t += dt; g.player.yaw = Math.cos(t); };
+  await until("and moves again", () => a.afk.includes(0), 3);
+  check(a.afk.includes(0), "moving takes the warning back");
+  a.each = undefined;
+  await until("then is logged off", () => a.left, 10);
+  check(/10 minutes/.test(a.left ?? ""), `logged off, and told why (${a.left})`);
+  check(!b.left && b.conn.playing, "the one who moves stays in");
+  hub.afk = was;
+  a.bye(); b.bye();
+});
+
+await section("finale", async () => {
+  /** Out of the dungeon with the Orb: onto the roof, where the finale is hurried along on the server. */
+  const outWith = async (c: Client) => {
+    const g = real(c), s = g.level.stairs.find((o) => o.feat === F.EXIT_DUNGEON)!;
+    g.player.hasOrb = true;
+    g.world.run(g, () => g.moveActorTo(g.player, s.x, s.y));
+    await until("you stand on the way out", () => apart(c) < 0.1);
+    c.g.useStairs();
+    await until("and come out on a roof", () => isRoof(real(c).level), 6);
+  };
+  const hurry = async (c: Client) => {
+    const g = real(c);
+    for (let i = 0; i < 2400 && g.level.finale && g.level.finale.step !== "over"; i++) { tickFinale(g, 0.05); if (i % 40 === 0) await sleep(5); }
+    await until("the card comes", () => c.ended, 8);
+  };
+  // Private Co-op: everybody there is taken, and everybody has won.
+  const a = new Client("Pip"), b = new Client("Quin");
+  await coop(a, b);
+  await outWith(a);
+  check(isRoof(real(b).level), "the others in your party come up with you");
+  await hurry(a);
+  check(a.ended?.over === "won" && !!a.ended.stats && a.ended.stats.name === "Pip", "you have won, with your card");
+  await until("so has your friend", () => b.ended, 6);
+  check(b.ended?.over === "won" && b.ended.stats?.name === "Quin" && !b.ended.goOn, `so has your friend, with their own card (${b.ended?.over})`);
+  check(a.ended!.stats!.lost >= 1, `and you lost them on the way (${a.ended!.stats!.lost})`);
+  a.bye();
+  b.bye();
+  // Public Co-op: only you go, and you go on afterwards.
+  const c = new Client("Rue"), d = new Client("Sol");
+  await Promise.all([c.ready(), d.ready()]);
+  c.send({ m: "play", mode: "pve", char: pick("Rue") });
+  await until("in a public world", () => c.starts);
+  d.send({ m: "play", mode: "pve", char: pick("Sol", "SP_SPRIGGAN", "JOB_ENCHANTER") });
+  await until("with somebody else", () => d.starts);
+  await outWith(c);
+  check(!isRoof(real(d).level), "nobody else is taken up");
+  await hurry(c);
+  check(c.ended?.over === "won" && !!c.ended.goOn && !!c.ended.stats, "you have won, and may go on");
+  await until("back at the mouth of the dungeon", () => !c.g.over && c.g.level?.key === "BRANCH_DUNGEON:1", 6);
+  check(!real(c).player.hasOrb && real(c).player.marks.get("orbs") === 1 && !d.ended, "without the Orb, which is counted; the other plays on");
+  c.bye();
+  d.bye();
 });
 
 await stopServer();

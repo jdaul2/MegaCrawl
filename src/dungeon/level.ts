@@ -1,3 +1,4 @@
+import type { Finale } from "../game/finale";
 import { GXM, GYM } from "../constants";
 import type { Item } from "../game/items";
 import type { Chest } from "../game/chests";
@@ -8,6 +9,7 @@ import type { Monster } from "../game/monster";
 import type { Cloud, Marker } from "../game/magic";
 import type { Trap } from "../game/traps";
 import type { Lever } from "../game/secrets";
+import type { Lock } from "../game/keys";
 import type { Piece, Puzzle } from "../game/setpieces";
 import { rand } from "../rng";
 import type { Balcony } from "./balcony";
@@ -74,6 +76,8 @@ export class Level {
   traps = new Map<number, Trap>();
   /** Levers in the walls, by the cell of wall they are in (see game/secrets.ts). */
   levers?: Map<number, Lever>;
+  /** Locked doors, by their cell (see game/keys.ts). */
+  locks?: Map<number, Lock>;
   /** Pieces of puzzles and scenes, and the puzzles (see game/setpieces.ts). */
   pieces?: Piece[];
   puzzles?: Puzzle[];
@@ -103,6 +107,8 @@ export class Level {
   stock?: Stock;
   /** When the last player left. */
   leftAt?: number;
+  /** The moon's business with whoever brought the Orb up here (game/finale.ts): on the top of a tower only, never saved. */
+  finale?: Finale;
 
   constructor(public branch: string, public depth: number) {
     this.feat.fill(F.ROCK);

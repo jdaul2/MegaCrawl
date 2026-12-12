@@ -14,6 +14,8 @@ export interface MonsterDef {
 export interface SpellDef {
   id: string; name: string; schools: string[]; flags: string[]; level: number;
   powerCap: number; minRange: number; maxRange: number; zap?: string;
+  /** How loud casting it is, where that isn't the usual (game.ts finishCast). */
+  noise?: number;
 }
 export interface Calc { k: string; n?: number; add?: number; mn?: number; md?: number }
 export interface ZapDef {
@@ -160,6 +162,20 @@ export async function loadData(progress?: (msg: string) => void, fetcher: Fetche
     equipment: ["leather armour", "cloak", "wand of digging charges:4", "scroll of revelation"], weaponChoice: "plain",
     skills: { fighting: 2, armour: 1, weapon: 2, spellcasting: 1, necromancy: 2 }, spells: ["SPELL_GRAVE_CLAW", "SPELL_ANIMATE_DEAD"],
   };
+  // Not one of Crawl's either: the top of a tower, where those who escape with the Orb find themselves (game/finale.ts).
+  branches.branches.BRANCH_ROOF ??= {
+    id: "BRANCH_ROOF", parent: "NUM_BRANCHES", minDepth: -1, maxDepth: -1, depth: 1, absDepth: 0, flags: ["no_x_level_travel", "no_items", "fully_map"],
+    shortName: "Tower", longName: "the top of a tower", abbrev: "Tower", floorColour: "lightgrey", rockColour: "darkgrey", population: [],
+  } as BranchDef;
+  // Not one of Crawl's: a lock opened without its key (spellbook_b.ts), in two books.
+  spells.SPELL_PICK_LOCK ??= {
+    id: "SPELL_PICK_LOCK", name: "Pick Lock", schools: ["forgecraft", "translocation"], flags: ["not_self"], level: 5, powerCap: 100, minRange: 2, maxRange: 2, noise: 1,
+  };
+  for (const b of ["BOOK_METALWORKING", "BOOK_BURGLARY"]) {
+    const book = items.books[b];
+    if (book && !book.spells.includes("SPELL_PICK_LOCK")) book.spells.push("SPELL_PICK_LOCK");
+  }
+  descriptions["pick lock spell"] ??= "Coaxes the workings of a nearby lock to turn as though the right key were in it. A locked door or chest within a couple of paces of the caster falls open at once, with barely a click.";
   const monsterByName = new Map<string, MonsterDef>();
   for (const m of Object.values(monsters)) monsterByName.set(m.name.toLowerCase(), m);
   const spellByName = new Map<string, SpellDef>();

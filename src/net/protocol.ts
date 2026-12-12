@@ -1,4 +1,5 @@
 // What the server and the browser say to each other, as JSON.
+import type { RunStats } from "../game/tally";
 import type { Cmd } from "../game/commands";
 import type { Message, ReadTarget } from "../game/game";
 import type { Item } from "../game/items";
@@ -80,10 +81,13 @@ export type ToClient =
   /** You are at a waypoint: show where you can go from it. */
   | { m: "waypoints" }
   /** The character is gone for good, or has won. `again`: the room goes on, and takes a new character. */
-  | { m: "end"; over: string; cause: string; title: string; xl: number; place: string; again: boolean; points?: number; rank?: number; mode?: Mode; ranks?: Record<Period, number> }
+  /** `stats`: what they did, for the card of a win. `goOn`: the character carries on (PvE Public Co-op), so the card only closes. */
+  | { m: "end"; over: string; cause: string; title: string; xl: number; place: string; again: boolean; points?: number; rank?: number; mode?: Mode; ranks?: Record<Period, number>; stats?: RunStats; goOn?: boolean }
   | { m: "chat"; uid: number; name: string; text: string }
   | { m: "words"; uid: number; text: string }
   | { m: "left"; why?: string }
+  /** Nothing done for a long while: logged off in `secs` unless something is; 0, the warning is over. */
+  | { m: "afk"; secs: number }
   | { m: "pong"; t: number };
 
 /** Somebody's condition, for the party list and the map. */

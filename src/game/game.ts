@@ -1,10 +1,14 @@
+import { count, tallyDealt, tallyEvent, tallyFloor, tallyStep, tallyTaken } from "./tally";
+import { type FinaleEvent, beginFinale, heldStill, tickFinale } from "./finale";
+import { ROOF_X, ROOF_Y, isRoof } from "../dungeon/roof";
 import { formBrand, formCastBlock, formFlies, formMoveMult, formOnHit, formOnHurt, formOnKill, formRegenMult, formVerb } from "./forms";
-import { stairFacing } from "../dungeon/stairs";
+import type { Cheats } from "./cheats";
+import { ladderUp, stairFacing } from "../dungeon/stairs";
 import { afterlifeOnArrival, endAfterlife } from "./respawn";
 import { doorwayAt, setDoorway } from "../dungeon/doors";
 import { ATTACK_TIME_MULT, GXM, TURN_SECONDS } from "../constants";
 import { DATA, type MonsterDef } from "../data";
-import { type BuildContext, buildLevel, spawnMonster } from "../dungeon/builder";
+import { type BuildContext, CROWD_CAP, buildLevel, spawnMonster } from "../dungeon/builder";
 import { F, featProps, isSolid } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
 import { type DungeonPlan, absDepth, branchName, pickMonster, placeName } from "../dungeon/population";
@@ -47,16 +51,17 @@ import {
   mutPetrifyImmune, mutStatusRate, mutTurn, mutVision, payMagic, tormentFactor,
 } from "./mutations";
 import { genMods } from "./items";
-import { type Floor, World } from "./world";
+import { type Floor, PRIVATE, World, crowdFor } from "./world";
 import { isKeeper, keeperAhead, meansIt, provoke, shopInReach, staffShops, tickShops } from "./keepers";
 import { type Hired, hiredOf, isMerc, mercInReach, offerMerc, placeMercs } from "./mercs";
 import { HYDRATED_REGEN, blessFountains, drinkFountain, fountainNear } from "./fountains";
 import { leverInReach, placeSecretRoom, pullLever } from "./secrets";
 import { tickWeather } from "./weather";
 import { tickArrivals } from "./arrivals";
-import { noiseHeard, pieceInReach, placePuzzleRoom, placeScenes, shotInto, struck, tickPieces, usePiece } from "./setpieces";
+import { keyFrom, lockInReach, placeLocks, unlockDoor } from "./keys";
+import { noiseHeard, pieceInReach, placePuzzleRoom, placeRuneTable, placeScenes, shotInto, struck, tickPieces, usePiece } from "./setpieces";
 import { placeMysteries } from "./mysteries";
-import { type VoiceSpec, shopTalk, talkDeath, talkHurt, talkOn, talkTick, talkWound } from "./talk";
+import { type VoiceSpec, shopTalk, talkDeath, talkHurt, talkOn, talkOrb, talkQuake, talkTick, talkWound } from "./talk";
 import type { Mood } from "../net/mood";
 import { type Recall, SIT_REGEN, type Sitting, standUp, tickSocial } from "./social";
 import { crumble } from "./dig";
@@ -123,6 +128,9 @@ export type SfxEvent = { by?: number } & (
   | { k: "lever"; x: number; y: number; doorX: number; doorY: number }
   /** A cell of wall gives way, to digging or a blast: falling stone and dust. `f`: the wall it was. */
   | { k: "crumble"; x: number; y: number; f: F }
+  /** The Orb of Zot is lifted; and the dungeon shaking after it, `power` 0 to 1. */
+  | { k: "orbTaken"; x: number; y: number }
+  | { k: "quake"; x: number; y: number; power: number }
   /** Something done to a piece of a puzzle or a scene (see setpieces.ts). */
   | { k: "piece"; x: number; y: number; what: string }
   /** A bell rung: its pitch, 0 (lowest) to 4, or below 0 for the great bells (see mysteries.ts). */
@@ -136,6 +144,7 @@ export type SfxEvent = { by?: number } & (
   | { k: "talk"; m?: Monster; text: string; mood: Mood; to: Actor | null; x: number; y: number; secs: number; loud: boolean; voice: VoiceSpec; clip: string }
   | { k: "levelUp" }
   | { k: "death" }
+  | FinaleEvent
 );
 
 export interface RenderHooks {
@@ -152,6 +161,10 @@ export interface RenderHooks {
   pickedUp?: (item: Item) => void;
   /** Something written was read: a note, a page, a tablet. Shown in a box as well as the log. */
   read?: (text: string) => void;
+  /** A long list to look through (the cheats' lists): in a box of its own. */
+  listing?: (text: string) => void;
+  /** A question to say yes or no to: `yes` runs if the answer is yes. */
+  confirm?: (text: string, yes: string, no: string, then: () => void) => void;
   openShop?: (shop: Shop) => void;
   /** Show the waypoints you can travel to from the one you are at. */
   openWaypoints?: () => void;
@@ -168,7 +181,8 @@ export interface RenderHooks {
 }
 
 export type ReadTarget = NonNullable<ReadResult["needsTarget"]>;
-export type GameOver = null | "dead" | "won" | "escaped";
+/** `culled`: struck down by the moon at the end, looking on until the holder of the Orb is done (finale.ts). */
+export type GameOver = null | "dead" | "won" | "escaped" | "culled";
 
 const ARRIVAL_SAFE_SECONDS = 2.0;
 /** Spells that take longer than one turn to cast. */
@@ -186,6 +200,12 @@ export class Game {
   floor!: Floor;
   messages: Message[] = [];
   hooks: RenderHooks = {};
+  /** Seconds until the dungeon shakes again, while you carry the Orb. */
+  unrestT = 0;
+  /** Where the player was a step ago, for the distance walked (tally.ts). Not saved. */
+  lastAt?: [number, number, Level];
+  /** Cheats typed into the chat in single player (cheats.ts). */
+  cheats?: Cheats;
   /** BFS distance from the player's tile (for monster pathing) */
   flow: Int16Array | null = null;
   flowTile = -1;
@@ -283,6 +303,7 @@ export class Game {
   // ---------------------------------------------------------------------
 
   sfx(e: SfxEvent): void {
+    tallyEvent(this, e);
     this.hooks.sfx?.(e);
     this.hooks.vfx?.(e);
     if (this.world.shared) for (const g of this.floor?.games ?? []) if (g !== this) g.hooks.heard?.(e, this);
@@ -340,14 +361,15 @@ export class Game {
     return placeName(this.level.branch, this.level.depth);
   }
 
-  enterLevel(branch: string, depth: number, via: { kind: "start" | "down" | "up" | "branchDown" | "branchUp" | "shaft" | "ally" | "waypoint"; idx?: number; from?: string; x?: number; y?: number; /** On foot: enemies beside you can come after you. */ chased?: boolean }): void {
+  enterLevel(branch: string, depth: number, via: { kind: "start" | "down" | "up" | "branchDown" | "branchUp" | "shaft" | "ally" | "waypoint" | "finale"; idx?: number; from?: string; x?: number; y?: number; /** On foot: enemies beside you can come after you. */ chased?: boolean }): void {
     const p = this.player;
     if (this.level) beoghOnLeaveLevel(this);
     // Allies near you follow, and enemies right beside you (as in Crawl)
     const followers: Monster[] = [], left = this.level, from = new Map<Monster, Level>();
     if (this.level) {
       for (const m of [...this.level.monsters]) {
-        if (mine(p, m) && Math.hypot(m.px - p.px, m.py - p.py) < 2.6 && !m.stationary() || via.chased && pursues(this, m, branch)) {
+        // At the end every ally comes, from wherever they are on the floor.
+        if (mine(p, m) && (via.kind === "finale" ? !m.avatarOf : Math.hypot(m.px - p.px, m.py - p.py) < 2.6 && !m.stationary()) || via.chased && pursues(this, m, branch)) {
           this.level.removeMonster(m);
           followers.push(m);
         }
@@ -366,12 +388,14 @@ export class Game {
     const fresh = !lvl;
     if (!lvl) {
       genMods.artLuck = mutLuck(p);
-      lvl = buildLevel(this.ctx, branch, depth);
+      // Shared levels are made for however many are playing; places of one's own for one.
+      lvl = buildLevel({ ...this.ctx, crowd: PRIVATE.includes(branch) ? 1 : this.world.crowd }, branch, depth);
       this.levels.set(key, lvl);
     }
     placeWaypoint(lvl);
     this.level = lvl;
     const first = this.world.enter(this, lvl);
+    tallyFloor(this);
     let arrive: { x: number; y: number } | undefined;
     const st = lvl.stairs;
     switch (via.kind) {
@@ -384,6 +408,12 @@ export class Game {
         // Closed portals and banishment: back to where you left.
         const from = via.from ? this.plan.get(via.from) : undefined;
         if (!arrive && from?.returnX !== undefined && from.returnY !== undefined) arrive = { x: from.returnX, y: from.returnY };
+        break;
+      }
+      case "finale": {
+        const taken = (x: number, y: number) => this.floor.games.some((g) => g !== this && Math.floor(g.player.px) === x && Math.floor(g.player.py) === y);
+        const at = [[ROOF_X, ROOF_Y], ...[-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => [ROOF_X + x, ROOF_Y + y]))].find(([x, y]) => !taken(x, y) && !lvl!.monsterAt(x, y));
+        if (at) arrive = { x: at[0], y: at[1] };
         break;
       }
       case "ally": {
@@ -441,7 +471,7 @@ export class Game {
     this.arrivalTimer = ARRIVAL_SAFE_SECONDS;
     if (first) this.floor.wanderT = 90 + random2(90);
     this.lastTrapCell = lvl.idx(arrive.x, arrive.y);
-    if (via.kind !== "start") {
+    if (via.kind !== "start" && via.kind !== "finale") {
       const b = DATA.branches[branch];
       if (via.kind === "branchDown" && fresh) {
         this.msg(`You enter ${b?.longName ?? branchName(branch)}.`, "yellow");
@@ -458,9 +488,11 @@ export class Game {
       const noise = s.expires !== undefined && s.destBranch && (this.hardcore || !this.levels.has(`${s.destBranch}:1`)) ? this.plan.get(s.destBranch)?.portal?.noise : undefined;
       if (noise) this.msg(noise, "lightcyan");
     }
+    if (fresh && waypointOf(lvl)) this.msg("You feel the hum of a waypoint somewhere on this floor.", "lightcyan");
     if (first) this.specialT = 45 + random2(45);
     staffShops(this);
-    if (fresh) { placeMercs(this); blessFountains(this); placeSecretRoom(this); placePuzzleRoom(this); placeMysteries(this); placeScenes(this); }
+    placeRuneTable(lvl);
+    if (fresh && !isRoof(lvl)) { placeMercs(this); blessFountains(this); placeSecretRoom(this); placeLocks(this); placePuzzleRoom(this); placeMysteries(this); placeScenes(this); }
     this.updateVisibility();
     afterlifeOnArrival(this);
     mutOnLevelEnter(this);
@@ -504,6 +536,8 @@ export class Game {
   /** The player's own part of a step: cooldowns, statuses, turns, casting and sight. */
   tickPlayer(dt: number): void {
     const p = this.player;
+    if (p.hasOrb && !this.over && !isRoof(this.level) && (this.unrestT -= dt) <= 0) this.unrest();
+    tallyStep(this, dt);
     p.attackCooldown = Math.max(0, p.attackCooldown - dt);
     p.actionCooldown = Math.max(0, p.actionCooldown - dt);
     for (const [id, cd] of p.abilityCd) {
@@ -536,6 +570,7 @@ export class Game {
 
   /** Everything else on the level. Run once a step for each level with players on it. */
   tickFloor(dt: number): void {
+    if (this.level.finale) tickFinale(this, dt);
     for (const m of [...this.level.monsters]) {
       if (!m.alive() || m.avatarOf) continue;
       const g = this.world.viewFor(this, m);
@@ -576,8 +611,9 @@ export class Game {
     if (this.floor.host() === this) {
       this.floor.wanderT -= dt;
       if (this.floor.wanderT <= 0) {
-        this.floor.wanderT = 100 + random2(120);
-        this.spawnWanderer();
+        // With more players on the floor they come sooner, but not into a level that is full already.
+        this.floor.wanderT = (100 + random2(120)) / crowdFor(this.floor.games.length);
+        if (this.level.monsters.length < CROWD_CAP) this.spawnWanderer();
       }
     }
     this.evokerRecharge += dt;
@@ -957,7 +993,7 @@ export class Game {
   wouldAutoPickup(it: Item): boolean {
     if (this.bot) return this.bot.wants(it);
     if (it.dropped || it.plus < 0 || this.hasAlready(it)) return false;
-    return ["gold", "potion", "scroll", "wand", "jewellery", "book", "rune", "gem", "orb", "misc", "talisman"].includes(it.cls)
+    return ["gold", "potion", "scroll", "wand", "jewellery", "book", "rune", "gem", "orb", "misc", "talisman", "key"].includes(it.cls)
       || (it.cls === "missile" && this.player.inventory.some((i) => i.cls === "missile" && i.sub === it.sub));
   }
 
@@ -984,6 +1020,9 @@ export class Game {
     if (it.cls === "orb") {
       this.msg("You pick up the Orb of Zot! Now escape to the surface!", "yellow");
       this.flash(0xffd700);
+      this.sfx({ k: "orbTaken", x: p.px, y: p.py });
+      talkOrb(this);
+      this.unrestT = 7 + random2(5);
     }
     const snapshot = { ...it }, dropped = it.dropped;
     delete it.dropped;
@@ -1056,6 +1095,8 @@ export class Game {
     const ff = this.level.get(fx, fy);
     if (ff === F.ALTAR) { this.kneelAt(fx, fy); return; }
     if (ff === F.DOOR || ff === F.RUNED_DOOR) { this.openDoor(fx, fy); return; }
+    const lock = lockInReach(this);
+    if (lock) { unlockDoor(this, lock[0], lock[1]); return; }
     if (ff === F.OPEN_DOOR) { this.closeDoorNear(); return; }
     const lever = leverInReach(this);
     if (lever) { pullLever(this, lever[0], lever[1]); return; }
@@ -1151,8 +1192,7 @@ export class Game {
     if (s.feat === F.EXIT_DUNGEON) {
       if (this.world.shared && !p.hasOrb) { this.msg("You won't leave without the Orb of Zot. (P opens the party screen, where you can leave the game.)", "lightgrey"); return; }
       if (p.hasOrb) {
-        this.over = "won";
-        this.msg("You escape the dungeon with the Orb of Zot! You have won!", "yellow");
+        beginFinale(this);
       } else {
         this.over = "escaped";
         this.msg("You leave the dungeon without the Orb.", "lightgrey");
@@ -1193,7 +1233,8 @@ export class Game {
     if (!s) return undefined;
     if (s.label) return { label: s.expires !== undefined && this.hardcore ? `${s.label} (closes in ${Math.ceil(s.expires)}s)` : s.label };
     if (s.feat === F.STAIRS_DOWN) return { label: `stairs down to ${placeName(s.destBranch!, s.destDepth!)}` };
-    if (s.feat === F.STAIRS_UP) return { label: `stairs up to ${placeName(s.destBranch!, s.destDepth!)}` };
+    if (s.feat === F.STAIRS_UP) return { label: `${ladderUp(this.level, s.x, s.y) ? "ladder" : "stairs"} up to ${placeName(s.destBranch!, s.destDepth!)}` };
+    if (s.feat === F.EXIT_DUNGEON && ladderUp(this.level, s.x, s.y)) return { label: "ladder out of the dungeon" };
     return { label: featProps(s.feat).name };
   }
 
@@ -1245,7 +1286,7 @@ export class Game {
 
   canAct(): boolean {
     const p = this.player;
-    if (this.over) return false;
+    if (this.over || heldStill(this)) return false;
     if (hasStatus(p, "paralysed") || hasStatus(p, "time_step")) return false;
     if (this.sitting) { standUp(this); return false; }
     return true;
@@ -1527,7 +1568,7 @@ export class Game {
         const k = skillKey(s);
         if (k) p.exercise(k as Skill, sp.level);
       }
-      this.noise(tileX(p), tileY(p), sp.flags.includes("silent") ? 0 : 3);
+      this.noise(tileX(p), tileY(p), sp.noise ?? (sp.flags.includes("silent") ? 0 : 3));
     }
   }
 
@@ -1648,12 +1689,14 @@ export class Game {
 
   damagePlayer(dmg: number, cause: string, silent = false, from?: Actor): void {
     const p = this.player;
-    if (dmg <= 0 || this.over || hasStatus(p, "time_step")) return;
+    if (dmg <= 0 || this.over || hasStatus(p, "time_step") || this.cheats?.god) return;
     const before = this.hardened(dmg);
     const eff = this.effectivePlayerDamage(dmg);
     p.mp -= before - eff;
     dmg = filterPlayerDamage(this, mutFilterDamage(this, eff));
     p.hp -= dmg;
+    if (dmg > 0) tallyTaken(p, dmg);
+    if (this.cheats?.buddha && p.hp < 1) p.hp = 1;
     if (dmg > 0) this.lastHurt = this.time;
     if (this.world.shared && dmg > 0) {
       this.lastFight = this.time;
@@ -1693,6 +1736,7 @@ export class Game {
     }
     if (this.victim(m, src, (g, s) => g.damagePlayer(dmg, s ? s.name(false) : kind, kind === "poison", s))) return;
     dmg = this.dealt(m, dmg, src);
+    if (src === this.player && dmg > 0 && !friendly(this.player, m)) tallyDealt(this.player, Math.min(dmg, Math.max(0, m.hp)));
     if (src === this.player && dmg > 0 && !friendly(this.player, m)) endAfterlife(this);
     // Poison and sticky flame do their work without you: they tell nobody where you are, and aren't a new attack each time.
     const venom = kind === "poison", lingers = venom || kind.endsWith(`:${BURNING}`);
@@ -1734,12 +1778,14 @@ export class Game {
     if ((killer === p || killer?.team === "player") && m.team !== "player" && m.summonedFor <= 0 && !m.experienceGiven) {
       m.experienceGiven = true;
       p.kills++;
+      if (m.def.unique) count(p, "uniques");
       const exp = Math.max(1, m.def.exp);
       for (const g of this.world.earners(this, m)) this.world.run(g, () => g.learn(exp));
     }
     // Drops
     if (m.summonedFor <= 0) {
       for (const it of [m.inv.weapon, m.inv.armour, m.inv.missile]) if (it) this.level.dropItem(it, m.tx, m.ty);
+      keyFrom(this, m);
     }
     onMonsterKilled(this, m, killer);
     mutOnKill(this, m, killer === p || killer?.team === "player");
@@ -2328,6 +2374,15 @@ export class Game {
   }
 
   /** Called by monster AI after a hostile melee attack hits the player. */
+  /** With the Orb taken, the dungeon is restless: now and then it shakes, and dust comes down. */
+  unrest(): void {
+    const p = this.player, power = 0.45 + rand() * 0.55;
+    this.unrestT = 22 + random2(35);
+    this.sfx({ k: "quake", x: p.px, y: p.py, power });
+    this.msg(pick(["The ground shudders beneath you.", "A deep rumble rolls up from far below.", "The walls groan, and the floor trembles.", "Somewhere far below, something shifts."]), power > 0.75 ? "lightmagenta" : "magenta");
+    talkQuake(this);
+  }
+
   monsterHitPlayer(m: Monster, dmg: number, verb: string): void {
     this.msg(`${cap(m.name(true))} ${verb} you${dmg <= 0 ? " but does no damage." : dmg >= 10 ? "!!" : dmg >= 5 ? "!" : "."}${this.dmgNote(dmg)}`, "lightred");
     this.damagePlayer(dmg, m.name(false), false, m);

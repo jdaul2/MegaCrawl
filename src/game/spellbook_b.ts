@@ -4,7 +4,9 @@ import { DATA } from "../data";
 import { F, isSolid, isWallLike } from "../dungeon/feature";
 import { oneChanceIn, pick, random2, rollDice } from "../rng";
 import { type Actor, addStatus, hasStatus, hostileTo, tileX, tileY, mine } from "./actor";
+import { chestSpot, openChest } from "./chests";
 import { cap } from "./combat";
+import { lockAt, locked, unlockDoor } from "./keys";
 import { actorAt, actorsNear, endOngoing, findOngoing, hurtActor, isLiving, isSummoned, startOngoing } from "./magic";
 import type { Monster } from "./monster";
 import type { Player } from "./player";
@@ -20,6 +22,35 @@ B.SPELL_BLINK = (c) => {
   if (isP(c) && hasStatus(c.caster, "blink_cd")) return fail(c, "You can't blink again so soon.");
   c.g.blinkActor(c.caster, 5);
   if (isP(c)) addStatus(c.caster, "blink_cd", T * Math.max(2, 8 - Math.floor(c.power / 15)));
+  return true;
+};
+
+/** Opens the locked door or grand chest nearest the caster within reach, the one aimed at first, as a key would. */
+B.SPELL_PICK_LOCK = (c) => {
+  if (!isP(c)) return false;
+  const g = c.g, l = g.level, p = c.caster, reach = c.spell.maxRange + 0.5;
+  const px = tileX(p), py = tileY(p);
+  let best: { x: number; y: number; open: () => void } | undefined, score = Infinity;
+  const consider = (x: number, y: number, cx: number, cy: number, open: () => void) => {
+    const dx = cx - p.px, dy = cy - p.py, d = Math.hypot(dx, dy);
+    if (d > reach || !l.los(px, py, x, y)) return;
+    const off = d < 0.5 ? 0 : 1 - (dx * c.dirX + dy * c.dirY) / (d * (Math.hypot(c.dirX, c.dirY) || 1));
+    const s = d + off * 2;
+    if (s < score) { score = s; best = { x: cx, y: cy, open }; }
+  };
+  for (const i of l.locks?.keys() ?? []) {
+    const x = i % l.w, y = Math.floor(i / l.w);
+    if (lockAt(l, x, y) && locked(l, x, y)) consider(x, y, x + 0.5, y + 0.5, () => unlockDoor(g, x, y, true));
+  }
+  for (const ch of l.chests ?? []) {
+    if (ch.open || !ch.grand) continue;
+    const [cx, cy] = chestSpot(ch);
+    consider(ch.x, ch.y, cx, cy, () => openChest(g, ch, true));
+  }
+  if (!best) return fail(c, "There is no lock within reach.");
+  const b = best as { x: number; y: number; open: () => void };
+  g.effectBurst(b.x, b.y, 0xb050ff, 0.5, "blink");
+  b.open();
   return true;
 };
 

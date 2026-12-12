@@ -300,8 +300,9 @@ const foe = (g: Game, name: string, x: number, y: number) => { const m = new Mon
   a.world.run(a, () => { a.moveActorTo(a.player, merc.tx - 3, merc.ty); a.updateVisibility(); });
   check(run(room, 10, () => heard.length), `they hail you when you come by (${heard[0]})`);
   const at = [merc.tx, merc.ty];
-  a.world.run(a, () => { a.player.px = merc.px - 0.7; a.player.py = merc.py; a.updateVisibility(); });
-  check(run(room, 4, () => merc.tx !== at[0] || merc.ty !== at[1]), "and step out of your way");
+  // Right up against them, and kept there: the bot standing in for you would wander off.
+  a.world.run(a, () => { a.player.px = merc.px - 0.55; a.player.py = merc.py; a.updateVisibility(); });
+  check(run(room, 4, () => merc.tx !== at[0] || merc.ty !== at[1], () => { if (merc.tx === at[0] && merc.ty === at[1]) { a.player.px = merc.px - 0.55; a.player.py = merc.py; } }), "and step out of your way");
   a.hooks.sfx = sfx;
 
   a.player.gold = h.price + 7;

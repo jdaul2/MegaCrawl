@@ -322,6 +322,13 @@ body.outside #loottag { display: none !important; }
 #title .changes .change:last-child { border-bottom: none; }
 #title .changes ul { margin: 4px 0 0 18px; padding: 0; color: #bbb; }
 #title .changes li { margin: 2px 0; }
+#title .spoilers { display: block; margin: 0 0 8px; color: #bbb; font-size: 13px; cursor: pointer; }
+#title .spoilers input { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
+#title .spoilers .dim { color: #777; }
+#title .spoiler { background: #3a3a50; color: transparent; border-radius: 3px; padding: 0 3px; cursor: pointer; user-select: none; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+#title .spoiler:hover { background: #4a4a66; }
+#title .spoiler.shown { background: #242434; color: inherit; user-select: text; }
+#title .bare .spoiler { background: none; color: inherit; padding: 0; cursor: inherit; user-select: text; }
 .options input[type=text] { flex: 1; min-width: 260px; background: #14141f; color: #eee; border: 1px solid #555; padding: 4px 6px; font: inherit; }
 
 /* Four buttons in a row of the main menu, and the leaderboards' tabs. */
@@ -341,6 +348,17 @@ body.outside #loottag { display: none !important; }
 #intro .intro-head { color: #ffd77a; font-size: 21px; letter-spacing: 1px; margin-bottom: 6px; }
 #intro b { color: #ffe9a8; }
 #intro .intro-foot { color: #8a7a5a; font-size: 13px; text-align: center; margin-top: 8px; }
+/* A tip about the controls (ui/tutorial.ts): on the right, under the map, out of the way of the view. */
+#tip { position: fixed; right: 10px; top: 262px; width: 270px; z-index: 6; pointer-events: none; padding: 9px 13px 7px;
+  background: linear-gradient(rgba(24, 18, 10, 0.9), rgba(12, 10, 8, 0.9)); border: 1px solid #8a6a30; color: #e8dcc0; font-size: 14px; line-height: 1.45;
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.6); opacity: 0; transform: translateX(16px); transition: opacity 0.6s, transform 0.6s, border-color 0.3s; }
+#tip.on { opacity: 1; transform: none; }
+#tip .tip-head { color: #ffd77a; font-size: 15px; letter-spacing: 0.5px; margin-bottom: 3px; }
+#tip.done { border-color: #7aa850; }
+#tip.done .tip-head::after { content: " \2713"; color: #a8e07a; }
+#tip kbd { font: inherit; font-size: 12px; color: #ffe9a8; background: rgba(255, 220, 140, 0.08); border: 1px solid #8a6a30; border-bottom-width: 2px; border-radius: 3px; padding: 0 5px; white-space: nowrap; }
+#tip .tip-foot { color: #8a7a5a; font-size: 11px; margin-top: 5px; }
+body.outside #tip { opacity: 0; }
 @keyframes intro-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* The graveyard (ui/graves.ts). */
@@ -350,4 +368,20 @@ body.outside #loottag { display: none !important; }
 #title .stone .who { color: #e6e2d4; font-size: 13px; }
 #title #graveword { text-transform: uppercase; letter-spacing: 2px; }
 /* Something read: a note, a page, a tablet (game.read). */
+.reading.listing { max-width: 900px; font: 13px/1.5 monospace; color: #ddd; text-align: left; }
 .reading { max-width: 560px; margin: 6px auto 14px; font: 17px/1.6 Georgia, "Times New Roman", serif; color: #e8dcc0; white-space: pre-line; }
+
+/* About to be logged off for doing nothing (main.ts afkBanner). */
+#afk { position: fixed; top: 16%; left: 50%; transform: translateX(-50%); z-index: 60; pointer-events: none; padding: 0.6em 1.3em; background: rgba(36, 4, 4, 0.85); color: #ff9a8a; border: 1px solid #a03a30; border-radius: 4px; font-size: 1.1em; text-shadow: 0 1px 2px #000; }
+
+/* The end, on the top of the tower (render/finaleview.ts): what the moon says, the dark after, and nothing else on screen. */
+#moonveil { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 10; transition: opacity 0.12s; }
+#moonsays { position: fixed; left: 50%; bottom: 17%; transform: translateX(-50%); z-index: 10; max-width: 80vw; text-align: center; font-size: clamp(20px, 2.5vw, 34px); font-style: italic; color: #eadfff; text-shadow: 0 0 14px #7a38c0, 0 2px 4px #000; letter-spacing: 0.04em; opacity: 0; transition: opacity 0.7s; pointer-events: none; }
+#moonsays.on { opacity: 1; }
+#overlay .wincard { display: block; width: min(1000px, 86vw); height: auto; margin: 10px auto; border-radius: 4px; box-shadow: 0 0 30px rgba(160, 80, 255, 0.25); }
+#title .wincard { display: block; width: 100%; height: auto; margin: 0 auto; }
+#title .wincard-box { overflow: visible; max-height: none; }
+#title tr.on td { color: var(--accent); }
+body:has(#overlay:not(.hidden) .wincard-at) :is(#quickbar, #actionbar, #actionlabel, #castbar) { display: none !important; }
+body.finale #stats,
+body.finale #actionbar, body.finale #actionlabel, body.finale #buffs, body.finale #crosshair, body.finale #quickbar, body.finale #minimap, body.finale #place, body.finale #target, body.finale #castbar, body.finale #pickups { display: none !important; }

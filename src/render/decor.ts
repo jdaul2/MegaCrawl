@@ -3,6 +3,7 @@
 // All of it is visual: nothing here collides, blocks sight or is saved. Every choice is made per cell from a hash of its
 // position, so a level always looks the same and digging a wall only changes the scenery around it. Props are instanced
 // (one draw call per kind) and particles are animated entirely in their vertex shaders.
+import { ROOF_X, ROOF_Y, isRoof } from "../dungeon/roof";
 import { ladderUp, stairFacing } from "../dungeon/stairs";
 import { STAIR_COLOURS } from "./stairs";
 import { doorwayAt } from "../dungeon/doors";
@@ -412,12 +413,34 @@ export class LevelDecor {
     const used = new Set<string>();
     const H = WALL_HEIGHT, c = this.pal.rock;
     const light = tint(c, 1.25), dark = tint(c, 0.85);
+    const T = this.terrain, D = 0.09;
+    /** Over a doorway lower than the room, the wall goes on above it up to the ceiling, and so does the cornice. */
+    const header = (ox: number, oy: number, wx: number, wy: number) => this.door(wx, wy) && T.ceiling(wx, wy) < T.ceiling(ox, oy) - 0.05;
+    const runs = (ox: number, oy: number, wx: number, wy: number) => this.wall(wx, wy) || header(ox, oy, wx, wy);
+    /** The cornice along one face, a little longer or shorter at either end, so that it meets the next round a corner
+     *  without a notch (outside) or two tops on one another (inside). Only those along x change: the others run the full tile. */
+    const cornice = (f: Face) => {
+      const a = Math.atan2(-f.dx, -f.dy), rx = Math.round(Math.cos(a)), ry = Math.round(-Math.sin(a));
+      const end = (s: number) => {
+        const ox = f.x + rx * s, oy = f.y + ry * s;
+        if (!f.dy) return 0;
+        if (!this.open(ox, oy)) return this.wall(ox, oy) ? -D : 0;
+        return !runs(ox, oy, ox + f.dx, oy + f.dy) && this.open(ox + f.dx, oy + f.dy) ? D : 0;
+      };
+      const l = end(-1), r = end(1), m = this.strip(f, true);
+      if (l || r) m.multiply(new THREE.Matrix4().makeTranslation((r - l) / 2, 0, 0)).multiply(new THREE.Matrix4().makeScale((TILE + l + r) / TILE, 1, 1));
+      this.block("cornice", () => buildBlock(TILE, 0.14, D, [0, -0.07, D / 2], light), m);
+    };
     for (const f of this.faces) {
       if (this.outlook?.openings.get(this.faceKey(f))?.kind !== "overlook") this.block("plinth", () => buildBlock(TILE, 0.22, 0.07, [0, 0.11, 0.035], dark), this.strip(f));
       const top = this.strip(f, true);
-      this.block("cornice", () => buildBlock(TILE, 0.14, 0.09, [0, -0.07, 0.045], light), top);
+      cornice(f);
       // Battlements where the walls stand against the sky.
       if (this.terrain.sky) this.block("merlon", () => buildBlock(TILE * 0.5, 0.55, 0.3, [0, 0.27, -0.1], c), top);
+    }
+    if (!T.sky) for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
+      if (!this.open(x, y)) continue;
+      DIRS.forEach(([dx, dy], dir) => { if (header(x, y, x + dx, y + dy)) cornice({ x, y, dx, dy, dir }); });
     }
     this.addSteps(light);
     // Beams cross rooms and corridors from west to east on every BAY-th row, and from north to south in corridors that run east-west.
@@ -588,6 +611,23 @@ export class LevelDecor {
           this.block("archFoot", () => buildBlock(0.44, 0.3, 0.46, [0, 0.15, 0], tint(post, 0.9)), e);
           this.block(`archBrace${s}`, () => buildBlock(0.2, 1.05, 0.26, [0, 0, 0], tint(post, 0.95)), e.clone().multiply(M(-s * 0.45, top - 0.62, 0)).multiply(new THREE.Matrix4().makeRotationZ(s * 0.85)));
         }
+      }
+    }
+    if (isRoof(this.level)) {
+      // The top of the tower: a railing all round, and the tower's walls going down into the dark below.
+      const gy = this.terrain.ground(ROOF_X + 0.5, ROOF_Y + 0.5), mid = new THREE.Vector3((ROOF_X + 0.5) * TILE, gy, (ROOF_Y + 0.5) * TILE), w = 1.5 * TILE - 0.12;
+      for (const [dx, dy] of DIRS) {
+        const m = frame({ dx, dy }, mid);
+        for (const i of [-1, 0, 1]) railing(m.clone().multiply(M(i * ((w * 2) / 3), 0, -w)), (w * 2) / 3);
+        for (const i of [-1, 1, 3]) newel(m.clone().multiply(M((i * w) / 3, 0, -w)));
+      }
+      const side = TILE * 3, at = new THREE.Matrix4().makeTranslation(mid.x, gy, mid.z), stone = tint(c, 0.75);
+      this.block("towerCap", () => buildBlock(side + 0.7, 0.45, side + 0.7, [0, -0.22, 0], tint(c, 0.9)), at);
+      this.block("towerShaft", () => buildBlock(side + 0.3, 30, side + 0.3, [0, -15.4, 0], stone), at);
+      for (let k = 1; k <= 3; k++) this.block("towerCourse", () => buildBlock(side + 0.6, 0.3, side + 0.6, [0, 0, 0], tint(c, 0.85)), at.clone().multiply(M(0, -k * 8, 0)));
+      for (const [dx, dy] of DIRS) for (let k = 0; k < 3; k++) {
+        const m = frame({ dx, dy }, new THREE.Vector3(mid.x, gy - 4.5 - k * 8, mid.z));
+        this.block("towerSlit", () => buildBlock(0.32, 1.5, 0.12, [0, 0, 0], 0x07070c), m.clone().multiply(M(0, 0, -(side / 2 + 0.16))));
       }
     }
     for (const b of view.beams) {

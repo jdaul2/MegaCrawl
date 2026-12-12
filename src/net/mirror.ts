@@ -1,6 +1,7 @@
 // The browser's copy of a game that runs on a server. The renderer, the HUD and the sounds look at it as they would at a game
 // of your own, but the rules don't run: it is told what happened, and fills the gaps between two messages by carrying on in a
 // straight line. Only your own walking is worked out here first, so that you don't feel the distance to the server.
+import { isRoof } from "../dungeon/roof";
 import { DATA, type MonsterDef } from "../data";
 import { setDoorway } from "../dungeon/doors";
 import { keeperAhead, meansIt } from "../game/keepers";
@@ -49,6 +50,8 @@ export class NetGame extends Game {
   code = "";
   /** You see through the eyes of another player (whom the server knows by this), and can't do anything. */
   watching?: string;
+  /** Struck down by the moon at the end: looking on through the eyes of whoever brought the Orb (render/finaleview.ts). */
+  culled = false;
   /** How many watch you, or whom you watch. */
   watched = 0;
   /** Whom you watch is walking. */
@@ -90,7 +93,7 @@ export class NetGame extends Game {
 
   private can(): boolean {
     const p = this.player;
-    return !this.over && !hasStatus(p, "paralysed") && !hasStatus(p, "time_step");
+    return !this.over && !this.culled && !isRoof(this.level) && !hasStatus(p, "paralysed") && !hasStatus(p, "time_step");
   }
 
   /** Ask for something, but not over and over while waiting for it. */

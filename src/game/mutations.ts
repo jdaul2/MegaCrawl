@@ -112,6 +112,12 @@ function opposed(p: Player, id: string): boolean {
   return !!o && (p.permMutations?.[o] ?? 0) > 0;
 }
 
+/** A mutation that does no harm: a good one, or one that is neither good nor bad. */
+export function harmlessMutation(p: Player): string | undefined {
+  const c = candidates(p, "any").filter(([id]) => !mutDef(id)?.flags.includes("bad"));
+  return c.length ? weighted(c) : undefined;
+}
+
 export function randomMutation(p: Player, kind: "good" | "bad" | "any" | "jiyva"): string | undefined {
   const c = candidates(p, kind);
   return c.length ? weighted(c) : undefined;

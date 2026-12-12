@@ -17,8 +17,8 @@ const check = (ok: boolean, what: string) => { if (!ok) { fails++; console.log("
 // How often they turn up by themselves.
 {
   let floors = 0, rooms = 0;
-  const g = new Game(new Player("Counter", DATA.species.SP_HUMAN, DATA.jobs.JOB_FIGHTER), planDungeon());
-  for (let run = 0; run < 3; run++) for (let d = 1; d <= 12; d++) {
+  // A new game each time round: going back to a floor doesn't make it anew.
+  for (let run = 0; run < 3; run++) for (let d = 1, g = new Game(new Player("Counter", DATA.species.SP_HUMAN, DATA.jobs.JOB_FIGHTER), planDungeon()); d <= 12; d++) {
     g.enterLevel("BRANCH_DUNGEON", d, { kind: "start" });
     floors++;
     rooms += g.level.levers?.size ?? 0;

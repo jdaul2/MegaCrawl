@@ -43,6 +43,7 @@ for (const id of ids) {
   if (!spot) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) l.set(sx + dx, sy + dy, F.FLOOR);
   p.px = sx + 0.5; p.py = sy + 0.5;
   if (id === "SPELL_PASSWALL") { l.set(sx + 1, sy, F.ROCK); l.set(sx + 2, sy, F.ROCK); }
+  if (id === "SPELL_PICK_LOCK") { l.set(sx + 2, sy, F.SEALED_DOOR); (l.locks ??= new Map()).set(l.idx(sx + 2, sy), { kind: "vault" }); }
   // Situational spells get what they need: a wall nearby, an item to fetch, a construct to temper.
   if (id === "SPELL_SPIKE_LAUNCHER") l.set(sx - 1, sy, F.ROCK);
   if (id === "SPELL_LRD") for (let x = sx - 4; x <= sx + 4; x++) l.set(x, sy - 5, F.STONE);

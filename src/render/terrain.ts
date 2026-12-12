@@ -3,6 +3,7 @@
 // The game itself is flat. This only decides how high things are drawn, so slopes stay gentle enough that nothing you
 // could see on the flat map is hidden behind a rise. Floor heights are stored at cell corners and interpolated, so the
 // ground has no gaps. They are worked out from the level's original layout and kept, so digging doesn't move the world.
+import { ROOF_X, ROOF_Y, isRoof, onRoof, roofAir } from "../dungeon/roof";
 import { ladderUp, stairFacing } from "../dungeon/stairs";
 import { stepHeight } from "./stairs";
 import { GXM, GYM, TILE, WALL_HEIGHT } from "../constants";
@@ -60,6 +61,11 @@ export class Terrain {
     for (const b of level.balconies ?? []) for (let row = 1; row <= AIR_OUT; row++) for (let i = -AIR_SIDE; i <= AIR_SIDE; i++) {
       const [x, y] = balconyCell(b, row, i), side = Math.abs(i) > 1;
       if (level.inBounds(x, y)) this.out[y * GXM + x] = row === 1 ? (side ? Out.FACADE : Out.ARCH) : row === 2 && !side ? Out.DECK : Out.AIR;
+    }
+    // The top of the tower at the end: its nine cells are a ledge, and all round it is air.
+    if (isRoof(level)) for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
+      if (onRoof(x, y)) this.out[y * GXM + x] = Out.DECK;
+      else if (roofAir(x, y)) this.out[y * GXM + x] = Out.AIR;
     }
     const region = this.findRooms();
     this.raiseFloor(region, seed);
@@ -249,6 +255,10 @@ export class Terrain {
       const up = r < 0 ? 0 : roomTop[r] + (coffer[r] && dist[i] >= 3 ? 0.9 : 0);
       this.topCell[i] = (rolls ? 0.8 : Math.round(base / 0.3) * 0.3) + WALL_HEIGHT + up;
       if (this.topCell[i] < base + WALL_HEIGHT - 0.1) this.topCell[i] = base + WALL_HEIGHT;
+    }
+    if (isRoof(l)) {
+      const deck = this.ground(ROOF_X + 0.5, ROOF_Y + 0.5);
+      for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) if (this.out[y * GXM + x] === Out.AIR) this.topCell[y * GXM + x] = deck + AIR_UP;
     }
     // A balcony's archway has one lintel, and the air around the ledge one height.
     for (const b of l.balconies ?? []) {

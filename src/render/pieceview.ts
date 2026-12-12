@@ -12,89 +12,23 @@ import type { Item } from "../game/items";
 import { decorMaterial } from "./decor";
 import { itemMesh } from "./itemmodels";
 import { buildProp } from "./props";
+import { SEEN, type Build, OLD_BONE, type PieceCtx, STONE, DARK, WOOD, IRON, BRASS, BONE, CLOTH, DARK_BONE, HOLLOW, RUST, LEATHER, RAG, UP, V, along, arrow, ball, box, cyl, drawing, geo, glow, glowMat, longBone, mat, mesh, rag, torus, tube } from "./piecekit";
+export type { PieceCtx } from "./piecekit";
+import { MODELS as MECHANISMS } from "./pieces/mechanisms";
+import { MODELS as FIGURES } from "./pieces/figures";
+import { MODELS as SCENES } from "./pieces/scenes";
+
+export { SEEN } from "./piecekit";
 
 export interface PieceView {
   group: THREE.Group;
   update(time: number, dt: number): void;
 }
 
-export interface PieceCtx {
-  level: Level;
-  gy(x: number, y: number): number;
-  /** The lowest ceiling over a cell, from the same zero as `gy`. */
-  ceiling(x: number, y: number): number;
-  track<T extends { dispose(): void }>(t: T): T;
-}
 
-// ------------------------------------------------------------------ shared stuff
-
-const mats = new Map<string, THREE.Material>();
-function mat(colour: number, o: { emissive?: number; metal?: boolean; side?: THREE.Side } = {}): THREE.MeshStandardMaterial {
-  const k = `${colour}:${o.emissive ?? 0}:${o.metal ? 1 : 0}:${o.side ?? 0}`;
-  let m = mats.get(k) as THREE.MeshStandardMaterial | undefined;
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: colour, roughness: o.metal ? 0.45 : 0.9, metalness: o.metal ? 0.6 : 0, flatShading: true, emissive: o.emissive ?? 0, side: o.side ?? THREE.FrontSide });
-    mats.set(k, m);
-  }
-  return m;
-}
-function glowMat(colour: number, opacity = 0.8): THREE.MeshBasicMaterial {
-  const k = `g${colour}:${opacity}`;
-  let m = mats.get(k) as THREE.MeshBasicMaterial | undefined;
-  if (!m) { m = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }); mats.set(k, m); }
-  return m;
-}
-let haloTex: THREE.Texture | undefined;
-function halo(): THREE.Texture {
-  if (haloTex) return haloTex;
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const x = c.getContext("2d")!, gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.35, "rgba(255,255,255,0.45)"); gr.addColorStop(1, "rgba(255,255,255,0)");
-  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
-  return (haloTex = new THREE.CanvasTexture(c));
-}
-function glow(colour: number, size: number, opacity = 0.7): THREE.Sprite {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo(), color: colour, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
-  s.scale.set(size, size, 1);
-  return s;
-}
-
-const geos = new Map<string, THREE.BufferGeometry>();
-function geo(k: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  let g = geos.get(k);
-  if (!g) { g = make(); geos.set(k, g); }
-  return g;
-}
-const box = (w: number, h: number, d: number) => geo(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
-const cyl = (r1: number, r2: number, h: number, n = 8) => geo(`c${r1},${r2},${h},${n}`, () => new THREE.CylinderGeometry(r1, r2, h, n));
-const ball = (r: number, n = 8) => geo(`s${r},${n}`, () => new THREE.SphereGeometry(r, n, Math.max(4, n / 2)));
-const torus = (r: number, t: number, arc = Math.PI * 2) => geo(`t${r},${t},${arc}`, () => new THREE.TorusGeometry(r, t, 5, 12, arc));
-
-function mesh(g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): THREE.Mesh {
-  const o = new THREE.Mesh(g, m);
-  o.position.set(x, y, z);
-  o.rotation.set(rx, ry, rz);
-  return o;
-}
-
-/** A plane with a drawing on it, its own texture. */
-function drawing(ctx: PieceCtx, w: number, h: number, px: number, draw: (c: CanvasRenderingContext2D, W: number, H: number) => void, opts: { glow?: boolean; opacity?: number } = {}): THREE.Mesh {
-  const c = document.createElement("canvas");
-  c.width = px;
-  c.height = Math.round((px * h) / w);
-  draw(c.getContext("2d")!, c.width, c.height);
-  const tex = ctx.track(new THREE.CanvasTexture(c));
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const m = ctx.track(new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: opts.opacity ?? 1, depthWrite: false, blending: opts.glow ? THREE.AdditiveBlending : THREE.NormalBlending, polygonOffset: true, polygonOffsetFactor: -2 }));
-  return new THREE.Mesh(ctx.track(new THREE.PlaneGeometry(w, h)), m);
-}
-
-const STONE = 0x8c867c, DARK = 0x3a342e, WOOD = 0x6b4a2e, IRON = 0x5c5b62, BRASS = 0xb08a48, BONE = 0xe6dcc4, CLOTH = 0x6a5a3a;
 
 // ------------------------------------------------------------------ the models
 
-type Build = (pc: Piece, ctx: PieceCtx, g: THREE.Group) => ((time: number, dt: number) => void) | void;
 
 /** A simple robed figure, about the height of a person; `arms`: how they are held. */
 function figure(colour: number, arms: "point" | "speak" | "fear"): THREE.Group {
@@ -113,29 +47,221 @@ function bellShape(r: number): THREE.BufferGeometry {
   return geo(`bell${r}`, () => new THREE.LatheGeometry([[0, -r * 0.05], [r * 1.05, 0], [r, r * 0.15], [r * 0.72, r * 0.6], [r * 0.6, r * 1.1], [r * 0.45, r * 1.3], [0, r * 1.35]].map(([a, b]) => new THREE.Vector2(a, b)), 10));
 }
 
-function skeleton(pose: string): THREE.Group {
-  const s = new THREE.Group(), b = mat(BONE);
-  const lim = (x: number, y: number, z: number, len: number, rx = 0, rz = 0) => s.add(mesh(cyl(0.045, 0.04, len, 5), b, x, y, z, rx, 0, rz));
-  if (pose === "sit") {
-    s.add(mesh(ball(0.16, 7), b, 0, 1.0, -0.1));
-    for (let i = 0; i < 4; i++) s.add(mesh(torus(0.16 - i * 0.015, 0.02, Math.PI), b, 0, 0.75 - i * 0.09, -0.05, 0, 0, 0));
-    lim(0, 0.6, -0.05, 0.5);
-    lim(0.12, 0.15, 0.3, 0.6, Math.PI / 2); lim(-0.12, 0.15, 0.3, 0.6, Math.PI / 2);
-    lim(0.25, 0.55, 0.15, 0.5, 0.8, 0.3); lim(-0.25, 0.55, 0.15, 0.5, 0.8, -0.3);
-    return s;
+/** A skull, facing +z, about r across: the jaw hanging `open`. */
+function skull(r: number, open: number, m: THREE.Material, dark: THREE.Material): THREE.Group {
+  const s = new THREE.Group(), teeth = mat(0xe8dcbc);
+  const cran = mesh(ball(r, 9), m, 0, 0, -r * 0.12);
+  cran.scale.set(0.92, 0.95, 1.12);
+  s.add(cran);
+  // Brow and cheekbones, the face below them, and the hollows.
+  s.add(mesh(box(r * 1.55, r * 0.28, r * 0.5), m, 0, -r * 0.12, r * 0.62));
+  s.add(mesh(box(r * 1.25, r * 0.55, r * 0.55), m, 0, -r * 0.5, r * 0.55));
+  for (const x of [-1, 1]) {
+    s.add(mesh(ball(r * 0.3, 6), dark, x * r * 0.36, -r * 0.3, r * 0.78));
+    s.add(mesh(box(r * 0.3, r * 0.2, r * 0.6), m, x * r * 0.62, -r * 0.5, r * 0.4, 0, x * 0.35, 0));
   }
-  s.add(mesh(ball(0.16, 7), b, 0, 1.85, 0));
-  for (let i = 0; i < 4; i++) s.add(mesh(torus(0.17 - i * 0.015, 0.022, Math.PI), b, 0, 1.55 - i * 0.1, 0));
-  lim(0, 1.3, 0, 0.7);
-  lim(0.12, 0.45, 0, 0.9); lim(-0.12, 0.45, 0, 0.9);
-  lim(-0.3, 1.45, 0, 0.6, 0, 0.4);
-  lim(0.3, 1.9, 0.1, 0.6, -0.3, -0.2);
-  const sword = new THREE.Group();
-  sword.add(mesh(box(0.06, 1.1, 0.02), mat(0xc8c8d0, { metal: true }), 0, 0.55, 0), mesh(box(0.3, 0.05, 0.05), mat(BRASS, { metal: true }), 0, 0, 0));
-  sword.position.set(0.42, 2.15, 0.15);
-  sword.rotation.z = -0.25;
-  s.add(sword);
+  const nose = mesh(geo("nose", () => new THREE.ConeGeometry(0.5, 1, 3)), dark, 0, -r * 0.55, r * 0.84, Math.PI, 0, 0);
+  nose.scale.set(r * 0.22, r * 0.3, r * 0.1);
+  s.add(nose);
+  // Upper teeth, and the jaw with its own.
+  for (let i = 0; i < 6; i++) s.add(mesh(box(r * 0.13, r * 0.2, r * 0.12), teeth, (i - 2.5) * r * 0.16, -r * 0.84, r * 0.74 - Math.abs(i - 2.5) * r * 0.05));
+  const jaw = new THREE.Group();
+  jaw.add(mesh(box(r * 1.05, r * 0.22, r * 0.75), m, 0, -r * 0.12, r * 0.38));
+  for (const x of [-1, 1]) jaw.add(mesh(box(r * 0.18, r * 0.55, r * 0.25), m, x * r * 0.5, r * 0.12, 0.02));
+  for (let i = 0; i < 6; i++) jaw.add(mesh(box(r * 0.13, r * 0.18, r * 0.12), teeth, (i - 2.5) * r * 0.15, r * 0.02, r * 0.7 - Math.abs(i - 2.5) * r * 0.05));
+  jaw.position.set(0, -r * 0.82, r * 0.05);
+  jaw.rotation.x = open;
+  s.add(jaw);
   return s;
+}
+
+/** Spine, ribcage, shoulders and hips, from the pelvis `hip` up to the neck `neck`. */
+function trunk(g: THREE.Group, hip: THREE.Vector3, neck: THREE.Vector3, m: THREE.Material, d: THREE.Material): void {
+  // The spine bows back a little: a knuckle of bone for each vertebra.
+  const back = hip.clone().lerp(neck, 0.5).add(V(0, 0, -0.07)), curve = new THREE.QuadraticBezierCurve3(hip, back, neck);
+  for (let i = 0; i <= 12; i++) { const p = curve.getPoint(i / 12); g.add(mesh(box(0.07, 0.035, 0.06), i % 2 ? d : m, p.x, p.y, p.z - 0.02)); }
+  // Ribs: pairs from the spine round to the breastbone, sloping down to the front, widest in the middle.
+  const top = curve.getPoint(0.84), low = curve.getPoint(0.44), fwd = 0.17;
+  for (let i = 0; i < 6; i++) {
+    const k = i / 5, at = top.clone().lerp(low, k), w = 0.12 + 0.07 * Math.sin(Math.PI * (0.25 + k * 0.6)), drop = 0.05 + k * 0.04;
+    for (const x of [-1, 1]) g.add(tube([V(at.x + x * 0.03, at.y, at.z - 0.03), V(at.x + x * w, at.y - drop * 0.3, at.z + fwd * 0.2), V(at.x + x * w * 0.92, at.y - drop * 0.8, at.z + fwd * 0.75), V(at.x + x * 0.04, at.y - drop * 1.25, at.z + fwd)], 0.014, m, 7));
+  }
+  const s0 = top.clone().add(V(0, -0.02, fwd + 0.01)), s1 = low.clone().add(V(0, -0.08, fwd + 0.01));
+  g.add(along(mesh(box(0.05, s0.distanceTo(s1), 0.025), m), s0, s1));
+  // Collarbones and shoulder blades.
+  const sh = curve.getPoint(0.92);
+  for (const x of [-1, 1]) {
+    g.add(tube([V(sh.x, sh.y, sh.z + 0.1), V(sh.x + x * 0.1, sh.y + 0.01, sh.z + 0.08), V(sh.x + x * 0.2, sh.y, sh.z + 0.01)], 0.014, m, 4));
+    g.add(mesh(box(0.11, 0.15, 0.025), m, sh.x + x * 0.11, sh.y - 0.08, sh.z - 0.08, 0.15, x * -0.35, 0));
+  }
+  // The pelvis: two wings of bone and the bowl between them.
+  for (const x of [-1, 1]) { const w = mesh(ball(0.09, 6), m, hip.x + x * 0.09, hip.y + 0.04, hip.z, 0, x * 0.5, 0); w.scale.set(1, 1.1, 0.45); g.add(w); }
+  g.add(mesh(torus(0.085, 0.022, Math.PI), m, hip.x, hip.y - 0.02, hip.z + 0.02, Math.PI, 0, 0));
+}
+
+/** Where a skeleton's joints are, for one pose: each limb from its root to the hand or foot. */
+interface Joints { hip: THREE.Vector3; neck: THREE.Vector3; head: THREE.Vector3; nod: number; legs: THREE.Vector3[][]; arms: THREE.Vector3[][] }
+
+const STANDING: Joints = {
+  hip: V(0, 0.98, -0.02), neck: V(0, 1.6, 0.08), head: V(0, 1.78, 0.12), nod: 0.12,
+  // The right leg forward and bent, the left braced behind.
+  legs: [[V(0.11, 0.95, 0), V(0.17, 0.54, 0.2), V(0.19, 0.11, 0.22)], [V(-0.11, 0.95, 0), V(-0.15, 0.53, -0.15), V(-0.2, 0.11, -0.4)]],
+  // The sword arm up and back, the shield arm across the front.
+  arms: [[V(0.21, 1.55, 0.03), V(0.38, 1.8, -0.04), V(0.33, 2.06, 0.1)], [V(-0.21, 1.55, 0.03), V(-0.37, 1.27, 0.08), V(-0.33, 1.17, 0.32)]],
+};
+const SITTING: Joints = {
+  hip: V(0, 0.28, -0.1), neck: V(0, 0.86, -0.02), head: V(0, 1.03, 0.02), nod: 0.35,
+  legs: [[V(0.11, 0.25, -0.08), V(0.15, 0.52, 0.32), V(0.16, 0.08, 0.55)], [V(-0.11, 0.25, -0.08), V(-0.22, 0.2, 0.36), V(-0.25, 0.08, 0.78)]],
+  // One hand in the lap; the other raised, as if to wave.
+  arms: [[V(0.19, 0.8, -0.03), V(0.36, 0.95, 0.06), V(0.4, 1.25, 0.14)], [V(-0.19, 0.8, -0.03), V(-0.24, 0.52, 0.06), V(-0.1, 0.4, 0.26)]],
+};
+
+/** Bones by the joints, with hands, and a skull. */
+function bones(j: Joints, m: THREE.Material, d: THREE.Material, hollow: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  trunk(g, j.hip, j.neck, m, d);
+  for (const [a, b, c] of j.legs) {
+    longBone(g, a, b, 0.032, m);
+    longBone(g, b, c, 0.026, m);
+    g.add(mesh(ball(0.04, 5), d, b.x, b.y + 0.01, b.z + 0.035));
+  }
+  for (const [a, b, c] of j.arms) {
+    longBone(g, a, b, 0.024, m);
+    longBone(g, b, c, 0.02, m, false);
+    // A hand: fingers on from the wrist, curled round whatever it holds, or nothing.
+    const h = c.clone().sub(b).normalize();
+    for (let i = 0; i < 4; i++) g.add(along(mesh(cyl(0.011, 0.009, 0.08, 4), m), c.clone().add(V((i - 1.5) * 0.022, 0, 0)), c.clone().addScaledVector(h, 0.08).add(V((i - 1.5) * 0.024, 0, 0.01))));
+  }
+  longBone(g, j.neck, j.head.clone().add(V(0, -0.1, -0.03)), 0.022, d, false);
+  const sk = skull(0.13, 0.5, m, hollow);
+  sk.position.copy(j.head);
+  sk.rotation.x = j.nod;
+  g.add(sk);
+  return g;
+}
+
+/** The last stand's fighter: in rotted boots and a torn tabard, notched sword raised, broken shield up, arrows in it. */
+function lastStand(g: THREE.Group): void {
+  const m = mat(OLD_BONE), d = mat(DARK_BONE), hollow = mat(HOLLOW), j = STANDING;
+  g.add(bones(j, m, d, hollow));
+  const leather = mat(LEATHER), rust = mat(RUST, { metal: true }), steel = mat(0x9a9aa2, { metal: true }), brass = mat(BRASS, { metal: true });
+  const cloth = mat(RAG, { side: THREE.DoubleSide }), red = mat(0x5e2a22, { side: THREE.DoubleSide });
+  // Boots, split and dried, round the shins and feet.
+  for (const [, knee, foot] of j.legs) {
+    const top = knee.clone().lerp(foot, 0.45);
+    g.add(along(mesh(cyl(0.065, 0.055, top.distanceTo(foot), 6), leather), top, foot));
+    g.add(mesh(box(0.12, 0.09, 0.26), leather, foot.x, 0.05, foot.z + 0.07, 0, foot.x * 0.4, 0));
+  }
+  // A belt and its pouch; a tabard torn to strips, front and back; the rag of a cloak from the shoulders.
+  g.add(mesh(torus(0.15, 0.025), leather, j.hip.x, j.hip.y + 0.08, j.hip.z, Math.PI / 2 - 0.08, 0, 0));
+  g.add(mesh(box(0.1, 0.1, 0.05), leather, j.hip.x + 0.14, j.hip.y + 0.02, j.hip.z + 0.1, 0, 0.6, 0));
+  const front = rag(0.24, 0.42, 1, red);
+  front.position.set(0, j.hip.y + 0.08, 0.15);
+  front.rotation.x = -0.25;
+  const rear = rag(0.28, 0.5, 2, red);
+  rear.position.set(0, j.hip.y + 0.08, -0.13);
+  rear.rotation.set(0.15, Math.PI, 0);
+  g.add(front, rear);
+  for (const x of [-1, 1]) {
+    const cloak = rag(0.2, 0.85 - x * 0.12, 3 + x, cloth);
+    cloak.position.set(x * 0.11, j.neck.y - 0.04, -0.13);
+    cloak.rotation.set(0.24, Math.PI, x * 0.06);
+    g.add(cloak);
+  }
+  // A rusted iron cap, knocked askew, and a shoulder plate on the shield side.
+  const helm = new THREE.Group();
+  helm.add(mesh(geo("helm", () => new THREE.SphereGeometry(0.15, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2)), rust, 0, 0.02, -0.02));
+  helm.add(mesh(torus(0.15, 0.018), rust, 0, 0.02, -0.02, Math.PI / 2, 0, 0));
+  helm.position.copy(j.head).add(V(0.01, 0.02, 0));
+  helm.rotation.set(j.nod - 0.1, 0.1, -0.18);
+  g.add(helm);
+  const sh = j.arms[1][0], pauldron = mesh(geo("paul", () => new THREE.SphereGeometry(0.1, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2)), rust, sh.x - 0.02, sh.y + 0.01, sh.z, 0, 0, 0.45);
+  pauldron.scale.set(1, 0.8, 1.15);
+  g.add(pauldron);
+  // The sword, notched, held up and back over the head.
+  const [, elbow, wrist] = j.arms[0], sword = new THREE.Group(), blade = new THREE.Shape();
+  for (const [x, y] of [[0.035, 0], [0.035, 0.42], [0.022, 0.46], [0.035, 0.5], [0.03, 0.82], [0, 0.95], [-0.03, 0.82], [-0.035, 0.3], [-0.024, 0.27], [-0.035, 0.24], [-0.035, 0]]) blade.lineTo(x, y);
+  sword.add(new THREE.Mesh(geo("blade", () => new THREE.ExtrudeGeometry(blade, { depth: 0.012, bevelEnabled: false }).translate(0, 0.06, -0.006)), steel));
+  sword.add(mesh(box(0.26, 0.035, 0.05), brass, 0, 0.05, 0), mesh(cyl(0.018, 0.018, 0.16, 5), leather, 0, -0.04, 0), mesh(ball(0.032, 5), brass, 0, -0.13, 0));
+  const up = V(-0.3, 0.82, -0.48).normalize(), grip = wrist.clone().addScaledVector(wrist.clone().sub(elbow).normalize(), 0.05);
+  sword.position.copy(grip).addScaledVector(up, 0.04);
+  sword.quaternion.setFromUnitVectors(UP, up);
+  // The bones of the hand closed round the grip.
+  const fist = mesh(ball(0.045, 6), m, grip.x, grip.y, grip.z);
+  fist.scale.set(1, 1.3, 1);
+  fist.quaternion.copy(sword.quaternion);
+  g.add(sword, fist);
+  // The shield on the other arm: a painted round of planks with a piece broken out of it, two arrows in it.
+  const hand = j.arms[1][2], shield = new THREE.Group(), start = 0.5, arc = Math.PI * 1.62;
+  shield.add(mesh(geo("shieldface", () => new THREE.CylinderGeometry(0.33, 0.33, 0.035, 12, 1, false, start, arc)), mat(0x6a3a26), 0, 0, 0, Math.PI / 2, 0, 0));
+  shield.add(mesh(geo("shieldrim", () => new THREE.TorusGeometry(0.33, 0.016, 4, 12, arc)), rust, 0, 0, 0, 0, 0, start - Math.PI / 2));
+  shield.add(mesh(ball(0.07, 6), rust, 0, 0, 0.03));
+  for (let i = -2; i <= 2; i++) shield.add(mesh(box(0.008, 0.6, 0.01), mat(0x3a2418), i * 0.11, 0, 0.02));
+  shield.add(arrow(V(0.12, 0.14, 0.02), V(-0.2, -0.3, -1), 0.38), arrow(V(-0.15, -0.1, 0.02), V(0.3, -0.1, -1), 0.3));
+  shield.position.copy(hand).add(V(-0.02, 0, 0.06));
+  shield.rotation.set(-0.1, -0.55, 0.2);
+  g.add(shield);
+  // One more in the ribs.
+  g.add(arrow(V(0.06, 1.33, 0.14), V(-0.15, -0.35, -1), 0.42));
+  // Old blood, dried into the floor, and spent arrows round about.
+  const stain = mesh(cyl(0.7, 0.7, 0.01, 10), mat(0x2a1410), 0.1, 0.006, 0.15);
+  stain.scale.set(1, 1, 0.7);
+  g.add(stain);
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.3 + 0.4, r = 0.6 + (i % 3) * 0.35, x = Math.cos(a) * r, z = Math.sin(a) * r + 0.6;
+    if (i % 2) g.add(arrow(V(x, 0.02, z), V(Math.cos(a + 1), -0.6, Math.sin(a + 1)), 0.32));
+    else g.add(mesh(cyl(0.011, 0.011, 0.3, 4), mat(0x5a4632), x, 0.012, z, Math.PI / 2, 0, a));
+  }
+}
+
+function skeleton(pose: string): THREE.Group {
+  const s = new THREE.Group();
+  if (pose === "sit") s.add(bones(SITTING, mat(OLD_BONE), mat(DARK_BONE), mat(HOLLOW)));
+  else lastStand(s);
+  return s;
+}
+
+/** A beast that died in the fight, long since dried out: on its side, the hide rotted off its ribs. `c` says which. */
+function carcass(c: number): THREE.Group {
+  const g = new THREE.Group(), kind = c % 4;
+  const hide = mat([0x4a3a2a, 0x48523a, 0x5a4a3e, 0x3e2e26][kind]), m = mat(OLD_BONE), dark = mat(HOLLOW), ivory = mat(0xeee2c4);
+  const len = [1.1, 1.0, 0.75, 1.15][kind], fat = [0.3, 0.24, 0.27, 0.38][kind];
+  const body = mesh(ball(1, 8), hide, 0, fat * 0.75, 0);
+  body.scale.set(fat * 1.1, fat * 0.8, len * 0.55);
+  g.add(body);
+  // Ribs across the flank that is uppermost, where the hide has rotted through.
+  for (let i = 0; i < 6; i++) g.add(mesh(torus(fat * 0.95, 0.02, Math.PI), m, 0, fat * 0.72, -len * 0.2 + i * len * 0.09, 0, 0, 0.2));
+  // The head: a skull with its jaw open, and what it bit with.
+  const head = new THREE.Group(), snout = [0.32, 0.36, 0.2, 0.3][kind];
+  const cran = mesh(ball(0.13, 7), m);
+  cran.scale.set(1, kind === 1 ? 0.6 : 0.85, 1.1);
+  head.add(cran);
+  head.add(mesh(geo(`snout${kind}`, () => new THREE.ConeGeometry(0.08, snout, 6).rotateX(Math.PI / 2)), m, 0, -0.02, snout / 2 + 0.06));
+  head.add(mesh(geo(`jaw${kind}`, () => new THREE.ConeGeometry(0.06, snout, 5).rotateX(Math.PI / 2)), m, 0, -0.08, snout / 2 + 0.04, 0.45, 0, 0));
+  for (const x of [-1, 1]) {
+    head.add(mesh(ball(0.035, 5), dark, x * 0.07, 0.03, 0.08));
+    if (kind !== 2) head.add(mesh(geo("fang", () => new THREE.ConeGeometry(0.014, 0.07, 4)), ivory, x * 0.035, -0.07, snout * 0.75 + 0.06, Math.PI, 0, 0));
+    if (kind === 0) head.add(mesh(geo("ear", () => new THREE.ConeGeometry(0.04, 0.12, 3)), hide, x * 0.07, 0.11, -0.03, -0.3, 0, x * -0.3));
+    if (kind === 3) head.add(mesh(torus(0.08, 0.016, Math.PI * 0.8), ivory, x * 0.08, -0.04, snout * 0.6, 0, Math.PI / 2, x > 0 ? 0 : Math.PI));
+  }
+  if (kind === 2) head.add(mesh(box(0.04, 0.06, 0.02), mat(0xd8b060), 0, -0.06, snout + 0.06));
+  head.position.set(0, fat * 0.6, len * 0.55 + 0.08);
+  head.rotation.set(0.2, 0, 0.9);
+  g.add(head);
+  // Legs stiff and out to one side, as they fell.
+  for (const [z, fr] of [[len * 0.32, 1], [len * 0.24, -1], [-len * 0.3, 1], [-len * 0.38, -1]] as const) {
+    const a = V(fat * 0.4, fat * 0.35, z), knee = V(fat + 0.18, 0.1, z + fr * 0.12), foot = V(fat + 0.42, 0.06, z + fr * 0.02);
+    longBone(g, a, knee, kind === 2 ? 0.016 : 0.025, hide, false);
+    longBone(g, knee, foot, kind === 2 ? 0.012 : 0.018, m, false);
+    for (let k = -1; k <= 1; k++) g.add(along(mesh(geo("claw", () => new THREE.ConeGeometry(0.008, 0.05, 3)), dark), foot, foot.clone().add(V(0.05, -0.02, k * 0.02))));
+  }
+  // The tail.
+  const tl = [0.5, 0.9, 0.7, 0.2][kind], tz = -len * 0.55;
+  g.add(tube([V(0, fat * 0.6, tz), V(0.15, 0.06, tz - tl * 0.4), V(-0.05, 0.03, tz - tl * 0.8), V(0.12, 0.03, tz - tl)], [0.05, 0.05, 0.015, 0.03][kind], kind === 2 ? mat(0x9a7a6a) : hide, 8));
+  const stain = mesh(cyl(0.6, 0.6, 0.008, 9), mat(0x24140e), 0.1, 0.005, 0);
+  stain.scale.set(1, 1, 1.4);
+  g.add(stain);
+  return g;
 }
 
 /** The scenery's own pile of bones (props.ts), moved from against a wall to the middle of the cell. */
@@ -373,19 +499,29 @@ const BUILD: Partial<Record<Piece["kind"], Build>> = {
   // ------------------------------------------------ scenes
   skeleton(pc, ctx, g) { g.add(skeleton(String(pc.s.pose))); },
   corpse(pc, ctx, g) {
-    const c = [0x4a3a2a, 0x3e4a2c, 0x5a4030, 0x403838][Number(pc.s.c) % 4];
-    const b = mesh(ball(0.5, 7), mat(c), 0, 0.2, 0);
-    b.scale.set(0.7, 0.35, 1.3);
-    g.add(b, mesh(ball(0.22, 6), mat(c), 0, 0.2, 0.7));
-    for (let i = 0; i < 3; i++) g.add(mesh(torus(0.22, 0.025, Math.PI), mat(BONE), 0, 0.3, -0.2 + i * 0.2, 0, Math.PI / 2, 0));
+    g.add(carcass(Number(pc.s.c)));
     g.rotation.y = Number(pc.s.r) * 0.8;
   },
   lamp(pc, ctx, g) {
-    g.add(mesh(box(0.26, 0.36, 0.26), glowMat(0xffd070, 0.9), 0, 0.2, 0), mesh(geo("lroof", () => new THREE.ConeGeometry(0.28, 0.22, 4)), mat(IRON, { metal: true }), 0, 0.48, 0, 0, Math.PI / 4));
-    const h = glow(0xffb050, 2.2, 0.6);
-    h.position.y = 0.3;
+    // An iron lantern: a base, four posts, panes of smoky glass, a roof and a ring to carry it by; a flame inside.
+    const iron = mat(0x34302c, { metal: true }), l = new THREE.Group();
+    l.add(mesh(box(0.28, 0.04, 0.28), iron, 0, 0.02, 0), mesh(box(0.24, 0.03, 0.24), iron, 0, 0.36, 0));
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) l.add(mesh(box(0.025, 0.34, 0.025), iron, x * 0.12, 0.19, z * 0.12));
+    for (let i = 0; i < 4; i++) l.add(mesh(geo("pane", () => new THREE.PlaneGeometry(0.22, 0.3)), glowMat(0xffc060, 0.35), Math.sin((i * Math.PI) / 2) * 0.115, 0.19, Math.cos((i * Math.PI) / 2) * 0.115, 0, (i * Math.PI) / 2, 0));
+    l.add(mesh(geo("lroof", () => new THREE.ConeGeometry(0.2, 0.16, 4)), iron, 0, 0.45, 0, 0, Math.PI / 4), mesh(torus(0.06, 0.012), iron, 0, 0.58, 0));
+    l.add(mesh(cyl(0.035, 0.04, 0.06, 6), mat(0xd8d0b8), 0, 0.07, 0));
+    const flame = mesh(geo("flame", () => new THREE.ConeGeometry(0.035, 0.12, 6)), glowMat(0xffd890, 0.95), 0, 0.16, 0);
+    l.add(flame);
+    l.rotation.y = 0.4;
+    g.add(l);
+    const h = glow(0xffb050, 2.4, 0.6);
+    h.position.y = 0.22;
     g.add(h);
-    return (t) => { h.material.opacity = 0.5 + Math.sin(t * 7) * 0.08; };
+    return (t) => {
+      const f = Math.sin(t * 7) * 0.5 + Math.sin(t * 13.3) * 0.3 + Math.sin(t * 23.1) * 0.2;
+      h.material.opacity = 0.52 + f * 0.1;
+      flame.scale.set(1 + f * 0.08, 1 + f * 0.2, 1 + f * 0.08);
+    };
   },
   bedroll(pc, ctx, g) { g.add(mesh(box(0.8, 0.1, 1.7), mat(CLOTH), 0, 0.05, 0), mesh(cyl(0.16, 0.16, 0.8, 7), mat(0x7a6a4a), 0, 0.16, 0.75, 0, 0, Math.PI / 2)); },
   ashes(pc, ctx, g) {
@@ -477,21 +613,7 @@ const BUILD: Partial<Record<Piece["kind"], Build>> = {
     for (const [x, z] of [[-0.7, -0.35], [0.7, -0.35], [-0.7, 0.35], [0.7, 0.35]]) g.add(mesh(box(0.08, 0.8, 0.08), mat(WOOD), x, 0.4, z));
     for (const x of [-0.45, 0, 0.45]) g.add(mesh(cyl(0.14, 0.12, 0.03, 8), mat(0xd8d0c0), x, 0.86, 0));
   },
-  ribs(pc, ctx, g) {
-    const b = mat(BONE);
-    const spine = mesh(cyl(0.12, 0.12, TILE * 2.6, 6), b, 0, 3.0, 0, Math.PI / 2);
-    g.add(spine);
-    for (let i = 0; i < 5; i++) {
-      const r = mesh(torus(1.9 - Math.abs(i - 2) * 0.25, 0.12, Math.PI), b, 0, 3.0 - 1.2, -TILE * 1.1 + i * TILE * 0.55, 0, Math.PI / 2, Math.PI);
-      r.rotation.set(0, Math.PI / 2, Math.PI);
-      r.position.y = 3.0;
-      g.add(r);
-    }
-    const skull = mesh(ball(0.8, 8), b, 0, 2.6, TILE * 1.7);
-    skull.scale.set(1, 0.85, 1.2);
-    g.add(skull);
-    g.rotation.y = Number(pc.s.r) * Math.PI / 2;
-  },
+
   barrier(pc, ctx, g) {
     const sheet = mesh(box(TILE * 0.98, WALL_HEIGHT * 0.98, 0.04), glowMat(0x7fd0ff, 0.3), 0, WALL_HEIGHT / 2, -TILE / 2);
     g.add(sheet);
@@ -552,7 +674,7 @@ const BUILD: Partial<Record<Piece["kind"], Build>> = {
     const hole = mesh(cyl(0.45, 0.35, 0.03, 9), mat(0x0c0a08), 0, 0.015, 0), heap = mesh(ball(0.35, 6), mat(0x5a4632), 0.7, 0, 0);
     heap.scale.y = 0.5;
     g.add(x, hole, heap);
-    return () => { const dug = !!pc.s.dug; x.visible = !dug; hole.visible = heap.visible = dug; };
+    return () => { const dug = !!pc.s.dug; g.visible = SEEN.by(pc); x.visible = !dug; hole.visible = heap.visible = dug; };
   },
   bigbell(pc, ctx, g) {
     const w = mat(WOOD);
@@ -602,10 +724,10 @@ const BUILD: Partial<Record<Piece["kind"], Build>> = {
 };
 
 /** Statues, mirrors and altars stand in a cell of their own: the level's own statue isn't drawn there. */
-export const OWN_STATUE = new Set<Piece["kind"]>(["mirror", "statue", "victim", "altarstone"]);
+export const OWN_STATUE = new Set<Piece["kind"]>(["mirror", "statue", "victim", "altarstone", "runetable"]);
 
 export function buildPiece(pc: Piece, ctx: PieceCtx): PieceView | undefined {
-  const make = BUILD[pc.kind];
+  const make = MECHANISMS[pc.kind] ?? FIGURES[pc.kind] ?? SCENES[pc.kind] ?? BUILD[pc.kind];
   if (!make) return undefined;
   const g = new THREE.Group();
   const update = make(pc, ctx, g) ?? (() => {});

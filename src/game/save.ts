@@ -2,6 +2,7 @@
 // statuses; items shared between lists), so it's encoded with object ids that preserve identity and
 // cycles, restoring class prototypes and pointing at the static DATA tables by path instead of copying them.
 // Saves are gzip-compressed and kept in IndexedDB; as in Crawl, a save is deleted when the game ends.
+import { isRoof } from "../dungeon/roof";
 import { staffShops } from "./keepers";
 import { setDoorway } from "../dungeon/doors";
 import { F } from "../dungeon/feature";
@@ -22,7 +23,7 @@ const VERSION = 1;
 const CLASSES: Record<string, { prototype: object }> = { Player, Monster, Level, IdState };
 const TYPED: Record<string, new (b: ArrayBuffer) => ArrayBufferView> = { Uint8Array, Int8Array, Uint16Array, Int16Array, Int32Array, Uint32Array, Float32Array, Float64Array };
 /** Game fields that hold transient render / closure state and are rebuilt on load. */
-const TRANSIENT = new Set(["hooks", "projectiles", "effects", "ongoing", "casting", "flow", "flowTile", "aimTarget", "paused", "exploreFast", "timeScale", "world", "floor", "known", "sitting", "recall", "lastFight", "invites", "avatarCell", "remote", "reading", "away", "bot"]);
+const TRANSIENT = new Set(["hooks", "projectiles", "effects", "ongoing", "casting", "flow", "flowTile", "aimTarget", "paused", "exploreFast", "timeScale", "world", "floor", "known", "sitting", "recall", "lastFight", "invites", "avatarCell", "remote", "reading", "away", "bot", "lastAt"]);
 
 type Enc = unknown;
 
@@ -249,7 +250,8 @@ async function gunzip(b: Blob, compressed: boolean): Promise<string> {
 let saving: Promise<void> | null = null;
 
 export async function saveGame(g: Game): Promise<void> {
-  if (g.over) return;
+  // Nor on the top of the tower: the end is played through in one go.
+  if (g.over || isRoof(g.level)) return;
   if (saving) await saving;
   saving = (async () => {
     const f = serializeGame(g);

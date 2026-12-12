@@ -8,9 +8,14 @@ import type { CharInfo, Mode, NewChar, RoomInfo, ScoreRow, WatchInfo } from "../
 import { MODE_NAMES, PERIODS, PERIOD_NAMES, type Period, type Public, RANKED, type Ranked, isPublic, isRanked } from "../game/world";
 import { CharPicker, esc } from "./charpick";
 import { graveOpen, graveyardHtml, speak, stones } from "./graves";
-import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl } from "./options";
+import { mountCard, saveCard, victories, victoriesHtml } from "./victory";
+import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl, setOption } from "./options";
 import { BUILD } from "../version";
 import notice from "../../NOTICE?raw";
+import { SOUND } from "../audio/sound";
+
+/** What makes a sound when the mouse comes onto it or presses it. */
+const PRESSABLE = "button, a, select, input[type=checkbox], label:has(input[type=checkbox]), .opt, [data-go], [data-board], [data-period], [data-watch], [data-play], [data-enter], [data-del], .spoiler";
 
 export interface ContinueOption { summary: SaveSummary; onContinue: () => void }
 export interface TitleHost {
@@ -19,7 +24,7 @@ export interface TitleHost {
   cont?: ContinueOption;
 }
 
-type Screen = "main" | "solo" | "coop" | "lobby" | Public | "new" | "scores" | "spectate" | "options" | "help" | "changes" | "credits" | "terms" | "graves";
+type Screen = "main" | "solo" | "coop" | "lobby" | Public | "new" | "scores" | "spectate" | "options" | "help" | "changes" | "credits" | "terms" | "graves" | "victories";
 
 const TOKEN = "megacrawl-token", BACK = "megacrawl-back";
 /** Where to go after the page has been loaded again. */
@@ -47,6 +52,8 @@ const label = (icon: string, html: string) => `<img src="${picture(`menu/${icon}
 export class Title {
   private root = document.getElementById("title")!;
   private screen: Screen = "main";
+  /** Which win is shown on the victories screen. */
+  private winOpen = 0;
   private hardcore = false;
   private picker = new CharPicker();
   private conn?: Connection;
@@ -69,6 +76,7 @@ export class Title {
 
   constructor(private host: TitleHost) {
     this.picker.onChange = () => this.render();
+    this.menuSounds();
     let to = "";
     try { to = sessionStorage.getItem(BACK) ?? ""; sessionStorage.removeItem(BACK); } catch { /* none */ }
     const [where, arg] = to.split(":");
@@ -80,6 +88,26 @@ export class Title {
     else if (isPublic(where)) this.openPublic(where);
     this.render();
     setInterval(() => { if (this.screen === "spectate" && !this.waiting && this.root.style.display !== "none" && !document.hidden && this.conn?.connected) this.conn.send({ m: "players" }); }, LIST_MS);
+  }
+
+  /** A faint tick when the mouse comes onto something to press, and a click when it is pressed. Sound can only begin
+   *  after a first click or key, so a tick before that is lost. */
+  private menuSounds(): void {
+    const R = this.root, hot = (t: EventTarget | null) => t instanceof Element ? t.closest<HTMLElement>(PRESSABLE) : null;
+    const live = (el: HTMLElement | null): el is HTMLElement => !!el && R.contains(el) && !(el as HTMLButtonElement).disabled;
+    R.addEventListener("pointerdown", () => void SOUND.init());
+    R.addEventListener("keydown", () => void SOUND.init());
+    R.addEventListener("mouseover", (e) => {
+      const el = hot(e.target);
+      if (live(el) && hot(e.relatedTarget) !== el && !el.contains(hot(e.relatedTarget))) SOUND.play("ui_hover", { volume: 0.22, rateJitter: 0.04 }, "ui");
+    });
+    let clicked = 0;
+    R.addEventListener("click", (e) => {
+      // A label's click comes again from its box: once is enough.
+      if (!live(hot(e.target)) || e.timeStamp - clicked < 80) return;
+      clicked = e.timeStamp;
+      SOUND.play("ui_click", { volume: 0.5, rateJitter: 0.03 }, "ui");
+    }, true);
   }
 
   private hide(): void { this.root.style.display = "none"; this.root.innerHTML = ""; }
@@ -179,14 +207,20 @@ export class Title {
       <div class="menu two">${button("normal", "Single Player Casual")}${button("hardcore", "Single Player Hardcore")}</div>
       <div class="menu four">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("hcpve", "PvE Co-op Hardcore")}${button("pvp", "PvP Public Hardcore")}</div>
       <div class="menu four">${button("spectate", "Spectate")}${button("scores", "Leaderboards")}${button("options", "Options")}${button("help", "Help")}</div>
+      ${victories().length ? `<div class="menu">${button("victories", `Victories <small>${victories().length} won in this browser</small>`)}</div>` : ""}
       <div class="foot">Version ${esc(BUILD.version)}${BUILD.commit ? ` <span class="dim">(${esc(BUILD.commit)}${BUILD.date ? `, ${esc(BUILD.date)}` : ""})</span>` : ""} · <a data-go="changes">What's new</a> · <a data-go="credits">Credits</a>${stones().length ? ` · <a data-go="graves">Graveyard</a>` : ""} · <a data-go="terms">Terms of Service</a></div>`;
   }
 
+  /** A line of the change log: what is marked ||like this|| is covered until it is clicked. */
+  private change(s: string): string {
+    return s.split(/\|\|(.+?)\|\|/).map((t, i) => (i % 2 ? `<span class="spoiler" role="button" tabindex="0" title="Spoiler: click to show or hide">${esc(t)}</span>` : esc(t))).join("");
+  }
   /** Every change, newest first, from git. */
   private changes(): string {
-    const log = BUILD.log.map((c) => `<div class="change"><div><span class="dim">${esc(c.d)}</span> <b>${esc(c.s)}</b></div>${c.b.length ? `<ul>${c.b.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("");
+    const log = BUILD.log.map((c) => `<div class="change"><div><span class="dim">${esc(c.d)}</span> <b>${this.change(c.s)}</b></div>${c.b.length ? `<ul>${c.b.map((x) => `<li>${this.change(x)}</li>`).join("")}</ul>` : ""}</div>`).join("");
     return `<div class="sub">What's new · version ${esc(BUILD.version)}</div>
-      <div class="box changes">${log || `<div class="dim">This build was made without its history.</div>`}</div>
+      <label class="spoilers"><input type="checkbox" id="spoilers"${OPTIONS.spoilers ? " checked" : ""}> Show all spoilers <span class="dim">(or click a covered part to see just that)</span></label>
+      <div class="box changes${OPTIONS.spoilers ? " bare" : ""}">${log || `<div class="dim">This build was made without its history.</div>`}</div>
       <div class="start"><button data-go="main">Back</button></div>`;
   }
 
@@ -325,6 +359,7 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       case "credits": return this.credits();
       case "terms": return this.terms();
       case "graves": return graveyardHtml(this.note);
+      case "victories": return victoriesHtml(this.winOpen);
     }
   }
 
@@ -335,6 +370,9 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     this.picker.bind(R);
     bindOptions(R);
     on("[data-go]", (el) => this.goTo(el.dataset.go!));
+    on("[data-win]", (el) => { this.winOpen = Number(el.dataset.win); this.render(); });
+    on("[data-winsave]", (el) => { const v = victories()[Number(el.dataset.winsave)]; if (v) saveCard(v); });
+    if (this.screen === "victories") { const v = victories()[this.winOpen]; if (v) mountCard(R.querySelector(".wincard-at"), v); }
     on("#cont", () => { this.hide(); this.host.cont!.onContinue(); });
     on("#go", () => {
       const c = this.picker.choice;
@@ -360,6 +398,15 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       this.conn?.send({ m: "delete", id });
       this.conn?.send(this.screen === "coop" ? { m: "rooms" } : { m: "chars", mode: this.mode });
     });
+    on(".spoiler", (el) => el.classList.toggle("shown"));
+    R.querySelectorAll<HTMLElement>(".spoiler").forEach((el) => (el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } }));
+    const all = R.querySelector<HTMLInputElement>("#spoilers");
+    if (all) all.onchange = () => {
+      setOption("spoilers", all.checked);
+      // Off covers everything again, also what was uncovered one by one.
+      R.querySelectorAll(".spoiler.shown").forEach((el) => el.classList.remove("shown"));
+      R.querySelector(".changes")?.classList.toggle("bare", all.checked);
+    };
     const word = R.querySelector<HTMLInputElement>("#graveword");
     const speakIt = () => {
       if (!word) return;
@@ -385,6 +432,7 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       case "pve": case "hcpve": case "pvp": this.openPublic(where); return;
       case "leave": this.conn?.quit(); this.lobby = undefined; this.openCoop(); return;
       case "spectate": this.openSpectate(); return;
+      case "victories": this.winOpen = 0; this.screen = "victories"; break;
       case "scores": {
         const from = this.screen;
         this.openBoard(isRanked(from) ? from : this.board.mode, "all", isRanked(from) ? from : "main");

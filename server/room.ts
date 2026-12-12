@@ -1,4 +1,6 @@
 // A room: one world and the people in it. What happens to characters when they come, go, die or win depends on the mode.
+import { runStats } from "../src/game/tally";
+import { isRoof } from "../src/dungeon/roof";
 import { planDungeon, absDepth } from "../src/dungeon/population";
 import type { Level } from "../src/dungeon/level";
 import { Acoustics, type Way, hushed } from "../src/audio/acoustics";
@@ -13,7 +15,7 @@ import { Player, expNeeded, weaponChoices } from "../src/game/player";
 import type { Hire } from "../src/game/mercs";
 import { dropEverything, respawn } from "../src/game/respawn";
 import { stopConvoy } from "../src/game/social";
-import { PRIVATE, RULES, type Ranked, type Rules, World, isRanked } from "../src/game/world";
+import { MODE_NAMES, PRIVATE, RULES, type Ranked, type Rules, World, isRanked } from "../src/game/world";
 import { type Character, characterOf, decodeCharacter, decodeWorld, encodeCharacter, encodeWorld, putIn, takeOut } from "../src/game/worldsave";
 import type { Mode, NewChar, ToClient, WatchInfo } from "../src/net/protocol";
 import { EARSHOT, type Heard, cleanText, voiceFrom } from "../src/net/speech";
@@ -461,6 +463,8 @@ export class Room {
   /** Dead, or out of the dungeon with the Orb. */
   private fallen(m: Member): void {
     const g = m.g!, p = g.player, w = this.world;
+    // Struck down by the moon: looking on until whoever brought the Orb is done.
+    if (g.over === "culled") return;
     if (g.over !== "dead") { this.won(m); return; }
     if (isBot(m.account) && g.player.marks.get("merc")) { this.lost(m); return; }
     const first = m.diedAt === undefined;
@@ -500,10 +504,11 @@ export class Room {
     return this.saved.size > 0 || [...this.members.values()].some((m) => m !== but && m.g && !m.g.over);
   }
 
-  private end(m: Member, place: string, s?: Score, again = false): void {
+  private end(m: Member, place: string, s?: Score, again = false, goOn = false): void {
     const g = m.g!, p = g.player;
     const ranks = s && this.ranked ? this.store.ranks(this.mode as Ranked, s.points) : undefined;
-    m.send({ m: "end", over: g.over!, cause: p.deathCause, title: titleOf(p), xl: p.xl, place, again, points: s?.points, rank: ranks?.all, mode: this.mode, ranks });
+    const stats = g.over === "won" ? runStats(g, MODE_NAMES[this.mode]) : undefined;
+    m.send({ m: "end", over: g.over!, cause: p.deathCause, title: titleOf(p), xl: p.xl, place, again, points: s?.points, rank: ranks?.all, mode: this.mode, ranks, stats, goOn });
   }
 
   private won(m: Member): void {
@@ -511,11 +516,17 @@ export class Room {
     if (m.ended) return;
     this.tellAll(`${m.name} has escaped the dungeon with the Orb of Zot!`, "yellow", g);
     if (this.mode === "pve") {
-      // There is always another Orb, and the adventure goes on.
+      // There is always another Orb, and the adventure goes on: back where it began, once the card has been seen.
+      this.end(m, "the outside world", undefined, false, true);
+      const roof = g.level;
       g.over = null;
       p.hasOrb = false;
       p.marks.set("orbs", (p.marks.get("orbs") ?? 0) + 1);
-      g.msg("The Orb of Zot is safe. You may return to the dungeon for as long as you like.", "yellow");
+      p.marks.delete("orb_power");
+      p.marks.delete("won_good");
+      this.world.run(g, () => g.enterLevel("BRANCH_DUNGEON", 1, { kind: "start" }));
+      if (isRoof(roof)) this.world.levels.delete(roof.key);
+      g.msg("You wake at the mouth of the dungeon. There is always another Orb, and you may go down for it as often as you like.", "yellow");
       m.view!.hurry = m.soon = true;
       this.saveMember(m);
       return;
@@ -573,8 +584,8 @@ export class Room {
 
   private saveMember(m: Member): void {
     const g = m.g;
-    // The dead are seen to first.
-    if (!g || g.over || m.ended) return;
+    // The dead are seen to first; and nobody is kept on the top of the tower.
+    if (!g || g.over || m.ended || isRoof(g.level)) return;
     this.store.saveCharacter(m.account, this.mode, this.info(m, g), encodeCharacter({ ...characterOf(g, true), world: this.id }));
   }
 

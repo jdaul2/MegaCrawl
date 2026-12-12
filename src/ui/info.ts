@@ -46,7 +46,7 @@ export function spellInfo(p: Player, id: string): string {
   return `<div class="desc">${text(`${sp.name} spell`) ?? "Nothing more is known about this spell."}</div>`
     + (NOTES[id] ? `<div class="note">${esc(NOTES[id])}</div>` : "")
     + facts([
-      ["Level", sp.level], ["Cost", `${sp.level} MP${missing}`], ["Schools", sp.schools.join(", ")], ["Range", range],
+      ["Level", sp.level], ["Cost", `${sp.level} MP${missing}`], ["Schools", sp.schools.join(", ")], ["Range", range], ["Noise", sp.noise ?? (sp.flags.includes("silent") ? 0 : 3)],
       ["Damage now", dice && dice.n * dice.s > 1 ? `${dice.n}d${dice.s} (up to ${dice.n * dice.s})${z!.explode ? ", explodes" : z!.beam ? ", goes through everything in line" : ""}` : undefined],
       ["Power", `${power} of at most ${sp.powerCap}`], ["Chance to fail", `${spellFailure(p, id)}%`], ["Casting time", `${TURN_SECONDS}s`], ["Good to know", notes.join(", ")],
     ]);

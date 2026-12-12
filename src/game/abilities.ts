@@ -361,6 +361,12 @@ export const ABILITIES: AbilityDef[] = [
   ...GOD_ABILITIES,
 ];
 
+// What cheats give or take away counts over what an ability would need.
+for (const a of ABILITIES) {
+  const has = a.has;
+  a.has = (p) => !p.withheld?.includes(a.id) && (has(p) || !!p.granted?.includes(a.id));
+}
+
 export const ABILITY_BY_ID = new Map(ABILITIES.map((a) => [a.id, a]));
 
 export function playerAbilities(p: Player): AbilityDef[] {

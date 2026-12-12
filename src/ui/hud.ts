@@ -1,8 +1,12 @@
+import { cheated } from "../game/cheats";
+import type { RunStats } from "../game/tally";
+import { drawCard, saveCard } from "./victory";
 import { isKeeper, shopInReach } from "../game/keepers";
 import { type Hired, isMerc, mercInReach } from "../game/mercs";
 import { leverInReach, pulled } from "../game/secrets";
 import { pieceInReach, piecePrompt } from "../game/setpieces";
 import { fountainNear } from "../game/fountains";
+import { hasKey, lockAt, lockInReach } from "../game/keys";
 import { WAYPOINT_SECS, waypointName, waypointNear, wokenWaypoints } from "../game/waypoints";
 import { TRAP_HELP, trapAt, trapName } from "../game/traps";
 import { GXM, GYM, colourOf } from "../constants";
@@ -443,8 +447,10 @@ export class Hud {
     else if (!st && shop) parts.push(shop.open ? `[E] Buy at ${g.shopAt(shop.x, shop.y)?.name ?? "the shop"}` : "This shop is closed.");
     else if (!st && f === F.ALTAR) parts.push(`You are standing at an altar of ${altarGod(g.level, tileX(p), tileY(p)) ?? "no god"}. Press E to kneel.`);
     const chest = chestInReach(g);
-    if (chest && !st && !items.length) parts.push(`[E] Open ${chestName(chest)}`);
-    const lever = !st && !items.length ? leverInReach(g) : undefined;
+    if (chest && !st && !items.length) parts.push(chest.grand && !hasKey(g) ? "A grand treasure chest, locked. It needs a key." : `[E] ${chest.grand ? "Unlock" : "Open"} ${chestName(chest)}`);
+    const lock = !st && !items.length && !chest ? lockInReach(g) : undefined;
+    if (lock) parts.push(hasKey(g) ? `[E] Unlock the ${lockAt(g.level, lock[0], lock[1])?.kind === "cell" ? "cell door" : "door"}` : `The ${lockAt(g.level, lock[0], lock[1])?.kind === "cell" ? "cell door" : "door"} is locked. It needs a key.`);
+    const lever = !st && !items.length && !lock ? leverInReach(g) : undefined;
     const piece = !st && !items.length && !lever && !chest ? pieceInReach(g) : undefined;
     if (lever) parts.push(pulled(g.level, lever[1]) ? "The lever is down." : "[E] Pull the lever");
     else if (piece) { const t = piecePrompt(g, piece); if (t) parts.push(t); }
@@ -636,6 +642,9 @@ export class Overlays {
   /** Set when playing with others. */
   party?: PartyHost;
   ended?: End;
+  /** Single player: the card of a won run. */
+  winStats?: RunStats;
+  private card?: { s: RunStats; c: HTMLCanvasElement };
   /** Back to playing, and to the main menu. */
   resume?: () => void;
   toMain?: () => void;
@@ -722,7 +731,22 @@ export class Overlays {
     this.onClose?.();
   }
 
-  select(title: string, options: { key: string; label: string; value: Item | string }[], cb: (v: Item | string | undefined) => void): void {
+  /** A long list to look through, such as the cheats' (cheats.ts). */
+  listing(text: string): void {
+    this.selectTitle = text;
+    this.selectOptions = [{ key: "e", label: "Put it away", value: "" }];
+    this.selectCb = () => {};
+    this.selectMore = {};
+    this.listed = true;
+    this.show("select");
+  }
+  private listed = false;
+  private selectMore: { desc?: string; noCancel?: boolean } = {};
+
+  /** `more.desc`: words (HTML) under the title; `more.noCancel`: no Cancel button, though Esc still answers with nothing. */
+  select(title: string, options: { key: string; label: string; value: Item | string }[], cb: (v: Item | string | undefined) => void, more?: { desc?: string; noCancel?: boolean }): void {
+    this.listed = false;
+    this.selectMore = more ?? {};
     this.selectTitle = title;
     this.selectOptions = options;
     this.selectCb = cb;
@@ -732,7 +756,8 @@ export class Overlays {
   handleKey(e: KeyboardEvent): boolean {
     if (!this.open) return false;
     if (this.looking) return false;
-    if (e.key === "Escape") {
+    // E, which opened the waypoints, closes them too.
+    if (e.key === "Escape" || (this.kind === "waypoints" && e.key.toLowerCase() === "e" && !e.ctrlKey && !e.repeat)) {
       if (this.kind === "select" && this.selectCb) {
         const cb = this.selectCb;
         this.selectCb = null;
@@ -836,6 +861,7 @@ export class Overlays {
     this.bind();
     if (k === "inventory") bindInventory(this.root, this.invHost());
     if (k === "options") bindOptions(this.root);
+    if (k === "gameover") this.mountWin();
     scroll?.forEach((y, i) => { const el = this.root.querySelector([".panel", ".details", ".bag-pane"][i]); if (el && y) el.scrollTop = y; });
     if (!this.looking) this.onShown?.(this.shown());
     else this.root.querySelector(".panel")?.insertAdjacentHTML("afterbegin", `<div class="looking-at">${esc(this.game.player.playerName)} has this open</div>`);
@@ -939,6 +965,13 @@ export class Overlays {
     switch (what) {
       case "close": this.close(); return;
       case "restart": location.reload(); return;
+      case "savecard": { const s = this.wonStats(); if (s) void saveCard(s, this.card?.s === s ? this.card.c : undefined); return; }
+      case "carryon":
+        // Public Co-op: the card has been seen, and you go on.
+        this.ended = this.winStats = this.card = undefined;
+        this.kind = this.drawn = null;
+        this.root.classList.add("hidden");
+        return;
       case "options": case "help": case "party": this.show(what); return;
       case "resume": this.resume?.(); return;
       case "main": this.toMain?.(); return;
@@ -1135,10 +1168,11 @@ export class Overlays {
   private renderSelect(): string {
     // Something to read: the words themselves, and only a way to put it away.
     if (this.selectOptions.length === 1 && this.selectOptions[0].value === "" && this.selectTitle.length > 40)
-      return `<div class="reading">${esc(this.selectTitle)}</div><div class="actions"><button data-choose="0">Put it away (E or Esc)</button></div>`;
-    return `<h2>${esc(this.selectTitle)}</h2>` + this.selectOptions.map((o, i) =>
+      return `<div class="reading${this.listed ? " listing" : ""}">${esc(this.selectTitle)}</div><div class="actions"><button data-choose="0">Put it away (E or Esc)</button></div>`;
+    const more = this.selectMore;
+    return `<h2>${esc(this.selectTitle)}</h2>${more.desc ? `<div class="desc">${more.desc}</div>` : ""}` + this.selectOptions.map((o, i) =>
       `<div class="row" data-choose="${i}"><span class="letter">${esc(o.key)}</span><span${typeof o.value === "string" ? "" : ` style="color:${itemColour(o.value, this.game.player)}"`}>${esc(o.label)}</span></div>`).join("")
-      + `<div class="actions"><button data-act="close">Cancel (Esc)</button></div>`;
+      + (more.noCancel ? "" : `<div class="actions"><button data-act="close">Cancel (Esc)</button></div>`);
   }
 
   private infoButton(id: string): string {
@@ -1242,6 +1276,7 @@ export class Overlays {
       ["Tab / I", "Inventory paper doll: drag items onto the doll / slots to equip, to the floor to drop; double-click to use"], ["Q / U", "Quick quaff / evoke"], ["Hold X", "See yourself from outside: the mouse turns the camera around you, the wheel zooms"], ["Z", "Spells & abilities (cast, use, memorise; drag rows onto the action bar)"],
       ["M", "Skills (training)"], ["C", "Character sheet"], ["^", "Your god: piety, powers and invocations (kneel at an altar with E to join a god)"], ["Alt", "Toggle large map"], net ? ["R", "Sit down to rest: you recover ten times as fast, but are helpless if attacked. Not within 5 seconds of a fight"] : ["R", "Rest (fast-forward time while no enemies are in view)"],
       ["Shift", coop ? "Autoexplore together (tap): it starts once everybody has agreed, and all follow whoever asked first until somebody moves" : "Autoexplore (tap; stops for monsters, damage, stairs, shops, altars and items)"], ["O", "Close nearest open door"], ...(net ? [["Enter or T", "Write to everybody in the room. The name of a spell or ability you have casts it: \"Mephitic Cloud!\""], ["V (hold)", "Speak to your group, or in public to whoever is near, or say a spell's name to cast it (see the options)"], ["P", "Party: follow or teleport to others, invitations, muting, the room's code, and leaving; and the mercenaries you have hired"]] as [string, string][] : [["P", "Party: the mercenaries you have hired"], ["Enter or T", "Type the name of a spell or ability you have to cast it: \"Mephitic Cloud!\""], ["V (hold)", "Say its name aloud instead, if your browser can recognise speech (see the options)"], ["Ctrl+S", "Save (the game also autosaves on every level change, every 30 s out of combat, and when you leave the page)"]] as [string, string][]), ["N", "Mute / unmute sound"], ["- / =", "Volume down / up"],
+      ["Backspace", "Hide the tip shown on the right (tips about the controls can be turned off, or started again, in the options)"],
       ["Esc", "Close a menu; otherwise the options, from where you can go to the main menu"], ["F1 / H", "This help"],
     ];
     return `<h2>MegaCrawl — Help</h2>
@@ -1310,8 +1345,39 @@ ${this.game.world.rules?.pvp ? "PvP: from level 2 on players can kill each other
       ${pvp ? `<div class="muted">When you leave, your character stays in the dungeon for another 30 seconds.</div>` : ""}`;
   }
 
+  /** The stats of a won run, if it was. */
+  private wonStats(): RunStats | undefined {
+    return this.ended ? (this.ended.over === "won" ? this.ended.stats : undefined) : this.game.over === "won" ? this.winStats : undefined;
+  }
+
+  /** The card of a won run, drawn once. */
+  private mountWin(): void {
+    const s = this.wonStats(), at = this.root.querySelector(".wincard-at");
+    if (!s || !at) return;
+    if (this.card?.s === s) { at.replaceChildren(this.card.c); return; }
+    void drawCard(s).then((c) => {
+      c.className = "wincard";
+      this.card = { s, c };
+      const now = this.root.querySelector(".wincard-at");
+      if (now && this.wonStats() === s) now.replaceChildren(c);
+    });
+  }
+
   private renderGameOver(): string {
     const g = this.game, p = g.player, e = this.ended;
+    const won = this.wonStats();
+    if (won) {
+      const placed = e?.ranks && e.mode && e.points ? (Object.entries(e.ranks) as [keyof typeof PERIOD_NAMES, number][]).filter(([, r]) => r <= 50) : [];
+      const when = { all: "of all time", week: "this week", day: "today" } as const;
+      const cheer = placed.length ? `<div class="placed"><div class="placed-head">Congratulations!</div>
+        <div>You placed ${placed.map(([k, r]) => `<b>${ordinal(r)}</b> ${when[k]}`).join(", ")} on the ${esc(MODE_NAMES[e!.mode!])} leaderboard${placed.length > 1 ? "s" : ""}.</div></div>` : "";
+      const score = e?.points !== undefined ? `<div class="muted">Score: ${e.points} points${e.points ? `, rank ${e.rank}` : ""}.</div>` : "";
+      const go = e?.goOn ? `<button data-act="carryon">Carry on</button>` : `<button data-act="restart">Main menu</button>`;
+      return `<h2>You have won!</h2>${cheer}${score}
+      <div class="actions"><button data-act="savecard">Save picture</button>${go}</div>
+      <div class="wincard-at"></div>
+      <div class="muted">${e?.goOn ? "Your character goes on, at the mouth of the dungeon. " : ""}${!e && cheated(g) ? "Cheats were on in this game, so this win doesn't count and isn't kept." : "Every win is kept in this browser, under Victories on the main menu."}</div>`;
+    }
     if (e) {
       const again = e.again ? `<button data-act="again">New character in this room</button>` : "";
       // On a leaderboard: to be in its top fifty is to place.

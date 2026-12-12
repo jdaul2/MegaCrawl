@@ -1,3 +1,4 @@
+import { count } from "./tally";
 import { bodyACMult, formAC, formDex, formEV, formHP, formResist, formSize, formStr } from "./forms";
 import { FLAG_EGOS, FLAG_PROPS } from "./effects";
 import { deviousBonus, parrySH } from "./gear";
@@ -158,6 +159,9 @@ export class Player implements Actor {
   inventory: Item[] = [];
   equip: Partial<Record<EquipSlot, Item>> = {};
   spells: string[] = [];
+  /** Abilities given or taken away by cheats, whatever they would need (cheats.ts). */
+  granted?: string[];
+  withheld?: string[];
   library = new Set<string>();
   quiver: number | null = null;
   runes: string[] = [];
@@ -180,6 +184,8 @@ export class Player implements Actor {
   barSeen = new Set<string>();
   /** The god you worship (see religion.ts); zealot backgrounds start with one. */
   god: string | null = null;
+  /** The deepest place reached, by name (tally.ts). */
+  deepestPlace = "";
   /** Piety, penance, gifts and per-god state. */
   faith: Faith = newFaith();
   /** Mutation levels by id (see mutations.ts), and the permanent part of each (Ru's sacrifices). */
@@ -392,6 +398,15 @@ export class Player implements Actor {
       if (boost) lv += Math.max(1, this.skills[s].level) * 0.045 * (boost * 4 / 3 + 1) * (this.rank() + 1);
     }
     return Math.min(27, mutSkillLevel(this, s, lv));
+  }
+
+  /** A skill put straight to a level, as if trained there (cheats.ts). */
+  setSkill(s: Skill, level: number): void {
+    const st = this.skills[s];
+    st.points = Math.ceil(SKILL_EXP[Math.max(0, Math.min(27, Math.floor(level)))] * this.skillCostFactor(s));
+    this.recalcSkill(s);
+    if (st.points > 0 && !st.train) st.train = 1;
+    this.recalc();
   }
 
   recalcSkill(s: Skill): void {
@@ -675,7 +690,7 @@ export class Player implements Actor {
   stackable(a: Item, b: Item): boolean {
     if (a.cls !== b.cls || a.sub !== b.sub) return false;
     if (a.art || b.art) return false;
-    if (["potion", "scroll"].includes(a.cls)) return true;
+    if (["potion", "scroll", "key"].includes(a.cls)) return true;
     if (a.cls === "missile") return a.brand === b.brand && a.plus === b.plus;
     return false;
   }
@@ -684,6 +699,7 @@ export class Player implements Actor {
     void silent;
     if (item.cls === "gold") {
       this.gold += item.quantity;
+      count(this, "gold", item.quantity);
       return true;
     }
     if (item.cls === "rune") {

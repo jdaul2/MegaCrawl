@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { TILE } from "../constants";
 import type { Sky } from "./themes";
 import { picture } from "../files";
+import { MOON_AT, TOWERS, spires } from "../dungeon/roof";
 
 /** The moon with a face (concepts/moon-faces-real.html, baked): a crescent, its dark side watching. Loaded once, shared. */
 let moonFace: THREE.Texture | undefined;
@@ -21,18 +22,47 @@ const MOON_BLINK: THREE.IUniform<number> = { value: 0 };
 /** Seconds looked at so far, and how many until the next blink: it blinks rarely, and only while you watch it. */
 let watched = 0, nextBlink = 10 + Math.random() * 14, blinking = -1;
 const BLINK_SECS = 0.42;
-/** How long you have looked at it without looking away, until the first time it was a whole second. */
-let stared = 0, stung = false;
+/** How long you have looked at it without looking away, until the first time it was a whole second: the moon over Zot
+ *  counts on its own. */
+let stared = 0;
+const stung = { plain: false, zot: false };
+/** Where the eyes of the moon over Zot look, a little off straight ahead, and how they move on. */
+const MOON_GAZE: THREE.IUniform<THREE.Vector2> = { value: new THREE.Vector2() };
+const gazeTo = new THREE.Vector2();
+let gazeNext = 1;
+/** Its terror, 0 to 1, while you carry the Orb. */
+const MOON_DREAD: THREE.IUniform<number> = { value: 0 };
+/** At the end, over the tower (render/finaleview.ts): how many times nearer it has come, how far its mouth is open as it
+ *  speaks, and how brightly its eyes burn as it fires. */
+export const MOON_NEAR: THREE.IUniform<number> = { value: 1 };
+export const MOON_TALK: THREE.IUniform<number> = { value: 0 };
+export const MOON_FIRE: THREE.IUniform<number> = { value: 0 };
+/** The other moons over the other towers: seconds since they began to fire. */
+export const OTHERS_T: THREE.IUniform<number> = { value: -1 };
+/** The towers round about, from game/finale.ts: (the shader's azimuth, atan(z, x), in radians; top; half width; radius of its moon) and the two
+ *  times it fires (far in the past: it doesn't). */
+const TOWER_AT = TOWERS.map((t) => new THREE.Vector4(t.az, t.top, t.w, t.r));
+const TOWER_SHOTS = TOWERS.map((t) => new THREE.Vector4(t.shots[0] ?? -99, t.shots[1] ?? -99, 0, 0));
 
 /** Each frame: `toward` the way the camera faces, `moon` the way to a moon with a face (none: nothing to blink).
  *  True the once, the first time you have looked at it for a second. */
-export function watchMoon(dt: number, toward: THREE.Vector3, moon: THREE.Vector3 | undefined): boolean {
-  const on = !!moon && toward.dot(moon) >= Math.cos((14 * Math.PI) / 180);
+export function watchMoon(dt: number, toward: THREE.Vector3, moon: THREE.Vector3 | undefined, zot = false, orb = false, roof = false): boolean {
+  const on = !!moon && toward.dot(moon) >= Math.cos(((zot || MOON_DREAD.value > 0.5 ? 20 : 14) * Math.PI) / 180);
   let first = false;
-  if (!stung) {
+  const which = zot ? "zot" : "plain";
+  // Over the tower the end has its own sting.
+  if (!stung[which] && !roof) {
     stared = on ? stared + dt : 0;
-    if (stared >= 1) first = stung = true;
+    if (stared >= 1) first = stung[which] = true;
   }
+  // Its eyes dart from one spot to the next, and hold there a while; in terror they hardly hold at all.
+  MOON_DREAD.value = orb ? Math.min(1, MOON_DREAD.value + dt / 1.5) : Math.max(0, MOON_DREAD.value - dt / 3);
+  if ((gazeNext -= dt) <= 0) {
+    const fear = MOON_DREAD.value;
+    gazeTo.set((Math.random() * 2 - 1) * (0.012 + 0.006 * fear), (Math.random() * 2 - 1) * 0.005);
+    gazeNext = fear > 0.5 ? 0.15 + Math.random() * 0.35 : 0.8 + Math.random() * 2.4;
+  }
+  MOON_GAZE.value.lerp(gazeTo, Math.min(1, dt * 14));
   if (blinking >= 0) {
     blinking += dt;
     // Down fast, a beat shut, up slower.
@@ -70,7 +100,8 @@ void main() {
 const FRAG = `
 #define MOON_FRAME ${MOON_FRAME.toFixed(3)}
 uniform vec3 uZenith, uHorizon, uSun, uCloud, uSunDir;
-uniform float uTime, uSunSize, uStars, uClouds, uSwirl, uMoon, uBlink, uLife;
+uniform float uTime, uSunSize, uStars, uClouds, uSwirl, uMoon, uBlink, uLife, uZot, uDread, uNear, uTalk, uFire;
+uniform vec2 uGaze;
 uniform sampler2D uMoonTex;
 varying vec3 vDir;
 #ifdef LAND
@@ -82,6 +113,12 @@ uniform vec3 uStone;
 /** The walls' own texture, so that the outside of the walls near you is the same stone as the wall beside the ledge. */
 uniform sampler2D uWall;
 uniform float uHasWall, uTile;
+/** On the top of the tower at the end: the other towers and their moons (TOWER_AT). */
+uniform float uRoof, uOthersT;
+uniform vec4 uTower[${TOWERS.length}];
+uniform vec4 uShots[${TOWERS.length}];
+/** The spires far off: (azimuth, half width, top, 0), from dungeon/roof.ts. */
+uniform vec4 uSpire[5];
 #endif
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -140,12 +177,36 @@ void main() {
     c += uSun * pow(s, 10.0) * 0.1;
     vec3 rt = normalize(cross(uSunDir, abs(uSunDir.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0))), up = cross(rt, uSunDir);
     float k = dot(d, uSunDir);
-    vec2 m = vec2(dot(d, rt), dot(d, up)) / max(k, 1e-3) / uMoon;
+    // With the Orb, the moon over the rest of the dungeon comes as near as the one over Zot.
+    vec2 m = vec2(dot(d, rt), dot(d, up)) / max(k, 1e-3) / (uMoon * (uZot > 0.0 ? 1.0 : 1.0 + uDread) * uNear);
     vec2 tuv = m / (2.0 * MOON_FRAME) + 0.5;
     if (k > 0.0 && all(greaterThan(tuv, vec2(0.0))) && all(lessThan(tuv, vec2(1.0)))) {
-      vec4 t = texture2D(uMoonTex, tuv);
+      // Over Zot its eyes move, and open wide in terror: inside each eye the picture is drawn from nearer its middle.
+      vec2 suv = tuv;
+      float eyeIn = 0.0;
+      if (uZot > 0.0) {
+        vec2 e = vec2(abs(tuv.x - 0.5) - 0.1465, tuv.y - 0.586);
+        float a = 1.0 - pow(e.x / 0.07, 2.0);
+        float wide = 1.0 + 0.85 * uDread;
+        if (a > 0.0) {
+          float top = 0.027 * sqrt(a) * wide + 0.004;
+          if (abs(e.y) < top) {
+            eyeIn = smoothstep(top, top * 0.7, abs(e.y)) * smoothstep(0.0, 0.15, a);
+            float w = smoothstep(top, top * 0.2, abs(e.y)) * smoothstep(0.0, 0.5, a);
+            vec2 g = uGaze + uDread * 0.002 * vec2(sin(uTime * 37.0), cos(uTime * 29.0));
+            suv = vec2(tuv.x - g.x * w, 0.586 + e.y / wide - g.y * w);
+          }
+        }
+      }
+      // With the Orb, its pupils shrink to points: the eye is drawn from further out from its middle.
+      if (uDread > 0.0) {
+        vec2 ec = vec2(0.5 + sign(tuv.x - 0.5) * 0.1465, 0.586), q = suv - ec;
+        float r = length(q / vec2(0.07, 0.03));
+        if (r < 1.0) suv = ec + q * (1.0 + 1.1 * uDread * smoothstep(1.0, 0.15, r));
+      }
+      vec4 t = texture2D(uMoonTex, suv);
       // The lids: where the eyes are in the picture, the skin just above each one drawn down over it.
-      if (uBlink > 0.0) {
+      if (uBlink > 0.0 && (uZot == 0.0 || uDread < 0.5)) {
         vec2 e = vec2(abs(tuv.x - 0.5) - 0.1465, tuv.y - 0.586);
         float a = 1.0 - pow(e.x / 0.07, 2.0);
         if (a > 0.0) {
@@ -154,6 +215,38 @@ void main() {
             vec3 skin = texture2D(uMoonTex, vec2(tuv.x, 0.586 + top + 0.01)).rgb;
             t.rgb = skin * (0.45 + 0.55 * smoothstep(0.0, 0.008, e.y - edge)) * (0.85 + 0.15 * (e.y - edge) / (2.0 * top + 1e-4));
           }
+        }
+      }
+      // Elsewhere, with the Orb, a thin smile.
+      if (uZot == 0.0 && uDread > 0.0) {
+        float x = tuv.x - 0.5;
+        if (abs(x) < 0.09) {
+          float dy = abs(tuv.y - (0.25 + 2.4 * x * x)), th = 0.0032 * (1.0 - smoothstep(0.05, 0.09, abs(x)));
+          t.rgb *= 1.0 - uDread * 0.85 * smoothstep(th + 0.002, th * 0.3, dy);
+        }
+      }
+      // At the end it speaks: its lips part a little with the words.
+      if (uTalk > 0.0 && uZot == 0.0) {
+        vec2 mo = vec2(tuv.x - 0.5, tuv.y - 0.255);
+        float r = length(vec2(mo.x / 0.034, mo.y / (0.003 + 0.016 * uTalk)));
+        t.rgb *= 1.0 - 0.9 * smoothstep(1.0, 0.75, r);
+      }
+      // And its eyes burn as it fires.
+      if (uFire > 0.0) {
+        vec2 e = vec2(abs(tuv.x - 0.5) - 0.1465, tuv.y - 0.586);
+        float r = length(e / vec2(0.05, 0.03));
+        t.rgb += vec3(0.85, 0.3, 1.25) * uFire * (smoothstep(1.0, 0.2, r) * 2.0 + exp(-r * 1.5) * 0.6);
+      }
+      // Over Zot, with the Orb about, its mouth hangs open and quivers.
+      if (uZot > 0.0 && uDread > 0.0) {
+        vec2 mo = vec2(tuv.x - 0.5 + 0.0025 * sin(uTime * 31.0), tuv.y - 0.25 + 0.0015 * sin(uTime * 23.0));
+        float hw = 0.05 + 0.015 * uDread, hh = (0.012 + 0.06 * uDread) * (1.0 + 0.1 * sin(uTime * 27.0) + 0.06 * sin(uTime * 43.0));
+        // Wider at the top than the bottom, as a jaw dropped open.
+        float r = length(vec2(mo.x / (hw * (1.0 + 0.25 * clamp(mo.y / hh, -1.0, 1.0))), mo.y / hh));
+        if (r < 1.2) {
+          float inside = smoothstep(1.0, 0.9, r) * uDread, rim = smoothstep(1.2, 1.0, r) * (1.0 - smoothstep(1.0, 0.92, r)) * uDread;
+          vec3 throat = mix(vec3(0.0), vec3(0.035, 0.005, 0.01), smoothstep(-0.3, -0.95, mo.y / hh));
+          t.rgb = mix(t.rgb * (1.0 - 0.5 * rim), throat, inside);
         }
       }
       c = mix(c, t.rgb * mix(vec3(1.0), uSun, 0.3) * 1.3, t.a);
@@ -248,8 +341,7 @@ void main() {
   }
   // Spires of rock far off, standing out of the cloud, one of them with a light at the top.
   for (int k = 0; k < 5; k++) {
-    float fk = float(k), az = 6.2832 * fract(sin((fk + uSeed) * 12.9898) * 43758.5453);
-    float w = 0.012 + 0.018 * fract(fk * 0.618 + uSeed * 0.31), top = 0.02 + 0.09 * fract(fk * 0.37 + uSeed * 0.71);
+    float fk = float(k), az = uSpire[k].x, w = uSpire[k].y, top = uSpire[k].z;
     float da = abs(mod(atan(d.z, d.x) - az + 3.14159, 6.28318) - 3.14159);
     float k1 = clamp((e + 0.045) / (top + 0.045), 0.0, 1.0);
     float width = w * (1.0 - 0.75 * k1) * (0.85 + 0.3 * fbm(vec2(e * 60.0, fk)));
@@ -257,6 +349,43 @@ void main() {
       vec3 rock = mix(uHorizon, dark, 0.65) * (0.8 + 0.4 * smoothstep(-width, width, (atan(d.z, d.x) - az) * dot(uSunDir.xz, vec2(-sin(az), cos(az)))));
       c = mix(c, rock, smoothstep(-0.05, -0.03, e));
       if (k == 0 && top - e < 0.006 && da < 0.0025) c += vec3(1.0, 0.7, 0.35) * (0.6 + 0.4 * sin(uTime * 3.0));
+    }
+  }
+  if (uRoof > 0.5) {
+    // Over the spires, moons, come down over them as this one has: dark against the night, until they fire.
+    {
+      for (int k = 0; k < ${TOWERS.length}; k++) {
+        vec4 T = uTower[k];
+        float R = T.w, cy = T.y + 0.006 + R * 1.9 + 0.002 * sin(uTime * 0.7 + float(k));
+        vec2 q = vec2(turn(azm - T.x), e - cy);
+        vec2 eyeL = vec2(-0.29, 0.17) * R, eyeR = vec2(0.29, 0.17) * R, foot = vec2(0.0, T.y + 0.003 - cy);
+        vec4 S = uShots[k];
+        float f1 = uOthersT - S.x, f2 = uOthersT - S.y;
+        float fire = max(f1 > 0.0 && f1 < 0.45 ? 1.0 - f1 / 0.45 : 0.0, f2 > 0.0 && f2 < 0.45 ? 1.0 - f2 / 0.45 : 0.0);
+        float r = length(q);
+        if (r < R * 1.25) {
+          // A dark round shape against the night, the stars put out behind it; its eyes only when it fires.
+          float disc = smoothstep(R, R * 0.9, r);
+          vec3 body = uZenith * 0.4 + vec3(0.01, 0.01, 0.02);
+          // A thin edge of light on the side towards this moon.
+          vec2 L = normalize(vec2(sign(turn(atan(uSunDir.z, uSunDir.x) - T.x)), 0.7));
+          body += vec3(0.32, 0.34, 0.44) * smoothstep(R * 0.8, R * 0.97, r) * max(0.0, dot(q / max(r, 1e-5), L));
+          float eyes = smoothstep(R * 0.075, R * 0.035, min(length(q - eyeL), length(q - eyeR)));
+          body += vec3(0.85, 0.35, 1.2) * eyes * 3.0 * fire;
+          c = mix(c, body, disc);
+          c += vec3(0.5, 0.2, 0.8) * smoothstep(R * 1.6, R, r) * (1.0 - disc) * 0.5 * fire;
+        }
+        if (fire > 0.0) {
+          // Two beams from its eyes down onto the top of its tower, and a flash there.
+          for (int s = 0; s < 2; s++) {
+            vec2 a = s == 0 ? eyeL : eyeR, ab = foot - a;
+            float h = clamp(dot(q - a, ab) / dot(ab, ab), 0.0, 1.0), dl = length(q - a - ab * h);
+            c += vec3(0.8, 0.35, 1.2) * (smoothstep(0.0012, 0.0003, dl) * 1.6 + exp(-dl / 0.002) * 0.5) * fire;
+          }
+          float df = length(q - foot);
+          c += vec3(1.0, 0.6, 1.2) * exp(-df / 0.006) * fire * 1.4;
+        }
+      }
     }
   }
   // The fortress itself: the outer face of these walls, and the floors below, down into the cloud.
@@ -347,23 +476,36 @@ void main() {
       }
     }
   }
-  // Snow out there: sheets of it parallel to this wall, further and further out, fixed in the world so they slide past as
-  // you move; and the far distance lost in the wet or the mist.
-  if (uSnow > 0.0 && du > 1e-4) {
-    for (int i = 0; i < 8; i++) {
-      float fi = float(i), D = 0.5 + pow(fi, 1.75) * 1.4;
-      float t = (D - u0) / du;
-      if (t < surf || t > tHit) continue;
-      vec3 p = o + d * t;
-      float al = dot(tg, p.xz), fade = exp(-t / 60.0), a = 0.0;
-      {
-        float cs = 0.32 + D * 0.07, row = floor((p.y + uTime * (0.9 + 0.1 * fi)) / cs);
-        vec2 q = vec2(al + sin(uTime * 0.8 + row * 1.7 + fi) * 0.3, p.y + uTime * (0.9 + 0.1 * fi)) / cs, cell = floor(q);
-        vec2 jit = vec2(hash(cell + fi * 3.1), hash(cell + fi * 5.7 + 9.0)) * 0.6 + 0.2;
-        float on = step(hash(cell * 1.3 + fi), uSnow * 0.8), rad = max(0.03, t * 0.0016) / cs;
-        a = on * smoothstep(rad, rad * 0.3, length(fract(q) - jit)) * 0.9;
+  // Snow out there, the same way as the rain: flakes drift down along vertical lines fixed in the world, one to a cell of a
+  // grid, each band of distance twice as far with a grid twice as coarse, flakes twice as big falling twice as fast, so
+  // it is as thick far off as near, in every direction. Each flake sways from side to side as it falls.
+  if (uSnow > 0.0) {
+    float dxz = length(d.xz);
+    vec3 sc = vec3(0.93, 0.95, 1.0) * (1.0 - uGloom * 0.3);
+    for (int k = 0; k < 4; k++) {
+      float tk = 5.0 * pow(2.0, float(k)), t0 = max(surf, tk * 0.8), t1 = min(min(tHit, tk * 2.5), 160.0);
+      if (t0 >= t1) continue;
+      float cs = tk * 0.1, speed = tk * 0.22, P = tk * 0.09;
+      vec2 q = (o.xz + d.xz * t0) / cs, cell = floor(q), dir = d.xz / max(dxz, 1e-5), st = vec2(dir.x < 0.0 ? -1.0 : 1.0, dir.y < 0.0 ? -1.0 : 1.0);
+      vec2 tMax = (cell + max(st, 0.0) - q) / max(abs(dir), 1e-5) * st, tDelta = 1.0 / max(abs(dir), 1e-5);
+      float run = 0.0, reach = (t1 - t0) * dxz / cs;
+      for (int i = 0; i < 20; i++) {
+        float r = hash(cell + float(k) * 23.3);
+        vec2 rel = (cell + 0.15 + 0.7 * vec2(r, hash(cell * 1.7 + float(k) * 5.3))) * cs - o.xz;
+        float tc = dot(rel, d.xz) / max(dxz * dxz, 1e-6);
+        if (tc > t0 && tc < t1) {
+          float sp = speed * (0.8 + 0.4 * r), v = (o.y + d.y * tc + uTime * sp) / P + r * 13.0, n = floor(v), h = hash(vec2(n * 1.37, r * 91.0 + float(k)));
+          float rad = max(tk * 0.0045, tc * 0.0016), sway = sin(uTime * (0.9 + h) + h * 6.28) * cs * 0.3;
+          float perp = rel.x * dir.y - rel.y * dir.x + sway, up = (fract(v) - 0.5) * P;
+          float on = step(h, uSnow * 0.8);
+          float x = log2(tc / tk), band = (k == 0 ? 1.0 : clamp((x + 0.32) / 0.64, 0.0, 1.0)) * clamp((1.32 - x) / 0.64, 0.0, 1.0);
+          float a = on * smoothstep(rad, rad * 0.3, length(vec2(perp, up))) * band * exp(-tc / 70.0) * 0.9;
+          c = mix(c, sc, a);
+        }
+        if (run > reach) break;
+        if (tMax.x < tMax.y) { run = tMax.x; tMax.x += tDelta.x; cell.x += st.x; }
+        else { run = tMax.y; tMax.y += tDelta.y; cell.y += st.y; }
       }
-      c = mix(c, vec3(0.93, 0.95, 1.0) * (1.0 - uGloom * 0.3), a * fade);
     }
   }
   // Further off still, it's just a grey veil.
@@ -387,12 +529,14 @@ function uniformsOf(sky: Sky): Record<string, THREE.IUniform> {
     uTime: { value: 0 }, uSunSize: { value: sky.sunSize }, uStars: { value: sky.stars }, uClouds: { value: sky.clouds }, uSwirl: { value: sky.swirl ?? 0 },
     // The face moon's angular radius (its tangent), the same as the plain disc's.
     uMoon: { value: sky.moonFace ? Math.tan(Math.acos(1 - sky.sunSize)) : 0 }, uMoonTex: { value: sky.moonFace ? moonTexture() : null }, uBlink: MOON_BLINK,
+    uZot: { value: sky.moonFace === "zot" ? 1 : 0 }, uDread: MOON_DREAD, uGaze: MOON_GAZE, uNear: MOON_NEAR, uTalk: MOON_TALK, uFire: MOON_FIRE,
     uLife: { value: sky.life ? { night: 1, twilight: 2, morning: 3 }[sky.life] : 0 },
   };
 }
 
 /** What lies outside a level: its ground plan, how many floors are above it, the floor below with the Cartographer's mark. */
-export interface Outside { map: [number, number, number, number]; above: number; xBand: number; built: boolean; cloudY: number; stone: number; seed: number }
+/** `roof`: the top of the tower at the end, with others round about. */
+export interface Outside { map: [number, number, number, number]; above: number; xBand: number; built: boolean; cloudY: number; stone: number; seed: number; roof?: boolean }
 
 export function skyPortalMaterial(sky: Sky, out: Outside): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -401,6 +545,8 @@ export function skyPortalMaterial(sky: Sky, out: Outside): THREE.ShaderMaterial 
       ...uniformsOf(sky), uMap: { value: new THREE.Vector4(...out.map) }, uAbove: { value: out.above }, uXBand: { value: out.xBand }, uBuilt: { value: out.built ? 1 : 0 },
       uCloudY: { value: out.cloudY }, uGloom: { value: 0 }, uFlash: { value: 0 }, uRain: { value: 0 }, uSnow: { value: 0 }, uMist: { value: 0 }, uSeed: { value: out.seed }, uStone: { value: new THREE.Color(out.stone) },
       uWall: { value: null }, uHasWall: { value: 0 }, uTile: { value: TILE },
+      uRoof: { value: out.roof ? 1 : 0 }, uOthersT: OTHERS_T, uTower: { value: TOWER_AT }, uShots: { value: TOWER_SHOTS },
+      uSpire: { value: spires(out.seed).map((p) => new THREE.Vector4(p.az, p.w, p.top, 0)) },
     },
   });
 }

@@ -6,6 +6,7 @@ import { Listener, type Recognise } from "../audio/recognise";
 import { Microphone, type Speak, Voices, canHear } from "../audio/voice";
 import type { Level } from "../dungeon/level";
 import { hasStatus } from "../game/actor";
+import { command } from "../game/cheats";
 import { act } from "../game/commands";
 import type { Game, SfxEvent } from "../game/game";
 import { type Power, incantation, powersOf } from "../game/incant";
@@ -98,6 +99,12 @@ export class Chat {
         const text = this.box.value.trim();
         this.close();
         if (!text) return;
+        // Commands and cheats, alone and in your own world only.
+        if (text.startsWith("/")) {
+          if (conn || game instanceof NetGame) game.msg("Commands only work in single player.", "lightred");
+          else command(game, text);
+          return;
+        }
         if (conn) conn.send({ m: "chat", text });
         else { this.say(game.player.uid, game.player.playerName, text); talkTo(game, text); }
         if (OPTIONS.incant !== "off") this.call(text, false, false);
@@ -106,7 +113,7 @@ export class Chat {
     });
     // A click into the game: what you have written is kept for the next time.
     this.box.addEventListener("blur", () => { this.box.classList.add("hidden"); host.typing(false); });
-    if (!conn) this.box.placeholder = "Say something to whoever is near, or the name of a spell (Enter: say it, Esc: cancel)";
+    if (!conn) this.box.placeholder = "Say something to whoever is near, or the name of a spell; /? for commands (Enter: say it, Esc: cancel)";
     window.addEventListener("blur", () => this.mic.hold(false));
     window.addEventListener("pagehide", () => this.mic.stop());
     this.drawFilters();

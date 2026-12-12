@@ -42,7 +42,7 @@ export function hireOf(m: Monster): Hire | undefined {
   if (!isMerc(m)) return undefined;
   const sp = Object.keys(DATA.species)[m.marks.get("merc_sp") ?? -1], job = Object.keys(DATA.jobs)[m.marks.get("merc_job") ?? -1], xl = m.marks.get("merc_xl") ?? 1, w = m.marks.get("merc_w");
   if (!sp || !job) return undefined;
-  return { name: m.customName!.slice(0, -MERC.length), species: sp, job, weapon: w === undefined ? undefined : w < 0 ? "unarmed" : Object.keys(DATA.items.weapons)[w], xl, price: priceOf(xl) };
+  return { name: m.customName!.slice(0, -MERC.length), species: sp, job, weapon: w === undefined ? undefined : w < 0 ? "unarmed" : Object.keys(DATA.items.weapons)[w], xl, price: m.marks.get("merc_free") ? 0 : priceOf(xl) };
 }
 
 /** Somebody to be met at (x, y). `taken`: names that are in use. */
@@ -96,12 +96,15 @@ export function mercIdle(g: Game, m: Monster, step: (x: number, y: number) => nu
   m.state = "wander";
   const d = Math.hypot(p.px - m.px, p.py - m.py), sees = g.seen.has(m.uid);
   const free = (x: number, y: number) => l.inBounds(x, y) && !isSolid(l.get(x, y)) && !l.monsterAt(x, y) && !l.traps.has(l.idx(x, y)) && !(x === tileX(p) && y === tileY(p));
-  // In your way: they make room.
-  if (d < 1.3) {
-    let best: [number, number] | undefined, far = d;
+  // Right in somebody's way, whoever's turn this is: they make room. Short of that you may come up close to talk.
+  const bump = (g.floor?.games ?? [g]).filter((v) => !v.over).map((v) => v.player).sort((a, b) => Math.hypot(a.px - m.px, a.py - m.py) - Math.hypot(b.px - m.px, b.py - m.py))[0] ?? p;
+  const near = Math.hypot(bump.px - m.px, bump.py - m.py);
+  // Bodies keep about 0.7 apart, so this is as good as touching.
+  if (near < 0.85) {
+    let best: [number, number] | undefined, far = near;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const x = m.tx + dx, y = m.ty + dy, f = Math.hypot(x + 0.5 - p.px, y + 0.5 - p.py);
-      if ((dx || dy) && free(x, y) && f > far) { far = f; best = [x, y]; }
+      const x = m.tx + dx, y = m.ty + dy, f = Math.hypot(x + 0.5 - bump.px, y + 0.5 - bump.py);
+      if ((dx || dy) && free(x, y) && !(x === tileX(bump) && y === tileY(bump)) && f > far) { far = f; best = [x, y]; }
     }
     if (best) return step(best[0], best[1]);
   }
@@ -128,6 +131,19 @@ export function mercIdle(g: Game, m: Monster, step: (x: number, y: number) => nu
   }
   if (sees && rand() < 0.15) talkOn(g, m, "mercIdle");
   return 0;
+}
+
+/** Somebody on this floor has the Orb of Zot: no one for hire can stay neutral about that. Turns `m` on them if so. */
+export function orbGreed(g: Game, m: Monster): boolean {
+  if (!isMerc(m) || !(g.floor?.games ?? [g]).some((o) => o.player.hasOrb && !o.over)) return false;
+  const seen = (g.floor?.games ?? [g]).filter((o) => o.seen.has(m.uid));
+  if (seen.length) talkOn(g, m, "mercOrb");
+  m.team = "hostile";
+  m.state = "hunt";
+  m.shouted = true;
+  for (const k of ["merc_gx", "merc_gy", "merc_rest", "merc_chat"]) m.marks.delete(k);
+  for (const o of seen) o.msg(`${m.name(true).replace(/^the /, "")} sees what you carry, and turns on you!`, "lightred");
+  return true;
 }
 
 /** They mend as people do, rather than as monsters (which don't). */
@@ -162,7 +178,7 @@ export function offerMerc(g: Game, m: Monster): void {
   const a = asked.get(g);
   if (!a || a.uid !== m.uid || g.time - a.at > 10) {
     asked.set(g, { uid: m.uid, at: g.time });
-    g.msg(`${what}, will ${g.world.hire ? "join your group" : "fight at your side"} for ${h.price} gold. Press E again to hire them.${g.player.gold < h.price ? ` You have ${g.player.gold}.` : ""}`, "yellow");
+    g.msg(h.price ? `${what}, will ${g.world.hire ? "join your group" : "fight at your side"} for ${h.price} gold. Press E again to hire them.${g.player.gold < h.price ? ` You have ${g.player.gold}.` : ""}` : `${what}, owes you their freedom. Press E again and they come along, for nothing.`, "yellow");
     return;
   }
   asked.delete(g);
@@ -171,7 +187,20 @@ export function offerMerc(g: Game, m: Monster): void {
   if (no) { g.msg(no, "lightred"); return; }
   g.player.gold -= h.price;
   if (g.world.hire) g.removeMonster(m);
-  g.msg(`You hire ${what}, for ${h.price} gold. Should they die, they won't be back.`, "lightgreen");
+  g.msg(h.price ? `You hire ${what}, for ${h.price} gold. Should they die, they won't be back.` : `${what}, comes along with you. Should they die, they won't be back.`, "lightgreen");
+}
+
+/** Let out of a locked cell (keys.ts): they come along for nothing, or, if they can't just now, will whenever asked. */
+export function freeMerc(g: Game, m: Monster): void {
+  const h = hireOf(m), name = m.customName ? m.customName.split(" ")[0] : m.name(true);
+  m.marks.delete("merc_jailed");
+  m.marks.set("merc_free", 1);
+  if (!h) return;
+  const what = `${name}, a level ${h.xl} ${DATA.species[h.species]?.name ?? ""} ${DATA.jobs[h.job]?.name ?? ""}`.replace(/ +/g, " ");
+  const no = g.world.hire ? g.world.hire(g, { ...h, price: 0 }, tileX(m), tileY(m)) : follow(g, m, name);
+  if (no) { g.msg(`${what}, is free, and would come along with you for nothing: ${no}`, "yellow"); return; }
+  if (g.world.hire) g.removeMonster(m);
+  g.msg(`${what}, steps out of the cell, free, and comes along with you for nothing.`, "lightgreen");
 }
 
 /** How many companions one can pay at a time, where there is no group to join. */

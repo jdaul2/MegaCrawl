@@ -1,5 +1,5 @@
 import { ladderUp, stairFacing } from "../dungeon/stairs";
-import { STAIR_COLOURS, buildLadder, buildStairs } from "./stairs";
+import { LADDER_HOLE, STAIR_COLOURS, buildLadder, buildStairs } from "./stairs";
 import { doorwayAt } from "../dungeon/doors";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -143,6 +143,10 @@ export class LevelView {
   outlook?: Outlook;
 
   /** The way to a moon with a face, overhead or out of the windows, if this level has one. */
+  /** Is it the moon over Zot? */
+  get moonZot(): boolean {
+    return (this.terrain?.theme.sky ?? this.outlook?.sky)?.moonFace === "zot";
+  }
   get moonDir(): THREE.Vector3 | undefined {
     const sky = this.terrain?.theme.sky;
     if (sky?.moonFace) return sunDirection(sky);
@@ -594,10 +598,17 @@ export class LevelView {
       const c = y * W1 + x;
       // Stairs down and shafts go through the floor.
       if (f !== F.STAIRS_DOWN && !(f === F.TRAP && l.traps.get(l.idx(x, y))?.type === "shaft")) idx.push(c, c + W1, c + 1, c + 1, c + W1, c + W1 + 1);
-      // A ladder up goes through a hole in the ceiling.
-      if (T.roofed(x, y) && !ladderUp(l, x, y)) for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-        cpos.push((x + ox) * TILE, T.top(x, y, x + ox, y + oy), (y + oy) * TILE);
-        cuv.push(x + ox, y + oy);
+      if (!T.roofed(x, y)) continue;
+      // A ladder up goes through a hole in the ceiling as wide as its shaft: the ceiling round it is eight pieces.
+      const cuts = ladderUp(l, x, y) ? [0, 0.5 - LADDER_HOLE / TILE, 0.5 + LADDER_HOLE / TILE, 1] : [0, 1];
+      const t00 = T.top(x, y, x, y), t10 = T.top(x, y, x + 1, y), t01 = T.top(x, y, x, y + 1), t11 = T.top(x, y, x + 1, y + 1);
+      for (let j = 0; j < cuts.length - 1; j++) for (let i = 0; i < cuts.length - 1; i++) {
+        if (cuts.length > 2 && i === 1 && j === 1) continue;
+        for (const [oi, oj] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+          const fx = cuts[i + oi], fy = cuts[j + oj];
+          cpos.push((x + fx) * TILE, (t00 * (1 - fx) + t10 * fx) * (1 - fy) + (t01 * (1 - fx) + t11 * fx) * fy, (y + fy) * TILE);
+          cuv.push(x + fx, y + fy);
+        }
       }
     }
     const geo = this.track(new THREE.BufferGeometry());
@@ -723,20 +734,85 @@ export class LevelView {
     const wall = (a: number, b: number) => isSolid(l.get(a, b)) || isWallLike(l.get(a, b));
     const [fx, fy] = cells[0], [lx, ly] = cells[n - 1], ex = alongX ? 1 : 0, ey = alongX ? 0 : 1;
     const hung = !wall(fx - ex, fy - ey) && wall(lx + ex, ly + ey) ? -1 : 1;
+    // A locked one (keys.ts) looks it, and still does once it has been unlocked: the door of a treasure room is iron-banded
+    // black oak with a great lock plate, that of a cell plain iron with a barred grille.
+    const lock = cells.map(([a, b]) => l.locks?.get(l.idx(a, b))).find((k) => k)?.kind;
+    const black = lock && this.track(stuff("metal", 0x24242a, { roughness: 0.55 }, 1.5)), hole = lock && this.track(new THREE.MeshBasicMaterial({ color: 0x050403 }));
+    const oak = lock === "vault" ? this.track(stuff("wood", 0x2e1c12, { vertexColors: true })) : undefined, plate = lock === "cell" ? this.track(stuff("metal", 0x3e4048, { roughness: 0.6 }, 1.2)) : undefined;
+    const lockedLeaf = (pivot: THREE.Group, e: number) => {
+      const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rot: [number, number, number] = [0, 0, 0], sc: [number, number, number] = [1, 1, 1]) => {
+        const o = new THREE.Mesh(this.track(geo), m);
+        o.position.set(e * x, y, z);
+        o.rotation.set(...rot);
+        o.scale.set(...sc);
+        pivot.add(o);
+        return o;
+      };
+      const both = (f: (z: number) => void) => { f(-1); f(1); };
+      const stud = (x: number, y: number, z: number, r = 0.035) => put(new THREE.SphereGeometry(r, 6, 4), black!, x, y, z, [0, 0, 0], [1, 1, 0.6]);
+      // The lock: a plate on each face near the free edge, a keyhole through it, and a bolt into the jamb.
+      const lx = w - (lock === "vault" ? 0.38 : 0.32), ly = h * 0.46;
+      both((s) => {
+        const z = s * (lock === "vault" ? 0.1 : 0.07);
+        put(new THREE.BoxGeometry(0.46, 0.6, 0.04), black!, lx, ly, z);
+        put(new THREE.BoxGeometry(0.36, 0.5, 0.05), lock === "vault" ? brass : iron, lx, ly, z + s * 0.01);
+        put(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 10), hole!, lx, ly + 0.08, z + s * 0.03, [Math.PI / 2, 0, 0]);
+        put(new THREE.CylinderGeometry(0.025, 0.05, 0.16, 4), hole!, lx, ly - 0.03, z + s * 0.03, [0, 0, 0], [1, 1, 0.25]);
+        for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) stud(lx + dx * 0.19, ly + dy * 0.25, z + s * 0.025, 0.03);
+        put(new THREE.BoxGeometry(w - lx + 0.05, 0.09, 0.06), black!, (lx + w) / 2 + 0.05, ly - 0.2, z + s * 0.02);
+        // A heavy ring to pull it by.
+        put(new THREE.SphereGeometry(0.06, 8, 5), black!, lx, ly - 0.42, z + s * 0.02, [0, 0, 0], [1, 1, 0.7]);
+        put(new THREE.TorusGeometry(0.13, 0.025, 5, 12), black!, lx, ly - 0.55, z + s * 0.045, [s * 0.2, 0, 0]);
+      });
+      if (lock === "vault") {
+        put(planks(w, h, 0.16), oak!, w / 2, h / 2, 0);
+        // Iron bands across, nailed with big round heads, and down both edges.
+        for (const v of [0.07, 0.3, 0.62, 0.93]) {
+          put(new THREE.BoxGeometry(w + 0.02, 0.17, 0.2), black!, w / 2, h * v, 0);
+          const n = Math.max(3, Math.round(w / 0.26));
+          for (let i = 0; i < n; i++) both((s) => { const x = 0.12 + (i * (w - 0.24)) / (n - 1); if (Math.abs(x - lx) > 0.26 || Math.abs(h * v - ly) > 0.4) stud(x, h * v, s * 0.105); });
+        }
+        for (const x of [0.07, w - 0.07]) put(new THREE.BoxGeometry(0.14, h, 0.19), black!, x, h / 2, 0);
+        // Long hinge straps ending in spear points.
+        for (const v of [0.18, 0.8]) both((s) => {
+          put(new THREE.BoxGeometry(w * 0.6, 0.13, 0.03), black!, w * 0.3, h * v, s * 0.1);
+          put(new THREE.ConeGeometry(0.11, 0.2, 4), black!, w * 0.6 + 0.09, h * v, s * 0.1, [0, 0, -e * Math.PI / 2], [1, 1, 0.3]);
+        });
+      } else {
+        // Iron plates round a small barred grille near the top.
+        const gw = Math.min(0.56, w * 0.4), g0 = h * 0.66, g1 = h * 0.84, gx = w / 2, t = 0.1;
+        put(new THREE.BoxGeometry(w, g0, t), plate!, w / 2, g0 / 2, 0);
+        put(new THREE.BoxGeometry(w, h - g1, t), plate!, w / 2, (g1 + h) / 2, 0);
+        for (const sd of [-1, 1]) { const ww = (w - gw) / 2; put(new THREE.BoxGeometry(ww, g1 - g0, t), plate!, gx + sd * (gw + ww) / 2, (g0 + g1) / 2, 0); }
+        both((s) => {
+          for (const [x, y, bw, bh] of [[gx, g0 - 0.04, gw + 0.16, 0.08], [gx, g1 + 0.04, gw + 0.16, 0.08], [gx - gw / 2 - 0.04, (g0 + g1) / 2, 0.08, g1 - g0], [gx + gw / 2 + 0.04, (g0 + g1) / 2, 0.08, g1 - g0]]) put(new THREE.BoxGeometry(bw, bh, 0.04), black!, x, y, s * 0.06);
+          // Riveted ribs across and round the edge.
+          for (const v of [0.1, 0.4, 0.97]) { put(new THREE.BoxGeometry(w, 0.1, 0.03), black!, w / 2, h * v, s * 0.06); for (let i = 0; i < 6; i++) stud(0.1 + (i * (w - 0.2)) / 5, h * v, s * 0.075, 0.028); }
+          for (const x of [0.05, w - 0.05]) put(new THREE.BoxGeometry(0.1, h, 0.03), black!, x, h / 2, s * 0.06);
+          for (const v of [0.18, 0.8]) put(new THREE.BoxGeometry(w * 0.35, 0.12, 0.03), black!, w * 0.175, h * v, s * 0.07);
+        });
+        for (let i = 0; i < 4; i++) put(new THREE.CylinderGeometry(0.025, 0.025, g1 - g0 + 0.04, 6), black!, gx - gw / 2 + (gw * (i + 0.5)) / 4, (g0 + g1) / 2, 0);
+        put(new THREE.BoxGeometry(gw, 0.04, 0.05), black!, gx, (g0 + g1) / 2, 0);
+      }
+    };
     for (const e of gate ? [1, -1] : [hung]) {
-      const pivot = new THREE.Group(), panel = new THREE.Mesh(panelGeo, wood);
-      panel.position.set((e * w) / 2, h / 2, 0);
-      pivot.add(panel);
-      for (const z of [-0.1, 0.1]) {
-        const knob = new THREE.Mesh(knobGeo, brass);
-        knob.position.set(e * (w - 0.2), WALL_HEIGHT * 0.45, z);
-        pivot.add(knob);
+      const pivot = new THREE.Group();
+      if (lock) lockedLeaf(pivot, e);
+      else {
+        const panel = new THREE.Mesh(panelGeo, wood);
+        panel.position.set((e * w) / 2, h / 2, 0);
+        pivot.add(panel);
+        for (const z of [-0.1, 0.1]) {
+          const knob = new THREE.Mesh(knobGeo, brass);
+          knob.position.set(e * (w - 0.2), WALL_HEIGHT * 0.45, z);
+          pivot.add(knob);
+        }
       }
       for (const v of [0.18, 0.8]) {
         const strap = new THREE.Mesh(strapGeo, iron), pin = new THREE.Mesh(pinGeo, iron);
-        strap.position.set(e * (strapW / 2 + 0.1), h * v, 0);
+        if (!lock) { strap.position.set(e * (strapW / 2 + 0.1), h * v, 0); pivot.add(strap); }
         pin.position.set(e * 0.09, h * v, -swing * 0.09);
-        pivot.add(strap, pin);
+        pivot.add(pin);
       }
       const base = alongX ? 0 : -Math.PI / 2, turn = e * swing;
       pivot.position.set(cx - (alongX ? e * half : 0), ground, cz - (alongX ? 0 : e * half));

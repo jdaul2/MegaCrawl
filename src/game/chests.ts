@@ -2,9 +2,10 @@
 // always holds something great besides. They stand against a wall, so nobody has to walk through one.
 import { F, isSolid, isWallLike } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
-import { coinflip, pick, rand, random2, randomRange, rollDice, weighted } from "../rng";
+import { coinflip, oneChanceIn, pick, rand, random2, randomRange, rollDice, weighted } from "../rng";
 import { tileX, tileY } from "./actor";
 import type { Game } from "./game";
+import { spendKey } from "./keys";
 import { type Item, type ItemClass, forceArtefact, makeArmour, makeItem, makeJewellery, makeUnrand, makeWeapon, newItem } from "./items";
 
 export interface Chest {
@@ -16,6 +17,8 @@ export interface Chest {
   dx: number;
   dy: number;
   enchanted: boolean;
+  /** A grand treasure chest: locked, opened only with a key (keys.ts), and always holds an artefact and a pile of gold. */
+  grand?: boolean;
   open: boolean;
   /** Item level of what's inside. */
   level: number;
@@ -34,7 +37,8 @@ export function placeChests(l: Level, ilevel: number): void {
   const want: boolean[] = [];
   for (let n = weighted([[0, 40], [1, 40], [2, 20]])!; n > 0; n--) want.push(false);
   if (rand() < ENCHANTED_CHANCE) want.push(true);
-  if (!want.length) return;
+  const grand = rand() < GRAND_CHANCE;
+  if (!want.length && !grand) return;
   const start = l.arrival ?? (l.stairs[0] && [l.stairs[0].x, l.stairs[0].y]);
   const near = start && l.distanceMap(start[0], start[1], (f) => !isSolid(f) || isDoor(f), 999);
   for (const enchanted of want) {
@@ -44,10 +48,18 @@ export function placeChests(l: Level, ilevel: number): void {
       && !l.balconies.some((b) => Math.abs(b.x - x) < 5 && Math.abs(b.y - y) < 5));
     if (p) addChest(l, p[0], p[1], pick(back(p[0], p[1])), enchanted, ilevel);
   }
+  if (grand) {
+    const back = (x: number, y: number) => DIRS.filter(([dx, dy]) => plainWall(l.get(x + dx, y + dy)));
+    const p = l.randomFloor((x, y) => back(x, y).length > 0 && (!near || near[l.idx(x, y)] > 6) && !chestAt(l, x, y) && !DIRS.some(([dx, dy]) => isDoor(l.get(x + dx, y + dy))));
+    if (p) addChest(l, p[0], p[1], pick(back(p[0], p[1])), false, ilevel + 5, true);
+  }
 }
 
-export function addChest(l: Level, x: number, y: number, [dx, dy]: readonly [number, number], enchanted: boolean, level: number): Chest {
-  const c: Chest = { x, y, dx, dy, enchanted, open: false, level };
+/** Chance of a grand treasure chest standing about on a floor, besides those in locked rooms (keys.ts). */
+const GRAND_CHANCE = 1 / 12;
+
+export function addChest(l: Level, x: number, y: number, [dx, dy]: readonly [number, number], enchanted: boolean, level: number, grand = false): Chest {
+  const c: Chest = { x, y, dx, dy, enchanted, open: false, level, ...(grand ? { grand } : {}) };
   (l.chests ??= []).push(c);
   return c;
 }
@@ -72,9 +84,20 @@ export function chestInReach(g: Game, reach = 1.5): Chest | undefined {
   return best;
 }
 
-export const chestName = (c: Chest): string => (c.enchanted ? "an enchanted treasure chest" : "a treasure chest");
+export const chestName = (c: Chest): string => (c.grand ? "a grand treasure chest" : c.enchanted ? "an enchanted treasure chest" : "a treasure chest");
 
 const gold = (n: number): Item => { const it = newItem("gold", "gold"); it.quantity = n; return it; };
+
+/** An artefact, made or legendary. */
+function artefact(level: number): Item {
+  if (oneChanceIn(5)) { const u = makeUnrand(); if (u) return u; }
+  for (let i = 0; i < 30; i++) {
+    const it = weighted<() => Item>([[() => makeWeapon(level), 4], [() => makeArmour(level), 4], [() => makeJewellery(level), 2]])!();
+    if (!it.art) forceArtefact(it, level);
+    if (it.art) return it;
+  }
+  return makeUnrand() ?? newItem("scroll", "SCR_ACQUIREMENT");
+}
 
 /** The one thing an enchanted chest always holds. */
 export function greatPrize(level: number): Item {
@@ -105,6 +128,7 @@ export function greatPrize(level: number): Item {
 
 export function chestContents(c: Chest): Item[] {
   const out: Item[] = [];
+  if (c.grand) return [artefact(c.level), gold(250 + c.level * 40 + 10 * rollDice(10, 10))];
   if (c.enchanted) {
     out.push(greatPrize(c.level));
     for (let n = randomRange(3, 5); n > 0; n--) out.push(makeItem(c.level + 8, pick<ItemClass>(["weapon", "armour", "jewellery", "potion", "scroll", "wand", "book"])));
@@ -115,15 +139,21 @@ export function chestContents(c: Chest): Item[] {
   return out;
 }
 
-export function openChest(g: Game, c: Chest): void {
+/** `picked`: the Pick Lock spell opened a grand one, with no key and hardly a sound. */
+export function openChest(g: Game, c: Chest, picked = false): void {
   if (c.open) return;
+  let key: string | undefined;
+  if (c.grand && !picked) {
+    key = spendKey(g);
+    if (!key) { g.msg("The grand treasure chest is locked. It needs a key.", "darkgrey"); return; }
+  }
   c.open = true;
   const [x, y] = chestSpot(c), items = chestContents(c);
-  g.msg(c.enchanted ? "The enchanted chest's seals melt away, and light pours out!" : "You open the treasure chest.", c.enchanted ? "yellow" : "white");
+  g.msg(c.grand && picked ? "The grand chest's lock turns by itself with a soft click. The lid falls back, and treasure spills out!" : c.grand ? `You turn the ${key} in the lock. The lid of the grand chest falls back, and treasure spills out!` : c.enchanted ? "The enchanted chest's seals melt away, and light pours out!" : "You open the treasure chest.", c.enchanted || c.grand ? "yellow" : "white");
   g.sfx({ k: "chest", chest: c });
   // Everything flies out and lands in front of it.
-  items.forEach((it, i) => toss(g, it, c.x, c.y, x, y, c.enchanted ? 0.5 + i * 0.16 : 0.3 + i * 0.1));
-  g.noise(c.x, c.y, c.enchanted ? 6 : 3);
+  items.forEach((it, i) => toss(g, it, c.x, c.y, x, y, c.enchanted || c.grand ? 0.5 + i * 0.16 : 0.3 + i * 0.1));
+  g.noise(c.x, c.y, picked ? 1 : c.enchanted || c.grand ? 6 : 3);
 }
 
 /** Drops an item on or next to (cx, cy), thrown from (x, y) after `delay` seconds. */

@@ -2,7 +2,7 @@
 // the trick, and scenes with a story to them. They are pieces: a kind, a cell, which way it faces if it is on a wall, and a
 // little state that changes (kept in step with everybody's screen by its revision, `v`). What is rendered is worked out
 // from them alone.
-import { F, isWallLike } from "../dungeon/feature";
+import { F, isSolid, isWallLike } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
 import { absDepth, pickMonster } from "../dungeon/population";
 import { spawnMonster } from "../dungeon/builder";
@@ -13,6 +13,9 @@ import { addStatus, tileX, tileY } from "./actor";
 import type { Game } from "./game";
 import { type Item, artefactFrom, itemName, makeItem, newItem } from "./items";
 import { mysteryHint, useMystery } from "./mysteries";
+import { harmlessMutation, mutate } from "./mutations";
+import { banishPlayer } from "../dungeon/special";
+import { TURN_SECONDS } from "../constants";
 
 export type PieceKind =
   // puzzle rooms
@@ -20,9 +23,11 @@ export type PieceKind =
   | "valve" | "dial"
   // scenes
   | "skeleton" | "corpse" | "lamp" | "bedroll" | "ashes" | "note" | "drag" | "pot" | "board" | "claws" | "bar" | "shelf" | "page" | "victim"
-  | "chalk" | "sign" | "bones" | "table" | "ribs" | "barrier" | "shade" | "gear" | "bowl" | "idol" | "rope"
+  | "chalk" | "sign" | "bones" | "table" | "barrier" | "shade" | "gear" | "bowl" | "idol" | "rope"
   // mysteries (see mysteries.ts)
-  | "mappiece" | "xmark" | "bigbell" | "tablet" | "journal" | "stars";
+  | "mappiece" | "xmark" | "bigbell" | "tablet" | "journal" | "stars"
+  // the Temple's table
+  | "runetable";
 
 export interface Piece {
   kind: PieceKind;
@@ -567,12 +572,6 @@ const SCENES: Record<string, Scene> = {
     for (const [i, d] of [[0, 1], [2, 1], [1, 3]]) add(l, { kind: "bones", x: w.x + w.ax * i + w.dx * d, y: w.y + w.ay * i + w.dy * d, s: { n: random2(3) }, text: "The bones of a guest." });
     return true;
   },
-  giant(g) {
-    const l = g.level, st = l.stairs.find((s) => s.feat === F.STAIRS_DOWN && [-1, 0, 1].every((a) => [-1, 0, 1].every((b) => (a === 0 && b === 0) || isFloor(l, s.x + a, s.y + b))));
-    if (!st) return false;
-    add(l, { kind: "ribs", x: st.x, y: st.y, s: { r: random2(2) }, text: "The ribcage of a giant, as tall as a house. The stairs go down through it." });
-    return true;
-  },
   barrier(g) {
     const l = g.level, s = carveSuite(l, 2, 2, [], 1, 1, { shared: true, open: false });
     if (!s) return false;
@@ -659,7 +658,12 @@ function spot(p: Piece): [number, number] {
 /** Pieces that sit on the face of a wall. */
 export const WALLED = new Set<PieceKind>(["seal", "gauge", "crack", "pull", "dial", "valve", "board", "bar", "shelf", "chalk", "sign", "barrier", "idol", "tablet"]);
 /** And those that are only looked at. */
-const PLAIN = new Set<PieceKind>(["plate", "mark", "drag", "claws", "shade", "ribs"]);
+const PLAIN = new Set<PieceKind>(["plate", "mark", "drag", "claws", "shade"]);
+
+/** Whether a piece isn't there yet for this player: the Cartographer's X shows only to whoever has the whole map. */
+export function hiddenFrom(g: Game, pc: Piece): boolean {
+  return pc.kind === "xmark" && !pc.s.dug && ![0, 1, 2].every((i) => g.player.marks.get(`map_${i}`));
+}
 
 /** The piece you face and could reach, if any. */
 export function pieceInReach(g: Game): Piece | undefined {
@@ -667,7 +671,7 @@ export function pieceInReach(g: Game): Piece | undefined {
   if (!l.pieces?.length) return undefined;
   let best: Piece | undefined, score = 9;
   for (const pc of l.pieces) {
-    if (PLAIN.has(pc.kind) || pc.s.gone) continue;
+    if (PLAIN.has(pc.kind) || pc.s.gone || hiddenFrom(g, pc)) continue;
     const [x, y] = spot(pc), dx = x - p.px, dy = y - p.py, d = Math.hypot(dx, dy);
     const reach = pc.kind === "pull" ? 1.15 : pc.kind === "stars" ? 1.3 : 1.6;
     if (d > reach) continue;
@@ -694,7 +698,13 @@ export function piecePrompt(g: Game, pc: Piece): string {
     case "altarstone": return z?.done ? "[E] Look at the altar" : "[E] Look at the altar; drop something here to offer it";
     case "seal": return z?.kind === "liars" && !z.done ? "[E] Read the door, or open it" : "[E] Read the door";
     case "xmark": return "[E] Dig at the X";
+    case "pot": return Number(pc.s.empty) ? "[E] Look in the pot" : "[E] Drink from the stew";
     case "stars": return "[E] Look up at the painted stars";
+    case "runetable": {
+      const p = g.player;
+      if (Number(pc.s.orb)) return Number(pc.s.ready) ? "[E] Take the Orb of Zot" : "The Orb of Zot lies in the bowl.";
+      return p.hasOrb && !p.marks.get("orb_power") ? "[E] Set the Orb of Zot in the bowl" : "[E] Look at the table";
+    }
     case "dial": return z?.kind === "observatory" ? "[E] Turn the dial" : "[E] Look at the dial";
     case "mappiece": case "journal": case "note": case "page": case "tablet": return "[E] Read it";
     default: return "[E] Look";
@@ -752,10 +762,172 @@ export function usePiece(g: Game, pc: Piece): void {
       return;
     case "gauge": say(`${pc.text} It reads ${Math.round(Number(pc.s.w))}; the notch is at ${pc.s.need}.`); return;
     case "candle": say(Number(pc.s.q) > 0.6 ? "The flame stands quite still." : pc.text ?? ""); return;
+    case "pot": drinkStew(g, pc); return;
+    case "runetable": useTable(g, pc); return;
     default:
       if (pc.kind === "mappiece" || pc.kind === "journal" || pc.kind === "xmark" || pc.kind === "bigbell" || pc.kind === "tablet" || pc.kind === "stars" || (pc.kind === "dial" && z?.kind === "observatory")) { useMystery(g, pc); return; }
       if (pc.text) { if (pc.kind === "note" || pc.kind === "page") g.read(pc.text, "lightgrey"); else say(pc.text); }
   }
+}
+
+// ------------------------------------------------------------------ the table in the Temple
+
+/** How many runes the table in the Temple asks for, and how long the Orb lies in its bowl. */
+export const TABLE_RUNES = 10, TABLE_SECS = 8;
+const TABLE_TEXT = "A low table of black stone, carved all over with runes. A shallow bowl is sunk in its middle, and ten small hollows ring it.";
+
+/** In the Temple, away from the altars and the way in: the table. Once only, however often it is entered. */
+export function placeRuneTable(l: Level): void {
+  if (l.branch !== "BRANCH_TEMPLE" || l.pieces?.some((p) => p.kind === "runetable")) return;
+  const altars: [number, number][] = [];
+  for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) if (l.get(x, y) === F.ALTAR) altars.push([x, y]);
+  const cx = altars.length ? altars.reduce((a, [x]) => a + x, 0) / altars.length : l.w / 2, cy = altars.length ? altars.reduce((a, [, y]) => a + y, 0) / altars.length : l.h / 2;
+  const clear = (x: number, y: number, r: number, ok: (f: F) => boolean) => {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!ok(l.get(x + dx, y + dy) as F)) return false;
+    return true;
+  };
+  let best: [number, number] | undefined, bd = Infinity;
+  for (let y = 2; y < l.h - 2; y++) for (let x = 2; x < l.w - 2; x++) {
+    // Room all round it to walk, and nothing in the way of anything else.
+    if (!clear(x, y, 1, (f) => f === F.FLOOR) || !clear(x, y, 2, (f) => f === F.FLOOR || isWallLike(f))) continue;
+    if (l.items.some((f) => Math.abs(f.x - x) <= 1 && Math.abs(f.y - y) <= 1) || pieceAt(l, x, y)) continue;
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < bd) { bd = d; best = [x, y]; }
+  }
+  // Failing that (a Temple of narrow ways, of trees or water): any floor away from what matters, where standing it doesn't cut
+  // one part of the floor off from another.
+  if (!best) {
+    const open = (f: F) => !isSolid(f);
+    const reach = (bx: number, by: number) => {
+      const seen = new Uint8Array(l.w * l.h);
+      let n = 0;
+      const stack = [from];
+      while (stack.length) {
+        const i = stack.pop()!, x = i % l.w, y = (i / l.w) | 0;
+        if (seen[i] || (x === bx && y === by) || !open(l.feat[i] as F)) continue;
+        seen[i] = 1; n++;
+        for (const [dx, dy] of DIRS) if (x + dx >= 0 && y + dy >= 0 && x + dx < l.w && y + dy < l.h) stack.push(l.idx(x + dx, y + dy));
+      }
+      return n;
+    };
+    // From the way in, or anywhere open.
+    const up = l.stairs[0], from = up ? l.idx(up.x, up.y) : l.feat.findIndex((f) => open(f as F));
+    const all = reach(-1, -1);
+    const cands: [number, number, number][] = [];
+    for (let y = 1; y < l.h - 1; y++) for (let x = 1; x < l.w - 1; x++) {
+      if (l.get(x, y) !== F.FLOOR || l.items.some((f) => f.x === x && f.y === y) || pieceAt(l, x, y)) continue;
+      let floors = 0, bad = false;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const f = l.get(x + dx, y + dy) as F;
+        if (f === F.FLOOR) floors++;
+        else if (!isWallLike(f) && f !== F.SHALLOW_WATER && f !== F.DEEP_WATER && f !== F.TREE) bad = true;
+      }
+      // Beside lava or some such only if nothing else will do.
+      if (floors >= 4) cands.push([x, y, Math.hypot(x - cx, y - cy) - floors + (bad ? 1000 : 0)]);
+    }
+    cands.sort((a, b) => a[2] - b[2]);
+    for (const [x, y] of cands) if (reach(x, y) === all - 1) { best = [x, y]; break; }
+    // And failing that, a niche cut for it in a wall, open to the floor.
+    if (!best) {
+      let bd2 = Infinity;
+      for (let y = 1; y < l.h - 1; y++) for (let x = 1; x < l.w - 1; x++) {
+        if (!isWallLike(l.get(x, y) as F) || l.get(x, y) === F.PERMAROCK) continue;
+        const floors = DIRS.filter(([dx, dy]) => l.get(x + dx, y + dy) === F.FLOOR).length;
+        if (!floors) continue;
+        const d = Math.hypot(x - cx, y - cy) - floors * 2;
+        if (d < bd2) { bd2 = d; best = [x, y]; }
+      }
+    }
+  }
+  if (!best) return;
+  const [x, y] = best;
+  l.set(x, y, F.STATUE);
+  add(l, { kind: "runetable", x, y, s: { orb: 0, ready: 0, t: -1, by: -1 }, text: TABLE_TEXT });
+}
+
+const COUNT = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+/** E at the table: look at it; or, with the Orb, set it in its bowl with whatever runes you have; or, once it is done,
+ *  take it back, charged if every hollow was lit and as it was if not. */
+function useTable(g: Game, pc: Piece): void {
+  const p = g.player, say = (t: string, c = "lightgrey") => g.msg(t, c);
+  if (Number(pc.s.orb)) {
+    if (!Number(pc.s.ready)) { say("The Orb of Zot lies in the bowl, its light rising and rising. It is not done.", "lightmagenta"); return; }
+    const by = Number(pc.s.by);
+    if (by !== p.uid && g.floor.games.some((o) => o.player.uid === by && o.player.hp > 0)) { say("It isn't yours to take."); return; }
+    const full = tableFull(pc);
+    p.hasOrb = true;
+    Object.assign(pc.s, { orb: 0, ready: 0, t: -1, by: -1, n: 0 });
+    touch(pc);
+    if (!full) {
+      p.marks.delete("orb_power");
+      g.sfx({ k: "piece", x: pc.x, y: pc.y, what: "orbback" });
+      say("You lift the Orb of Zot out of the bowl. It is just as it was.", "lightmagenta");
+      return;
+    }
+    p.marks.set("orb_power", 1);
+    g.sfx({ k: "piece", x: pc.x, y: pc.y, what: "orbtaken" });
+    say("You lift the Orb of Zot out of the bowl. It is warm, and heavier than it was, and its light no longer flickers.", "lightmagenta");
+    return;
+  }
+  if (p.hasOrb && p.marks.get("orb_power")) { say("The hollows brighten as you come near, then fade. There is nothing more for them to do.", "lightmagenta"); return; }
+  if (p.hasOrb) {
+    if (!g.canAct()) return;
+    const n = Math.min(TABLE_RUNES, p.runes.length);
+    p.hasOrb = false;
+    Object.assign(pc.s, { orb: 1, ready: 0, t: g.world.time, by: p.uid, n });
+    touch(pc);
+    g.sfx({ k: "piece", x: pc.x, y: pc.y, what: "empower" });
+    say(n ? `You set the Orb of Zot in the bowl. Your runes blaze, and ${COUNT[n]} point${n > 1 ? "s" : ""} of light leap${n > 1 ? "" : "s"} from them into the hollows round it.`
+      : "You set the Orb of Zot in the bowl. Its light stirs, but the hollows round it stay dark.", "lightmagenta");
+    return;
+  }
+  say(`${TABLE_TEXT}${p.runes.length >= TABLE_RUNES ? " The hollows glow faintly as you come near." : ""}`);
+}
+
+/** Whether the Orb in the bowl had every hollow lit (an older table, without the count, had). */
+export function tableFull(pc: Piece): boolean {
+  return pc.s.n === undefined || Number(pc.s.n) >= TABLE_RUNES;
+}
+
+/** The table, each step: the Orb in its bowl is done after a while; awakened, if every hollow was lit. */
+function tickTable(g: Game): void {
+  for (const pc of g.level.pieces ?? []) {
+    if (pc.kind !== "runetable" || !Number(pc.s.orb) || Number(pc.s.ready) || g.world.time - Number(pc.s.t) < TABLE_SECS) continue;
+    pc.s.ready = 1;
+    touch(pc);
+    const full = tableFull(pc), n = Number(pc.s.n);
+    g.sfx({ k: "piece", x: pc.x, y: pc.y, what: full ? "orbready" : "orbfizzle" });
+    const text = full ? "The light in the bowl steadies. The Orb of Zot is ready."
+      : `The light in the bowl gutters and sinks back. ${n ? `Only ${COUNT[n]} of the ten hollows ${n > 1 ? "were" : "was"} lit, and it was not enough.` : "None of the ten hollows was lit."}`;
+    for (const o of g.floor.games) if (o.player.uid === Number(pc.s.by)) o.msg(text, full ? "lightmagenta" : "lightgrey");
+  }
+}
+
+/** The goblins' stew: a mouthful, and what it does to you, poison, a change in you, or the Abyss; then the pot is empty. */
+function drinkStew(g: Game, pc: Piece): void {
+  const p = g.player;
+  if (Number(pc.s.empty)) { g.msg(pc.text ?? "The pot is empty.", "lightgrey"); return; }
+  if (!g.canAct() || p.attackCooldown > 0) return;
+  p.attackCooldown = TURN_SECONDS;
+  pc.s.empty = 1;
+  pc.text = "A big iron pot, scraped clean. Something is burnt onto the bottom.";
+  touch(pc);
+  g.sfx({ k: "use", what: "slurp" });
+  const r = rand();
+  if (r < 0.45) {
+    g.msg("You drink down the goblins' stew. Your stomach heaves: there was something in it that should not have been.", "lightgreen");
+    g.poison(p, 3 + random2(4), null);
+    return;
+  }
+  const mut = r < 0.85 ? harmlessMutation(p) : undefined;
+  if (mut) {
+    g.msg("You drink down the goblins' stew. It tastes of nothing you can name, and something in you changes.", "lightmagenta");
+    mutate(g, mut);
+    return;
+  }
+  g.msg("You drink down the goblins' stew. The room tilts, and keeps on tilting...", "magenta");
+  banishPlayer(g, "The world falls away beneath you.");
 }
 
 function ringBell(g: Game, pc: Piece): void {
@@ -918,6 +1090,7 @@ export function wordsHeard(g: Game, text: string): boolean {
 /** Once a step, for each floor. */
 export function tickPieces(g: Game, dt: number): void {
   const l = g.level;
+  tickTable(g);
   if (!l.puzzles?.length) return;
   const people = g.floor.games.map((o) => o.player).filter((p) => p.hp > 0);
   for (const [i, z] of l.puzzles.entries()) {

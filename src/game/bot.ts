@@ -58,7 +58,7 @@ const LOST_SECS = 15;
 
 /** Of no use in a fight, or only with more thought than this. */
 const NOT = new Set(["SPELL_PASSWALL", "SPELL_BLINK", "SPELL_SWIFTNESS", "SPELL_BLASTMOTE", "SPELL_SPIKE_LAUNCHER", "SPELL_FROZEN_RAMPARTS", "SPELL_OZOCUBUS_ARMOUR", "SPELL_CONFUSING_TOUCH", "SPELL_TELEPORT_OTHER", "SPELL_ANIMATE_DEAD",
-  "SPELL_APPORTATION", "SPELL_SILENCE", "SPELL_DISJUNCTION", "SPELL_GOLUBRIAS_PASSAGE", "SPELL_DIG", "SPELL_MANIFOLD_ASSAULT"]);
+  "SPELL_APPORTATION", "SPELL_PICK_LOCK", "SPELL_SILENCE", "SPELL_DISJUNCTION", "SPELL_GOLUBRIAS_PASSAGE", "SPELL_DIG", "SPELL_MANIFOLD_ASSAULT"]);
 /** Cast on oneself before the blows begin. */
 const BUFFS = new Set(["SPELL_JINXBITE", "SPELL_RENDING_BLADE"]);
 /** How far spells go that Crawl gives no range, or one step. */
@@ -648,7 +648,8 @@ export class Bot {
     }
     for (const c of l.chests ?? []) {
       const i = l.idx(c.x, c.y);
-      if (c.open || !l.explored[i] || Math.hypot(c.x + 0.5 - p.px, c.y + 0.5 - p.py) > R || Math.hypot(c.x + 0.5 - to.player.px, c.y + 0.5 - to.player.py) > LEASH || !this.rested(`f${i}`) || !this.first(`c${i}`, 12)) continue;
+      // A grand chest is left for the people: it takes a key.
+      if (c.open || c.grand || !l.explored[i] || Math.hypot(c.x + 0.5 - p.px, c.y + 0.5 - p.py) > R || Math.hypot(c.x + 0.5 - to.player.px, c.y + 0.5 - to.player.py) > LEASH || !this.rested(`f${i}`) || !this.first(`c${i}`, 12)) continue;
       offer(c.x, c.y, 4, () => { if (!c.open) { botTalk(g, "mateChest"); this.do({ k: "chest", x: c.x, y: c.y }); } return false; });
     }
     if (!best) { this.spare("errand", 2); return false; }

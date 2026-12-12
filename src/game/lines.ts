@@ -8,16 +8,22 @@ export type Situation =
   | "notice" | "again" | "taunt" | "gloat" | "hurt" | "dying" | "flee" | "beg" | "lastwords" | "avenge" | "shaken" | "search" | "lost" | "triumph" | "missed"
   /** Trumpets out of nowhere; and from somebody they see. */
   | "noise" | "racket"
+  /** The Orb of Zot is taken before their eyes, by an enemy or a friend; the dungeon shakes after it. */
+  | "orbTaken" | "allyOrb" | "quake" | "allyQuake"
+  /** On the tower top at the end (finale.ts): the moon coming for them. */
+  | "allyMoon"
   /** Alone. */
   | "mutter" | "dream"
   /** On your side. */
   | "allyIdle" | "allyFight" | "allyWorry" | "allyHurt" | "allyCheer" | "allyMourn"
   /** Those for hire: to whoever comes by, and while they wait. */
-  | "mercHail" | "mercIdle"
+  | "mercHail" | "mercIdle" | "mercOrb"
   /** Somebody reads a scroll or drinks a potion where they can see it; friends see it too. */
   | "seeRead" | "seeDrink" | "allySeeRead" | "allySeeDrink"
   /** What they've heard about the puzzles, scenes and mysteries of this floor and the dungeon; the weather blowing in; the moon outside at night. */
   | "rumor" | "weather" | "moon"
+  /** Out on a balcony, or under the open sky: in the day, and at dusk or dawn. */
+  | "vista" | "dusk"
   /** Bots, about what they do: given something, buying, joining a god, praying to theirs, opening a chest, putting on what they found, drinking from a fountain. */
   | "mateThanks" | "mateBuy" | "matePray" | "mateKneel" | "mateChest" | "mateGear" | "mateDrink"
   /** Answers to what you say. */
@@ -68,6 +74,10 @@ export const RULES: Rule[] = [
   { on: "notice", who: "cruel", say: ["I'm going to take my time with you.", "Oh, I do hope you scream."] },
   { on: "notice", is: (c) => c.foeHp < 0.4, say: ["Look at the blood. Somebody started without us.", "You can barely stand!", "Half the work is done already."] },
   { on: "notice", is: (c) => c.foe.hasOrb, mood: "shocked", say: ["The Orb! It has the Orb!", "That isn't yours! Put it back!", "Don't let it reach the stairs!"] },
+  { on: "notice", who: "rough", is: (c) => c.foe.hasOrb, mood: "angry", say: ["Thief! It's got the Orb!", "That's the Orb! Get it!", "Nobody leaves with that. Nobody!"] },
+  { on: "notice", who: "brute", is: (c) => c.foe.hasOrb, mood: "angry", say: ["Orb! Give Orb!", "You take Orb? Me take head!"] },
+  { on: "notice", who: "high", is: (c) => c.foe.hasOrb, mood: "angry", say: ["You carry what was never yours. Give it to me.", "So you are the one. Every voice down here is screaming your name."] },
+  { on: "notice", who: "craven", is: (c) => c.foe.hasOrb, mood: "scared", say: ["It has the Orb. Oh, gods. It has the Orb."] },
   { on: "notice", is: (c) => c.much && c.foeHp > 0.5, mood: "scared", say: ["That's the one. That's the one they talk about.", "Nobody said it would be that one!", "We can't fight that. Nobody can fight that."] },
   { on: "notice", is: (c) => !!c.dead, mood: "angry", say: ["You! You killed {dead}!", "That's the {foe} that got {dead}!", "{Dead} is still warm, and you come walking in here?"] },
   { on: "notice", is: (c) => c.fallen >= 4, mood: "scared", say: ["So you're why it's gone so quiet.", "{Fallen} of us. You killed {fallen} of us!"] },
@@ -115,6 +125,8 @@ export const RULES: Rule[] = [
   { on: "taunt", is: (c) => c.god === "Trog", say: ["Where's your Trog now?"] },
   { on: "taunt", is: (c) => !!c.god && c.god !== "Beogh", say: ["{God} can't hear you down here.", "Pray to {god}. It will not save you."] },
   { on: "taunt", is: (c) => c.foe.hasOrb, say: ["Give back the Orb!", "It will kill you before I do."] },
+  { on: "taunt", who: "rough", is: (c) => c.foe.hasOrb, say: ["You'll never reach the stairs with that!", "Drop it and maybe you live!"] },
+  { on: "taunt", who: "high", is: (c) => c.foe.hasOrb, say: ["We will take it back from your cold hands.", "The whole dungeon is coming for you."] },
   { on: "taunt", is: (c) => c.runes >= 3, say: ["All those runes, and still it bleeds."] },
   { on: "taunt", is: deep, say: ["How did something like you get this deep?"] },
   // It has struck you hard.
@@ -178,6 +190,27 @@ export const RULES: Rule[] = [
   { on: "noise", is: (c) => c.woken, mood: "shocked", say: ["What? What was that?", "Who's there? I'm awake!"] },
   { on: "noise", who: "brute", is: (c) => c.woken, mood: "angry", say: ["Who wake me?"] },
   { on: "noise", is: (c) => c.mates.length > 0, say: ["{Friend}, did you hear that?"] },
+  // ------------------------------------------------------------------ the Orb of Zot
+  { on: "orbTaken", mood: "shocked", say: ["No! Not the Orb!", "It's taken the Orb!", "The Orb! Sound the alarm!", "Put it back! Put it back!"] },
+  { on: "orbTaken", who: "rough", mood: "angry", say: ["Oi! That's the Orb!", "Get it! Get the Orb back!"] },
+  { on: "orbTaken", who: "brute", mood: "angry", say: ["It take Orb! Smash thief!", "Orb gone! Orb gone!"] },
+  { on: "orbTaken", who: "high", mood: "shocked", say: ["Fool. You have no idea what you hold.", "It has been taken. Everything below will wake."] },
+  { on: "orbTaken", who: "craven", mood: "scared", say: ["The Orb... we're dead. We're all dead."] },
+  { on: "allyOrb", mood: "shocked", say: ["You did it. You actually did it.", "That's it. That's the Orb. Now we run.", "I can feel it from here. Let's go.", "Up. Everything up. Don't stop for anything."] },
+  { on: "allyOrb", who: "rough", mood: "happy", say: ["That's the prize! Now let's get out of here!", "Never thought I'd see it. Move!"] },
+  { on: "allyOrb", who: "brute", mood: "happy", say: ["Boss got Orb! Now we run!"] },
+  { on: "allyMoon", mood: "scared", say: ["Gods... it's looking at us.", "Don't look at it. Don't look at it!", "It's coming closer. Why is it coming closer?", "That isn't the moon. That was never the moon.", "There's nowhere to go. There's nowhere to go!"] },
+  { on: "allyMoon", who: "rough", mood: "scared", say: ["What is that? What is that thing?", "Get down! Get your head down!"] },
+  { on: "allyMoon", who: "brute", mood: "scared", say: ["Sky face! Sky face coming!", "Me no want to be up here!"] },
+  { on: "allyMoon", who: "high", mood: "scared", say: ["It has eyes. It has always had eyes.", "We should never have brought it up here."] },
+  { on: "allyMoon", who: "craven", mood: "scared", say: ["No, no, no. Not up here. Please."] },
+  { on: "allyOrb", who: "high", mood: "thoughtful", say: ["Hold it close. The whole dungeon will want it back.", "So that is what all the dead were for."] },
+  { on: "quake", mood: "scared", say: ["The walls are shaking!", "What's happening?", "Something's coming up from below."] },
+  { on: "quake", who: "brute", mood: "scared", say: ["Ground angry!", "Floor move!"] },
+  { on: "quake", who: "high", mood: "thoughtful", say: ["The deep is waking.", "Something has been taken from below."] },
+  { on: "allyQuake", mood: "scared", say: ["Keep moving. It's only getting worse.", "The whole place is coming apart!", "Don't stop. Don't look back."] },
+  { on: "allyQuake", who: "brute", mood: "scared", say: ["Ground shake! Boss run!"] },
+  { on: "allyQuake", who: "high", mood: "thoughtful", say: ["The dungeon wants it back. Hurry."] },
   { on: "racket", mood: "angry", say: ["Stop that noise!", "My ears!", "You'll wake the whole dungeon!"] },
   { on: "racket", who: "brute", mood: "angry", say: ["Too loud! Me smash!", "Ears hurt!"] },
   { on: "racket", who: "high", mood: "angry", say: ["Enough of that noise!", "Silence, wretch!"] },
@@ -220,6 +253,10 @@ export const RULES: Rule[] = [
   { on: "mercHail", is: deep, say: ["This far down, nobody walks alone. Hire me.", "You made it this deep alone? Don't push your luck. Hire me."] },
   { on: "mercHail", is: (c) => c.foeHp < 0.4, mood: "shocked", say: ["You look half dead. You could use a hand. Mine's for sale.", "Gods, you're a mess. Let me watch your back. For a fee."] },
   { on: "mercIdle", say: ["Quiet down here. Too quiet.", "Gold is no good if nobody pays it.", "I've seen worse floors than this. Not many.", "Someone will come along. Someone always does.", "Still here. Still for hire.", "Press me twice if you mean it, friend.", "I don't bite. Not paying folk, anyway."] },
+  { on: "mercOrb", mood: "angry", say: ["Is that what I think it is? No amount of gold beats that.", "Forget the pay. I'll take the Orb instead.", "Everyone down here would kill for that thing. Why not me?", "Put it down, friend. Slowly.", "That's worth more than every coin in this dungeon. Hand it over!"] },
+  { on: "mercOrb", who: "rough", mood: "angry", say: ["Oi! That's the Orb! Give it here!", "Contract's off. That shiny's mine."] },
+  { on: "mercOrb", who: "high", mood: "angry", say: ["I'm afraid my loyalties have just changed.", "The Orb of Zot. Do you know what that would fetch?"] },
+  { on: "mercOrb", who: "brute", mood: "angry", say: ["Shiny ball! Me want shiny ball!", "Give ball. Or me smash."] },
   { on: "mercIdle", who: "rough", say: ["Waiting. Always waiting.", "Somebody better hire me soon. I'm hungry."] },
   { on: "mercIdle", who: "brute", say: ["Me bored. Want smash.", "Nobody pay. Sad."] },
   { on: "shopGreet", mood: "happy", say: ["Welcome, traveller. [Come closer|Have a look|Come into the light].", "You've nothing to fear here. I only trade.", "Good to see a living face. Come in.", "{Goods}, traveller. Fairly priced.", "I'm {name}. Put your weapon away and have a look."] },
@@ -353,26 +390,26 @@ export const RULES: Rule[] = [
 
   // ------------------------------------------------------------------ rumours: what they've heard about this floor, and the dungeon
   // A puzzle room on this floor.
-  { on: "rumor", is: (c) => c.here.has("weights"), say: ["There's a door near here with scales on it. It wants a weight, and it's fussy about it."] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("weights"), say: ["Door round here wants feeding. Rocks, gold, whatever's heavy."] },
-  { on: "rumor", is: (c) => c.here.has("silence"), say: ["Somewhere on this floor there's a door that only opens if you can keep quiet."] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("silence"), say: ["There's a door here that hates noise. Tiptoe, they say."] },
-  { on: "rumor", is: (c) => c.here.has("darkness"), say: ["There's a door on this floor with writing you can only read in the dark."] },
-  { on: "rumor", who: "high", is: (c) => c.here.has("darkness"), say: ["Some words are written for the dark. There is a door here that knows that."] },
-  { on: "rumor", is: (c) => c.here.has("mirrors"), say: ["There are mirrors on this floor. Turn them right and the light finds the lock."] },
-  { on: "rumor", who: "high", is: (c) => c.here.has("mirrors"), say: ["Someone set mirrors in the walls here. Light is the key, if you can bend it."] },
-  { on: "rumor", is: (c) => c.here.has("offering"), say: ["There's an altar on this floor that wants something you've worn. Not just anything."] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("offering"), say: ["Altar round here wants a gift. Something off your own back."] },
-  { on: "rumor", is: (c) => c.here.has("echoes"), say: ["There are bells on this floor. Ring them back the way you hear them."] },
-  { on: "rumor", who: "high", is: (c) => c.here.has("echoes"), say: ["The bells here sing a little tune. Answer it, and the door listens."] },
-  { on: "rumor", is: (c) => c.here.has("twolevers"), say: ["Two levers on this floor, too far apart for one pair of hands. You'll want a friend for that."] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("twolevers"), say: ["Two levers. Pull them both at once. Good luck doing it on your own."] },
-  { on: "rumor", is: (c) => c.here.has("sundial"), say: ["There's a room here where the light comes in from somewhere. Follow where it falls."] },
-  { on: "rumor", is: (c) => c.here.has("liars"), say: ["Statues on this floor that talk in riddles. One of them lies. Maybe more."] },
-  { on: "rumor", who: "high", is: (c) => c.here.has("liars"), say: ["The statues here speak, but not all of them speak the truth."] },
-  { on: "rumor", is: (c) => c.here.has("drowned"), say: ["There's a flooded room on this floor. Somewhere there's a valve to drain it."] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("drowned"), say: ["Room full of water round here. Turn the wheel and it all drains away."] },
-  { on: "rumor", is: (c) => c.here.has("observatory"), say: ["There's an old observatory on this floor. The rings still turn, if you know which stars."] },
+  { on: "rumor", is: (c) => c.here.has("weights"), say: ["There's a door near here with scales carved on it. Nobody I know has got it open."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("weights"), say: ["Door round here with scales on it. Hungry-looking thing."] },
+  { on: "rumor", is: (c) => c.here.has("silence"), say: ["There's a door on this floor nobody's opened. Folk say it's listening."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("silence"), say: ["Door round here gives me the creeps. Like it's listening."] },
+  { on: "rumor", is: (c) => c.here.has("darkness"), say: ["There's a door on this floor with nothing written on it. Or so it looks."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("darkness"), say: ["There is a door on this floor that keeps what it has to say to itself."] },
+  { on: "rumor", is: (c) => c.here.has("mirrors"), say: ["There are mirrors set in the walls on this floor. Strange place for them."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("mirrors"), say: ["Someone set mirrors in the walls here. I do not care to guess why."] },
+  { on: "rumor", is: (c) => c.here.has("offering"), say: ["There's an old altar on this floor. It looks hungry, if an altar can."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("offering"), say: ["Altar round here. Nobody's left anything on it in years."] },
+  { on: "rumor", is: (c) => c.here.has("echoes"), say: ["There are bells on this floor. They ring by themselves, sometimes."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("echoes"), say: ["The bells on this floor sing now and then, to no one."] },
+  { on: "rumor", is: (c) => c.here.has("twolevers"), say: ["There are levers on this floor, rusted stiff. Some door they belong to, I suppose."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("twolevers"), say: ["Levers round here. Nobody knows what they're for."] },
+  { on: "rumor", is: (c) => c.here.has("sundial"), say: ["There's a room on this floor where daylight gets in. Daylight! Down here."] },
+  { on: "rumor", is: (c) => c.here.has("liars"), say: ["There are statues on this floor that talk. I didn't stay to listen."] },
+  { on: "rumor", who: "high", is: (c) => c.here.has("liars"), say: ["The statues on this floor speak, when they think somebody is listening."] },
+  { on: "rumor", is: (c) => c.here.has("drowned"), say: ["There's a flooded room on this floor. Something glints under the water."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("drowned"), say: ["Room full of water round here. Can't see the bottom."] },
+  { on: "rumor", is: (c) => c.here.has("observatory"), say: ["There's an old observatory on this floor. Sealed up tight."] },
   // Something that happened here.
   { on: "rumor", is: (c) => c.here.has("rope"), say: ["Somebody tried to climb down the outside of this floor. Off a balcony, on a rope.", "There's a rope off one of the ledges here. I wouldn't trust it."] },
   { on: "rumor", is: (c) => c.here.has("ledge"), say: ["There's one sat out on a ledge on this floor. Waiting for rescue, still."] },
@@ -386,23 +423,19 @@ export const RULES: Rule[] = [
   { on: "rumor", is: (c) => c.here.has("chalk"), say: ["Someone drew on the walls here in chalk. Little pictures. A child's, almost."] },
   { on: "rumor", is: (c) => c.here.has("tavern"), say: ["There's an old tavern down here, believe it or not. Nobody's poured a drink in years."] },
   { on: "rumor", who: "rough", is: (c) => c.here.has("tavern"), say: ["There's a tavern on this floor! Dry as a bone, mind."] },
-  { on: "rumor", is: (c) => c.here.has("giant"), say: ["There are ribs on this floor as big as a house. Whatever it was, something killed it."] },
-  { on: "rumor", who: "brute", is: (c) => c.here.has("giant"), say: ["Big bones here. Bigger than me."] },
   { on: "rumor", is: (c) => c.here.has("barrier"), say: ["There's a wall of force on this floor, and something behind it knocks back."] },
   { on: "rumor", is: (c) => c.here.has("piles"), say: ["Heaps of gear on this floor. Whoever owned it isn't coming back for it."] },
-  { on: "rumor", is: (c) => c.here.has("shrine"), say: ["There's a little shrine here with an empty bowl. It's waiting for something."] },
+  { on: "rumor", is: (c) => c.here.has("shrine"), say: ["There's a little shrine on this floor. Nobody tends it any more."] },
   // A mystery that runs through the dungeon, with a piece of it here.
-  { on: "rumor", is: (c) => c.here.has("mappiece"), say: ["Someone found a scrap of an old map on this floor. The Cartographer's, they said."] },
-  { on: "rumor", is: (c) => c.here.has("xmark"), say: ["There's an X scratched into the floor somewhere here. Who marks a spot, down here?"] },
-  { on: "rumor", who: "rough", is: (c) => c.here.has("xmark"), say: ["X marks the spot, eh? There's one on this floor. Bring a shovel."] },
-  { on: "rumor", is: (c) => c.here.has("journal"), say: ["There are pages from somebody's journal on this floor. Read them, if you find them."] },
-  { on: "rumor", is: (c) => c.here.has("bigbell"), say: ["There's a great bell on this floor. Ring it and the whole dungeon hears."] },
-  { on: "rumor", is: (c) => c.here.has("tablet"), say: ["There's a stone tablet here about bells. The order matters, so they say."] },
-  { on: "rumor", is: (c) => c.here.has("stars"), say: ["Someone painted stars on a ceiling on this floor. Look up now and then."] },
+  { on: "rumor", is: (c) => c.here.has("mappiece"), say: ["They say the Cartographer came through this floor once. Lost something."] },
+  { on: "rumor", is: (c) => c.here.has("journal"), say: ["Somebody lost their journal down here. Bits of it, anyway."] },
+  { on: "rumor", is: (c) => c.here.has("bigbell"), say: ["There's a great bell hanging somewhere on this floor. Never heard it ring."] },
+  { on: "rumor", is: (c) => c.here.has("tablet"), say: ["There's a carved tablet somewhere here. Old words, about old things."] },
+  { on: "rumor", is: (c) => c.here.has("stars"), say: ["Someone painted the sky on a ceiling here. Strange thing to do, underground."] },
   // Anywhere.
-  { on: "rumor", who: "plain high", say: ["They say a cartographer mapped this whole place, then hid the best of it.", "An adventurer came down not long ago. Left a trail of pages. Never came back up.", "There are great bells in this place. Ring them in the right order and a hidden stair opens.", "People painted stars down here, so they'd remember what the sky looked like.", "Some doors down here don't want keys. They want you to work them out."] },
-  { on: "rumor", who: "rough", say: ["Heard there's treasure buried down here. Some mapmaker's.", "There's bells down here. Ring 'em right and the walls open up. So I heard."] },
-  { on: "rumor", who: "brute", say: ["Big bell somewhere. Me want ring it."] },
+  { on: "rumor", who: "plain high", say: ["They say a cartographer mapped this whole place. Never saw the map myself.", "An adventurer came down not long ago. Never came back up.", "There are great bells in this place. Nobody knows who hung them.", "People painted stars down here, so they'd remember what the sky looked like.", "Some doors down here have no keyhole at all."] },
+  { on: "rumor", who: "rough", say: ["Heard some mapmaker had treasure. Heard a lot of things.", "There's bells down here. Big ones. Nobody rings 'em."] },
+  { on: "rumor", who: "brute", say: ["Big bell somewhere. Me see it once."] },
 
   // ------------------------------------------------------------------ the weather, blowing in from outside
   { on: "weather", is: (c) => c.weather === "rain", say: ["Rain? Down here? There must be a way out to the sky nearby.", "Hear that? Rain. I'd almost forgotten the sound."] },
@@ -418,6 +451,14 @@ export const RULES: Rule[] = [
   { on: "moon", who: "high", say: ["The moon watches. It always has. Tonight it doesn't trouble to hide it.", "Do not meet its eye."], mood: "thoughtful" },
   { on: "moon", who: "rough", say: ["Keep your head down. Moon's out, and it's watching.", "Something wrong with that moon. Don't look at it."], mood: "scared" },
   { on: "moon", who: "brute", say: ["Moon got face. Moon staring. Me no like.", "Moon look at me again."], mood: "scared" },
+  { on: "vista", say: ["Smell that? Fresh air. I'd forgotten what it was like.", "Look how far you can see from up here. Mountains all the way to the edge of the world.", "All that sky. Makes the dungeon feel like a bad dream.", "Breathe it in. Real air, not that cellar stink.", "You could walk for a year out there and never come to the end of it."], mood: "happy" },
+  { on: "vista", who: "high", say: ["The world goes on out there, whatever happens in here.", "So much light. I had forgotten how it stings the eyes."], mood: "thoughtful" },
+  { on: "vista", who: "rough", say: ["Fresh air! Makes me want to stop fighting. Almost.", "Big out there. Too big. Give me a tunnel any day."] },
+  { on: "vista", who: "brute", say: ["Sky big. Me small.", "Air taste good up here."] },
+  { on: "dusk", say: ["Look at that light. Almost makes you forget where we are.", "Quiet out there. Let's stand here a moment.", "The bats are out. They always come out about now.", "The sky's on fire. Beautiful, in its way.", "Hard to tell if the sun's going down or coming up, from in here."], mood: "thoughtful" },
+  { on: "dusk", who: "high", say: ["The hour between. I have always loved it.", "Even this place is beautiful, at this hour."], mood: "thoughtful" },
+  { on: "dusk", who: "rough", say: ["Pretty, that. Don't tell anybody I said so.", "Light's going. Better find a corner to sleep in."] },
+  { on: "dusk", who: "brute", say: ["Sky orange. Me like orange.", "Sun go to sleep. Me too, soon."] },
   { on: "weather", who: "brute", say: ["Sky angry. Hear it?"] },
 ];
 

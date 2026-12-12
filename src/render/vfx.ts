@@ -440,6 +440,8 @@ export class Vfx extends VfxCombat {
         }
         break;
       }
+      case "orbTaken": this.jolt(0.45); this.quake(1); break;
+      case "quake": this.quake(e.power); break;
       case "levelUp": {
         const f = this.feet(this.playerX, this.playerY);
         this.pillar(f, 0xffd040, 1.2, WALL_HEIGHT, 1.5, 0.55);

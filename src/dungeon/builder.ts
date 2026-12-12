@@ -1,3 +1,4 @@
+import { ROOF, buildRoof } from "./roof";
 import { clearWays } from "../game/keepers";
 import { GXM, GYM } from "../constants";
 import { outlooks } from "../render/themes";
@@ -18,15 +19,20 @@ import {
   type DungeonPlan, GEMS, HELL_LORDS, PAN_LORDS, RUNES, absDepth, bandFor, pickMonster,
 } from "./population";
 import {
-  type ItemSpec, type PreparedVault, arrivalVaults, candidateVaults, chooseMonDef, itemSpecText,
+  type ItemSpec, type PreparedVault, arrivalVaults, candidateVaults, chooseMonDef, depthMatches, itemSpecText,
   pickVault, placeVaults, prepareVault, uniquesFor,
 } from "./vault";
+
+/** No more monsters are added to a level that has this many already: not for more players, and not as wanderers. */
+export const CROWD_CAP = 110;
 
 export interface BuildContext {
   plan: DungeonPlan;
   placedUniques: Set<string>;
   /** The player's runes (shared with Player.runes), so runes you hold aren't generated again. */
   heldRunes?: string[];
+  /** How many times the usual number of monsters, for more players (world.ts crowdFor). */
+  crowd?: number;
 }
 
 interface Theme {
@@ -224,6 +230,9 @@ export function stampVault(l: Level, v: PreparedVault, ox: number, oy: number, s
     if (c.entry) entries.push([gx, gy]);
     if (c.mon) {
       const pick = chooseMonDef(c.mon);
+      // The obsidian bat is too much for the first floors a vault can come on in the Dungeon: a fire bat instead, until two
+      // floors below the shallowest the vault allows.
+      if (pick?.def?.id === "MONS_OBSIDIAN_BAT" && l.branch === "BRANCH_DUNGEON" && v.def.depth && !depthMatches(v.def.depth, l.branch, l.depth - 2)) pick.def = DATA.monsters.MONS_FIRE_BAT;
       if (pick) spawns.push({ x: gx, y: gy, kind: "mon", mon: pick, awake: c.mon.awake, band: c.mon.band });
     }
     if (c.item) spawns.push({ x: gx, y: gy, kind: "item", item: c.item });
@@ -486,6 +495,7 @@ export function itemFromText(text: string, level: number): Item | undefined {
 // ---------------------------------------------------------------------------
 
 export function buildLevel(ctx: BuildContext, branch: string, depth: number): Level {
+  if (branch === ROOF) return buildRoof(depth);
   const l = new Level(branch, depth);
   const plan = ctx.plan.get(branch)!;
   const theme = themeFor(branch, depth);
@@ -769,8 +779,11 @@ export function buildLevel(ctx: BuildContext, branch: string, depth: number): Le
     let want = rollDice(3, 10);
     if (branch === "BRANCH_DUNGEON" && depth <= 2) want = Math.ceil(want / 2);
     want = Math.max(2, want - Math.floor(l.monsters.length / 2));
+    const crowd = ctx.crowd ?? 1;
+    if (crowd > 1) want = Math.round(want * crowd);
     const safe = special ? (x: number, y: number) => ups.every(([px, py]) => Math.abs(px - x) + Math.abs(py - y) >= 8) : farFrom(ups, 8);
     for (let i = 0; i < want; i++) {
+      if (crowd > 1 && l.monsters.length >= CROWD_CAP) break;
       const def = pickMonster(branch, depth);
       if (!def) continue;
       const p = l.randomFloor(safe);

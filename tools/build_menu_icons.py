@@ -70,6 +70,7 @@ def main():
     torment = unframed("gui/gui_spells_necromancy_symbol_of_torment")
     icon("hcpve", (dim(torment, 0.55), 7, 3), (hero(*archer), -5, 0), (hero(*guard), 11, 0))
     icon("scores", (tile("item/item_gold_10"), 0, 4), (tile("item/item_misc_orb_of_zot1"), 8, 0))
+    icon("victories", (hero(*knight), -6, 0), (tile("item/item_misc_orb_of_zot1"), 12, -2))
     eye = tile("gui/gui_spells_monster_summon_eyeballs").crop((7, 9, 21, 23))
     ball = Image.new("L", eye.size)
     ImageDraw.Draw(ball).ellipse((0, 0, 13, 13), fill=255)

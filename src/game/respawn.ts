@@ -1,5 +1,6 @@
 // Normal Mode: death costs you your gold and whatever you weren't wearing or wielding, and you wake up at the dungeon's
 // entrance. In Hardcore Mode (Game.hardcore) death is the end, as in Crawl.
+import { count } from "./tally";
 import { F } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
 import { placeName } from "../dungeon/population";
@@ -71,7 +72,8 @@ export function dropEverything(g: Game): void {
     p.runes = [];
     p.gems = [];
   }
-  if (p.hasOrb) all.push(orbItem());
+  // Dropped, the Orb loses what the Temple's table gave it.
+  if (p.hasOrb) { all.push(orbItem()); p.marks.delete("orb_power"); }
   for (const it of all) {
     delete it.cursed;
     delete it.curses;
@@ -92,6 +94,7 @@ export function endMine(g: Game): void {
 export function respawn(g: Game): boolean {
   if (g.over !== "dead" || g.hardcore) return false;
   const p = g.player, grave = graveSite(g);
+  count(p, "deaths");
 
   const left = p.inventory.filter((it) => !p.isEquipped(it)), lost: string[] = left.length ? ["belongings"] : [];
   p.inventory = p.inventory.filter((it) => p.isEquipped(it));
@@ -108,6 +111,7 @@ export function respawn(g: Game): boolean {
     left.push(orbItem());
     lost.push("the Orb of Zot");
     p.hasOrb = false;
+    p.marks.delete("orb_power");
   }
   for (const it of left) grave.l.dropItem(it, grave.x, grave.y);
   g.lastDeath = { level: grave.l.key, x: grave.x, y: grave.y };

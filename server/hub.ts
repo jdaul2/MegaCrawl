@@ -44,8 +44,15 @@ class Bucket {
   }
 }
 
+/** Doing nothing for this long while playing logs you off; a warning comes this long in. */
+const AFK_MS = 10 * 60_000, AFK_WARN_MS = 9 * 60_000;
+
 class Session implements Link {
   account = "";
+  /** When they last did something (Date.now()), what they last said of where they are, and whether they've been warned. */
+  active = Date.now();
+  lastAt = "";
+  warned = false;
   room?: Room;
   member?: Member;
   alive = true;
@@ -99,6 +106,9 @@ export class Hub {
   private guests: Limit;
   private seen = 0;
 
+  /** Milliseconds of doing nothing before the warning, and before being logged off. */
+  afk = { warn: AFK_WARN_MS, off: AFK_MS };
+
   constructor(readonly store: Store, opts: { guests?: number } = {}) {
     this.guests = new Limit(opts.guests ?? GUESTS, 3600_000);
     // Things made after a restart must not be mistaken for things in the saves.
@@ -131,6 +141,30 @@ export class Hub {
     };
     this.timer = setTimeout(beat, TICK * 1000);
     setInterval(() => this.sweep(), 15_000).unref();
+    setInterval(() => this.idle(), 1_000).unref();
+  }
+
+  /** Whoever plays and does nothing at all is warned at 9 minutes, and logged off at 10. */
+  private idle(): void {
+    const now = Date.now();
+    for (const s of this.sessions) {
+      if (!s.member?.g || s.watching) { s.active = now; s.warned = false; continue; }
+      const idle = now - s.active;
+      if (idle >= this.afk.off) {
+        this.guard(s, () => this.part(s, true));
+        s.warned = false;
+        s.send({ m: "left", why: "You did nothing for 10 minutes, so you have been logged off." });
+      } else if (idle >= this.afk.warn && !s.warned) {
+        s.warned = true;
+        s.send({ m: "afk", secs: Math.round((this.afk.off - idle) / 1000) });
+      }
+    }
+  }
+
+  /** They did something: the idle clock starts again. */
+  private stir(s: Session): void {
+    s.active = Date.now();
+    if (s.warned) { s.warned = false; s.send({ m: "afk", secs: 0 }); }
   }
 
   step(): void {
@@ -200,7 +234,7 @@ export class Hub {
         // Too much speech is left out; a flood of it counts like any other.
         const d = data as Buffer;
         if (!s.maySpeak(d.length)) { if (!s.allowed()) ws.close(1008, "too many messages"); return; }
-        if (isVoice(d)) this.guard(s, () => { if (s.member) s.room?.voice(s.member, d); });
+        if (isVoice(d)) this.guard(s, () => { this.stir(s); if (s.member) s.room?.voice(s.member, d); });
         return;
       }
       if (!s.allowed()) { ws.close(1008, "too many messages"); return; }
@@ -236,6 +270,9 @@ export class Hub {
     if (m.m === "hello") { s.shy = m.shy === true; this.hello(s, m.v, m.token); return; }
     if (!s.account) return;
     const { room: r, member: me } = s;
+    // Only what they do counts: where they are is said again and again even when they stand still.
+    if (m.m === "at") { const k = Array.isArray(m.a) ? m.a.join() : ""; if (k !== s.lastAt) { s.lastAt = k; this.stir(s); } }
+    else if (m.m !== "ping" && m.m !== "got" && m.m !== "voice" && m.m !== "shy" && m.m !== "players") this.stir(s);
     switch (m.m) {
       case "ping": s.send({ m: "pong", t: Number(m.t) || 0 }); return;
       case "got": (me ?? s.watching?.w)?.arrived(m.n); return;

@@ -3,7 +3,7 @@ import { SOUND } from "../audio/sound";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", server: "" };
+export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true };
 
 /** The game's own server: the one this build was made for, or the one that served the page. */
 export function defaultServer(): string {
@@ -22,6 +22,16 @@ try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>;
   for (const k of Object.keys(OPTIONS) as (keyof typeof OPTIONS)[]) if (typeof s[k] === typeof OPTIONS[k]) (OPTIONS as Record<string, unknown>)[k] = s[k];
 } catch { /* the defaults will do */ }
+
+/** What the tips about the controls (ui/tutorial.ts) have done: whether the player has been asked if they want them, and which have been shown. */
+const TIPS_KEY = "megacrawl-tutorial";
+export const TIPS: { asked: boolean; seen: string[] } = { asked: false, seen: [] };
+try {
+  const t = JSON.parse(localStorage.getItem(TIPS_KEY) ?? "{}") as Partial<typeof TIPS>;
+  if (typeof t.asked === "boolean") TIPS.asked = t.asked;
+  if (Array.isArray(t.seen)) TIPS.seen = t.seen.filter((x) => typeof x === "string");
+} catch { /* from the beginning */ }
+export function keepTips(): void { try { localStorage.setItem(TIPS_KEY, JSON.stringify(TIPS)); } catch { /* for this time only */ } }
 
 const watchers: (() => void)[] = [];
 /** Calls back now and whenever something changes. */
@@ -46,6 +56,10 @@ export function optionsHtml(): string {
     ${slider("fov", "Field of view", 60, 100, 1, o.fov, SHOW.fov(o.fov))}
     ${slider("resolution", "Picture sharpness (lower is faster)", 0.4, 1, 0.05, o.resolution, SHOW.resolution(o.resolution))}
     ${choice("painVoice", "Your cries when you are hurt", o.painVoice, [["low", "Deep voice"], ["high", "High voice"], ["off", "Off"]])}
+    <h3>Tutorial</h3>
+    ${tick("tutorial", "Show tips about the controls as you play", o.tutorial)}
+    <label><span></span><button type="button" data-reset-tips>Show all the tips again</button></label>
+    <div class="hint" data-tips-hint>One at a time, when they fit what you are doing, and never in a fight. A tip goes once you have done what it says, or when you press Backspace.</div>
     <h3>What creatures say</h3>
     ${choice("npcVoice", "Their speech", o.npcVoice, [["aloud", "Aloud and above their heads"], ["written", "Only above their heads"], ["off", "Only in the message log"]])}
     ${slider("npcVolume", "Volume of their voices", 0, 1.5, 0.1, o.npcVolume, SHOW.npcVolume(o.npcVolume))}
@@ -82,6 +96,16 @@ function serverHint(s: string): string {
 }
 
 export function bindOptions(root: HTMLElement): void {
+  const again = root.querySelector<HTMLButtonElement>("[data-reset-tips]");
+  if (again) again.onclick = () => {
+    TIPS.seen = [];
+    TIPS.asked = true;
+    keepTips();
+    setOption("tutorial", true);
+    const box = root.querySelector<HTMLInputElement>("[data-opt=tutorial]"), hint = root.querySelector("[data-tips-hint]");
+    if (box) box.checked = true;
+    if (hint) hint.textContent = "The tips start again from the first, once you are back in the game.";
+  };
   const reset = root.querySelector<HTMLButtonElement>("[data-reset-server]");
   if (reset) reset.onclick = () => {
     setOption("server", "");
@@ -95,7 +119,11 @@ export function bindOptions(root: HTMLElement): void {
       if (k === "server") { setOption("server", (v as string).trim()); const hint = root.querySelector("[data-server-hint]"); if (hint) hint.innerHTML = serverHint(v as string); return; }
       if (k === "volume") { SOUND.changeVolume((v as number) - SOUND.volume); const m = root.querySelector<HTMLInputElement>("[data-opt=muted]"); if (m) m.checked = false; }
       else if (k === "muted") { if (SOUND.muted !== v) SOUND.toggleMute(); }
-      else setOption(k as keyof typeof OPTIONS, v);
+      else {
+        // Turning the tips on or off is the answer to the question they would have asked.
+        if (k === "tutorial") { TIPS.asked = true; keepTips(); }
+        setOption(k as keyof typeof OPTIONS, v);
+      }
       if (SHOW[k] && el.nextElementSibling) el.nextElementSibling.textContent = SHOW[k](Number(v));
     };
   });

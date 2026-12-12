@@ -4,9 +4,11 @@ import * as THREE from "three";
 import { DATA } from "../data";
 import { ball } from "./fire";
 import type { Item } from "../game/items";
+import { KEY_COLOURS } from "../game/keys";
 import { Kit, type V3, box, cone, cyl, dome, gem, lathe, link, mix, octa, patch, plume, prism, rock, shade, sph, torus, tube } from "./bodykit";
 import { sculpt } from "./sculpt";
 import { floorWeapon } from "./weapons";
+import { glow } from "./piecekit";
 
 const PI = Math.PI;
 
@@ -476,6 +478,48 @@ function rune(k: Kit, c: number): void {
   });
 }
 
+/**
+ * A big old key: a bow ringed with spikes and a quatrefoil inside it, a collar, a long shank and a heavy toothed bit. Drawn
+ * upright along x, then laid on its side. Only the colour tells one from another; the black iron one shines a little more so
+ * it still shows in the dark.
+ */
+function key(k: Kit, sub: string): void {
+  const c = KEY_COLOURS[sub] ?? GOLD, iron = sub === "KEY_IRON";
+  const m = k.mat(iron ? 0x4a4a58 : c, { metalness: iron ? 0.55 : 0.8, roughness: iron ? 0.32 : 0.3, emissive: c, emissiveIntensity: iron ? 0.18 : 0.1 });
+  const deep = k.mat(shade(iron ? 0x4a4a58 : c, 0.6), { metalness: iron ? 0.5 : 0.75, roughness: 0.4, emissive: c, emissiveIntensity: 0.05 });
+  const stone = jewel(k, 0xb01828);
+  // Lying on its side, resting on the bow and the bit.
+  const j = k.joint(k.body, [0, 0.03, 0], [-PI / 2, 0, 0.04]);
+  const X = -0.04, bx = X - 0.2, R = 0.1;
+  k.hard(() => {
+    // The bow: a heavy ring, spikes round its back, and four loops inside it about a red stone.
+    k.put(j, torus(R, 0.022), m, [bx, 0, 0]);
+    k.put(j, torus(R - 0.026, 0.008), deep, [bx, 0, 0.012]);
+    k.put(j, torus(R - 0.026, 0.008), deep, [bx, 0, -0.012]);
+    for (let i = 0; i < 4; i++) { const a = i * (PI / 2) + PI / 4; k.put(j, torus(0.033, 0.009), m, [bx + Math.cos(a) * 0.036, Math.sin(a) * 0.036, 0]); }
+    k.lump(j, m, [bx, 0, 0], [0.026, 0.026, 0.02]);
+    k.lump(j, stone, [bx, 0, 0], [0.017, 0.017, 0.024]);
+    for (let i = 0; i < 5; i++) {
+      const a = PI * 0.5 + (i - 2) * 0.5 + PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+      // pointing outwards from the ring
+      k.put(j, cone(0.018, i === 2 ? 0.075 : 0.05, 6), m, [bx + ca * (R + 0.03), sa * (R + 0.03), 0], [0, 0, a - PI / 2]);
+    }
+    // Where the bow meets the shank: a block, a fat collar between two thin ones.
+    k.put(j, box(0.04, 0.05, 0.034), m, [X - 0.09, 0, 0]);
+    k.put(j, cyl(0.036, 0.036, 0.026, 8), m, [X - 0.05, 0, 0], [0, 0, PI / 2]);
+    k.pair((s) => k.put(j, cyl(0.028, 0.028, 0.01, 8), deep, [X - 0.05 + s * 0.022, 0, 0], [0, 0, PI / 2]));
+    // The shank, a ring on it, and a knob at the end.
+    k.bone(j, [X - 0.03, 0, 0], [X + 0.3, 0, 0], 0.019, 0.016, m);
+    k.put(j, cyl(0.024, 0.024, 0.012, 8), deep, [X + 0.07, 0, 0], [0, 0, PI / 2]);
+    k.put(j, cyl(0.022, 0.018, 0.02, 8), m, [X + 0.31, 0, 0], [0, 0, PI / 2]);
+    // The bit: a thick plate hanging from the shank, cut into wards and teeth of different lengths.
+    const teeth = [0.1, 0.065, 0.11, 0.05, 0.085];
+    teeth.forEach((d, i) => k.put(j, box(0.024, d, 0.026), m, [X + 0.19 + i * 0.024, -d / 2 - 0.008, 0]));
+    k.put(j, box(0.12, 0.03, 0.03), m, [X + 0.238, -0.018, 0]);
+    k.put(j, box(0.13, 0.012, 0.032), deep, [X + 0.238, -0.04, 0]);
+  });
+}
+
 // ------------------------------------------------------------------ all of them
 
 /** Adds what `make` builds to `g`, worked out finely as soon as there is time. `disposeTree` in renderer.ts gives it back. */
@@ -505,14 +549,21 @@ export function itemMesh(item: Item): THREE.Object3D {
       case "gold": gold(k, item.quantity); break;
       case "gem": { const c = item.colour ?? 0xffffff; k.hard(() => { k.put(k.body, gem(), k.mat(c, { roughness: 0.02, emissive: c, emissiveIntensity: 0.6, envMapIntensity: 2.4 }, "glass"), [0, 0, 0], [0, 0, 0], [0.16, 0.2, 0.16]); for (let i = 0; i < 6; i++) k.put(k.body, octa(0.016), k.mat(mix(c, 0xffffff, 0.5), { emissive: c, emissiveIntensity: 1.4 }, "glass"), [Math.sin(i * 1.047) * 0.24, 0.05 * Math.sin(i * 2), Math.cos(i * 1.047) * 0.24], [0, i, 0], [0.7, 1.5, 0.7]); }); break; }
       case "rune": rune(k, item.colour ?? 0xffffff); break;
+      case "key": key(k, sub); break;
       case "orb": orb(k, k.joint(k.body, [0, 1.3, 0]), 0.3, 0xffb020); k.hard(() => { for (let i = 0; i < 3; i++) k.put(k.body, torus(0.4 + i * 0.045, 0.018), k.mat(0xffe090, { emissive: 0xffb020, emissiveIntensity: 1.4 }, "glass"), [0, 1.3, 0], [1.2 + i * 1.05, i, 0]); }); break;
     }
   });
   if (item.cls === "gem" || item.cls === "rune") { root.userData.spin = true; root.position.y = 0.5; }
+  // Keys are drawn a little bigger than life, so that one is seen lying in a corner.
+  if (item.cls === "key") root.scale.setScalar(1.02);
   if (item.cls === "orb") {
+    // It floats a little over its pedestal, in a glow of its own that breathes (renderer.ts).
     const l = new THREE.PointLight(0xffc040, 3, 10, 1.5);
     l.position.y = 1.4;
+    l.userData.orbLight = true;
     g.add(l);
+    root.userData.hover = true;
+    for (const [size, opacity] of [[2.4, 0.35], [1.1, 0.6]]) { const s = glow(0xffc850, size, opacity); s.position.y = 1.3; s.userData.orbGlow = opacity; root.add(s); }
   }
   return g;
 }

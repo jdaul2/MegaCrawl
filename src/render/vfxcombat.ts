@@ -108,8 +108,32 @@ export class VfxCombat extends VfxPresets {
   onLever?: (x: number, y: number) => void;
   /** The colour a kind of wall is drawn in on this level. */
   wallColour?: (f: number) => number;
+  /** How high the ceiling is over an open cell, if there is one over it. */
+  ceilingAt?: (x: number, y: number) => number | undefined;
   /** The branch's colour, for its banners. */
   accent = 0x802020;
+
+  /** The dungeon shakes: the view with it, and dust and grit come down from the ceiling round about, if there is one. */
+  quake(power: number): void {
+    this.jolt(0.12 + power * 0.2);
+    for (const t of [0.6, 1.3, 2]) this.after(t * (1 + power), () => this.jolt(0.06 + power * 0.1));
+    // Wherever there is a ceiling near you.
+    const cx = Math.floor(this.playerX), cy = Math.floor(this.playerY), under: [number, number, number][] = [];
+    for (let y = cy - 5; y <= cy + 5; y++) for (let x = cx - 5; x <= cx + 5; x++) {
+      const top = Math.hypot(x - cx, y - cy) <= 5.5 ? this.ceilingAt?.(x, y) : undefined;
+      if (top !== undefined) under.push([x, y, top]);
+    }
+    for (let i = 0; i < Math.min(under.length, 10 + power * 18); i++) {
+      const [x0, y0, top] = under.splice(Math.floor(R() * under.length), 1)[0], x = x0 + rr(0.15, 0.85), y = y0 + rr(0.15, 0.85);
+      this.after(rr(0.1, 2.4), () => {
+        const p = V(x * TILE, top - 0.05, y * TILE);
+        // A sifting of dust that hangs and spreads as it falls...
+        this.spray(p, { cols: [0xa89e8c, 0x8f8574, 0x766d60], n: 8, speed: [0.05, 0.3], dir: V(0, -1, 0), cone: 0.4, life: [2.4, 3.6], size: [0.25, 0.55], grow: 2.4, grav: 0.4, alpha: 0.5, drag: 0.7, spread: 0.4, norm: true });
+        // ...and grit that drops straight down.
+        this.spray(p, { cols: [0x5a5248, 0x4a443c, 0x6a6052], n: 3 + Math.round(power * 4), speed: [0, 0.2], dir: V(0, -1, 0), cone: 0.2, life: [0.7, 1.1], size: [0.025, 0.05], grow: 1, grav: 7, drag: 0.1, spread: 0.3 });
+      });
+    }
+  }
 
   /** Run f in t seconds of play. */
   after(t: number, f: () => void): void {
@@ -389,7 +413,7 @@ export class VfxCombat extends VfxPresets {
       if (mine) this.after(delay, () => this.onBlow?.("kill", Math.min(1, 0.5 + size * 0.25)));
       return;
     }
-    const bursts = stuff.shatters || over > 0.7 || /explo|frag|finale|overload|execution/.test(kind) || R() < 0.15;
+    const bursts = stuff.shatters || over > 0.7 || /explo|frag|finale|overload|execution|moonbeam/.test(kind) || R() < 0.15;
     if (bursts) this.burst.set(m, mine ? this.reach(m) : 0);
     if (m.summonedFor > 0 && !fate) this.after(0.05, () => this.smoke(m.px, m.py, 0.8));
     this.after(mine ? this.reach(m) : 0, () => {

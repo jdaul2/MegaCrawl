@@ -29,6 +29,8 @@ export interface Handlers {
   voice?: (d: Uint8Array) => void;
   end?: (m: End) => void;
   left?: (why?: string) => void;
+  /** About to be logged off for doing nothing, in `secs`; 0, not any more. */
+  afk?: (secs: number) => void;
 }
 
 const AT_MS = 50;
@@ -174,6 +176,7 @@ export class Connection {
         if (was || m.why) on.left?.(m.why);
         break;
       }
+      case "afk": on.afk?.(m.secs); break;
       case "pong": this.ping = this.ping ? this.ping * 0.7 + (performance.now() - m.t) * 0.3 : performance.now() - m.t; break;
     }
   }
