@@ -359,6 +359,10 @@ body.outside #loottag { display: none !important; }
 #tip kbd { font: inherit; font-size: 12px; color: #ffe9a8; background: rgba(255, 220, 140, 0.08); border: 1px solid #8a6a30; border-bottom-width: 2px; border-radius: 3px; padding: 0 5px; white-space: nowrap; }
 #tip .tip-foot { color: #8a7a5a; font-size: 11px; margin-top: 5px; }
 body.outside #tip { opacity: 0; }
+/* Over the pack: the equip tip, at the bottom right, above the dimmed game. */
+#tip.over { z-index: 11; top: auto; bottom: 16px; right: 16px; }
+#overlay .bag .cell.want { outline: 2px solid #ffd77a; outline-offset: -2px; animation: tip-want 1.6s ease-in-out infinite; }
+@keyframes tip-want { 0%, 100% { box-shadow: 0 0 4px rgba(255, 215, 122, 0.35); } 50% { box-shadow: 0 0 14px rgba(255, 215, 122, 0.9); } }
 @keyframes intro-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* The graveyard (ui/graves.ts). */

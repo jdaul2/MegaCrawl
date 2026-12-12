@@ -221,10 +221,11 @@ export function updateSpecial(g: Game, dt: number): void {
       for (const o of [...g.floor.games]) if (!o.over) g.world.run(o, () => hellEffect(o), null);
     }
   } else if (l.branch === "BRANCH_ABYSS") {
+    // As in Crawl, the Abyss never stops changing: a little at a time, all the while, away from where you stand.
     g.specialT -= dt;
-    if (g.specialT <= 0) {
-      g.specialT = 45 + random2(35);
-      abyssShift(g);
+    if (g.specialT <= 0 || g.specialT > 10) {
+      g.specialT = 2 + Math.random() * 2;
+      abyssMorph(g);
     }
   }
 }
@@ -268,7 +269,56 @@ export function enterAbyss(g: Game, why: string): void {
   g.enterLevel("BRANCH_ABYSS", 1, { kind: "shaft" });
 }
 
-/** The Abyss shifts: everything out of your immediate surroundings is replaced. */
+/** The Abyss as it is becoming: the level the morphing takes its pieces from, made anew now and then. */
+const becoming = new WeakMap<Level, { fresh: Level; uses: number }>();
+const STAIRS = new Set<F>([F.STAIRS_DOWN, F.STAIRS_UP, F.BRANCH_DOWN, F.BRANCH_UP, F.EXIT_DUNGEON]);
+
+/** A few patches of the Abyss, out past arm's reach, turn into something else. Nothing under anybody, no stairs, nothing lying there. */
+export function abyssMorph(g: Game): void {
+  const l = g.level, p = g.player, px = tileX(p), py = tileY(p);
+  let b = becoming.get(l);
+  if (!b || b.uses >= 14) { b = { fresh: buildLevel(g.ctx, l.branch, l.depth), uses: 0 }; becoming.set(l, b); }
+  b.uses++;
+  const fresh = b.fresh, lying = new Set(l.items.map((f) => l.idx(f.x, f.y))), stairs = new Set(l.stairs.map((s) => l.idx(s.x, s.y)));
+  const mates = l.monsters.filter((m) => m.team === "player");
+  const clear = (x: number, y: number) => Math.max(Math.abs(x - px), Math.abs(y - py)) > 6 && mates.every((m) => Math.max(Math.abs(x - m.tx), Math.abs(y - m.ty)) > 3);
+  let changed = 0;
+  for (let n = 6 + random2(5), tries = 0; n > 0 && tries < 60; tries++) {
+    const a = Math.random() * Math.PI * 2, d = 7 + Math.random() * 14;
+    const cx = Math.round(px + Math.cos(a) * d), cy = Math.round(py + Math.sin(a) * d), r = 2 + Math.random() * 2.2;
+    if (cx < 2 || cy < 2 || cx >= l.w - 2 || cy >= l.h - 2) continue;
+    n--;
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      if (x < 1 || y < 1 || x >= l.w - 1 || y >= l.h - 1 || Math.hypot(x - cx, y - cy) > r || !clear(x, y)) continue;
+      const i = l.idx(x, y);
+      if (lying.has(i) || stairs.has(i) || STAIRS.has(l.feat[i] as F) || l.monsterAt(x, y)) continue;
+      const f = STAIRS.has(fresh.feat[i] as F) ? F.FLOOR : (fresh.feat[i] as F);
+      if (f === l.feat[i]) continue;
+      l.set(x, y, f);
+      l.vault[i] = fresh.vault[i];
+      l.clouds.delete(i);
+      l.markers.delete(i);
+      const t = fresh.traps.get(i);
+      if (t) l.traps.set(i, t); else l.traps.delete(i);
+      changed++;
+      // Now and then something comes with it.
+      const m = fresh.monsters.find((o) => o.tx === x && o.ty === y);
+      if (m && l.monsters.length < 60 && !isSolid(f)) { fresh.removeMonster(m); l.placeMonster(m, x, y); }
+    }
+  }
+  if (!changed) return;
+  // Joining it up may wall in a small pocket: never one that somebody stands in.
+  const keep = new Map<number, F>();
+  for (const o of [p, ...mates]) for (let y = tileY(o) - 3; y <= tileY(o) + 3; y++) for (let x = tileX(o) - 3; x <= tileX(o) + 3; x++)
+    if (l.inBounds(x, y) && !isSolid(l.get(x, y))) keep.set(l.idx(x, y), l.get(x, y));
+  ensureConnected(l);
+  openDiagonalSqueezes(l);
+  for (const [i, f] of keep) if (isSolid(l.feat[i] as F)) l.set(i % l.w, Math.floor(i / l.w), f);
+  g.flow = null;
+  g.flowTile = -1;
+}
+
+/** The Abyss shifts: everything out of your immediate surroundings is replaced (as when you are teleported in it). */
 export function abyssShift(g: Game): void {
   const l = g.level;
   const p = g.player;

@@ -280,7 +280,7 @@ export class Hud {
       this.updatePrompt();
     }
     if (this.miniTimer <= 0) {
-      this.miniTimer = 0.2;
+      this.miniTimer = this.game.level.branch === "BRANCH_ABYSS" ? 0.07 : 0.2;
       this.drawMinimap();
     }
   }
@@ -492,6 +492,28 @@ export class Hud {
     ctx.fillText(name, tx, ty);
   }
 
+  private snow?: { c: HTMLCanvasElement; img: ImageData };
+  /** Grey static over the whole map, new each time it is drawn. */
+  private drawStatic(W: number, H: number, big: boolean): void {
+    const grain = big ? 4 : 2, w = Math.ceil(W / grain), h = Math.ceil(H / grain);
+    if (!this.snow || this.snow.c.width !== w || this.snow.c.height !== h) {
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      this.snow = { c, img: new ImageData(w, h) };
+    }
+    const { c, img } = this.snow, d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.random() * 150 | 0;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v + 12; d[i + 3] = 255;
+    }
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    const ctx = this.mini;
+    ctx.globalAlpha = big ? 0.6 : 1;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(c, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+
   drawMinimap(): void {
     const g = this.game, l = g.level, p = g.player;
     const canvas = this.mini.canvas;
@@ -509,6 +531,8 @@ export class Hud {
     canvas.classList.toggle("big", big);
     if (big) ctx.clearRect(0, 0, W, H);
     else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); }
+    // The Abyss can't be mapped: only static.
+    if (l.branch === "BRANCH_ABYSS") { this.drawStatic(W, H, big); return; }
     ctx.globalAlpha = big ? 0.6 : 1;
     for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
       if (!l.explored[l.idx(x, y)]) continue;

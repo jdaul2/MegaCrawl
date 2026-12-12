@@ -43,7 +43,7 @@ import {
 } from "./religion";
 import { type Shop, generateShop, itemPrice, shopIdentifies, shopItemName } from "./shops";
 import { castSpellEffect as castEffect } from "./spellbook";
-import { banishPlayer, enterAbyss, updateSpecial } from "../dungeon/special";
+import { abyssShift, banishPlayer, enterAbyss, updateSpecial } from "../dungeon/special";
 import { type Projectile, fireGeneric, flavourColour, spellFailure, spellPower } from "./spells";
 import {
   mutAbsorbsMissile, mutAfterMelee, mutCheatDeath, mutFilterDamage, mutFlies, mutForbidsSchool, mutLevel, mutLuck, mutMPRegen, mutMeleeMult, mutMoveSpeed,
@@ -1931,6 +1931,8 @@ export class Game {
     this.sfx({ k: "teleport", x: p.px, y: p.py });
     this.msg("Your surroundings suddenly seem different.", "lightblue");
     this.flash(0x4060ff);
+    // In the Abyss, as in Crawl, a teleport takes you into a different Abyss altogether.
+    if (this.level.branch === "BRANCH_ABYSS") abyssShift(this);
   }
 
   scheduleTeleport(seconds: number): void {

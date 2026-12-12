@@ -9,7 +9,11 @@ import type { Hud, Overlays } from "./hud";
 import type { Input } from "./input";
 import type { Chat } from "./chat";
 import { F } from "../dungeon/feature";
-import { tileX, tileY } from "../game/actor";
+import { hostileTo, tileX, tileY } from "../game/actor";
+import { betterFor } from "../game/bot";
+import { equipSlotsFor } from "../game/itemuse";
+import { isMelded } from "../game/forms";
+import type { Item } from "../game/items";
 import { chestInReach } from "../game/chests";
 import { playerAbilities } from "../game/abilities";
 import { DATA } from "../data";
@@ -18,7 +22,7 @@ import { introShowing } from "./intro";
 import { isBusy } from "./busy";
 
 /** What the player can do that a tip may be about. */
-type Deed = "look" | "move" | "attack" | "pickup" | "interact" | "god" | "explore" | "inventory" | "map" | "stairs" | "rest" | "bar" | "fire"
+type Deed = "look" | "move" | "attack" | "pickup" | "equip" | "interact" | "god" | "explore" | "inventory" | "map" | "stairs" | "rest" | "bar" | "fire"
   | "spells" | "chat" | "voice" | "quaff" | "evoke" | "skills" | "character" | "lookat" | "close" | "outside" | "party" | "help";
 
 interface Tip {
@@ -35,6 +39,10 @@ interface Tip {
   when?: (t: Tutor) => boolean;
   /** Shown even if the player has done one of `by` already: the tip says more than that the key exists. */
   always?: boolean;
+  /** Shown only in this screen, while it is open (and at once, without waiting for quiet). */
+  inside?: "inventory";
+  /** Shown as soon as it fits, in a fight too: it is about the fight. */
+  fight?: boolean;
   title: string | ((t: Tutor) => string);
   text: (t: Tutor) => string;
 }
@@ -55,6 +63,18 @@ const near = (g: Game, r: number, ok: (f: F, i: number) => boolean): boolean => 
     if (l.inBounds(x, y) && ok(l.get(x, y), l.idx(x, y))) return true;
   return false;
 };
+/** A foe in sight, awake or not. */
+const foeInSight = (g: Game): boolean => g.level.monsters.some((m) => g.seen.has(m.uid) && m.alive() && hostileTo(g.player, m) && !m.isFirewood());
+/** Something on the floor, in sight and not far. */
+const lootInSight = (g: Game): boolean => {
+  const l = g.level, px = tileX(g.player), py = tileY(g.player);
+  return l.items.some((fi) => !fi.toss && Math.hypot(fi.x - px, fi.y - py) <= 6 && l.los(px, py, fi.x, fi.y, 6.5));
+};
+/** What the player carries that could be worn or wielded, and isn't. */
+const spare = (g: Game): Item[] => {
+  const p = g.player;
+  return p.inventory.filter((i) => i.cls !== "talisman" && equipSlotsFor(i, p).length > 0 && !p.isEquipped(i) && !isMelded(p, i));
+};
 const has = (g: Game, ...cls: string[]) => g.player.inventory.some((i) => cls.includes(i.cls));
 
 const TIPS_LIST: Tip[] = [
@@ -62,11 +82,17 @@ const TIPS_LIST: Tip[] = [
     text: () => `Move the mouse to look around. If the view doesn't turn, click on it first.` },
   { id: "move", by: ["move"], after: ["look"], title: "Walking",
     text: () => `${k("W")} ${k("A")} ${k("S")} ${k("D")} or the arrow keys walk. Walk into a door to open it.` },
-  { id: "attack", by: ["attack"], after: ["move"], title: "Fighting",
-    text: () => `${k("Left click")} attacks what is in front of you, with what you hold. With a bow, crossbow or sling in your hands, it shoots.` },
-  { id: "pickup", by: ["pickup"], after: ["move"], when: (t) => t.renderer.lookedLoot !== undefined || t.game.level.itemsAt(tileX(t.game.player), tileY(t.game.player)).length > 0,
-    title: "Picking things up",
-    text: () => `When the name of an item shows over it, ${k("E")} goes over and picks it up. ${k("G")} or ${k(",")} picks up what lies at your feet.` },
+  { id: "attack", by: ["attack"], fight: true, when: (t) => foeInSight(t.game), title: "A foe!",
+    text: () => `Turn to face it and ${k("Left click")} to strike with what you hold, again and again until it falls. With a bow, crossbow or sling in your hands, a click shoots.` },
+  { id: "pickup", by: ["pickup"],
+    when: (t) => t.renderer.lookedLoot !== undefined || lootInSight(t.game) || t.game.level.itemsAt(tileX(t.game.player), tileY(t.game.player)).length > 0,
+    title: "Something on the floor",
+    text: () => `Walk up to it and look at it: when its name shows over it, ${k("E")} picks it up. ${k("G")} or ${k(",")} picks up what lies at your feet.` },
+  { id: "inventory", by: ["inventory"], after: ["pickup"], when: (t) => t.game.player.inventory.length > 0, title: "Your pack",
+    text: () => `${k("Tab")} or ${k("I")} opens your pack: everything you carry, and what you wear.` },
+  { id: "equip", by: ["equip"], inside: "inventory", when: (t) => spare(t.game).length > 0, title: "Wearing and wielding",
+    text: (t) => `Drag a weapon, armour or jewellery onto your figure, or onto a slot around it, to wear or wield it. Or click it and press ${k("W")}, or double-click it.`
+      + (t.wanted.size ? ` What glows gold would serve you better than what you have on now.` : "") },
   { id: "chest", by: ["interact"], after: ["move"], when: (t) => !!chestInReach(t.game, 3), title: "A chest",
     text: () => `Face it and press ${k("E")} to open it.` },
   { id: "shop", by: ["interact"], after: ["move"], when: (t) => near(t.game, 2, (f) => f === F.SHOP), title: "A shop",
@@ -77,8 +103,6 @@ const TIPS_LIST: Tip[] = [
     text: () => `Stand on it and press ${k("E")} to learn about its god, and to join if you wish. ${k("^")} shows your own god and their powers.` },
   { id: "explore", by: ["explore"], after: ["attack"], played: 25, title: "Exploring",
     text: () => `Tap ${k("Shift")} to explore by yourself. It stops for monsters, items and stairs, and any key stops it.` },
-  { id: "inventory", by: ["inventory"], after: ["move"], played: 40, title: "Your pack",
-    text: () => `${k("Tab")} or ${k("I")} opens your pack. Drag things onto yourself to wear or wield them, or pick one and press ${k("W")}. Double-click uses it.` },
   { id: "map", by: ["map"], after: ["explore"], played: 60, title: "The map",
     text: () => `${k("Alt")} shows the big map, and puts it away again.` },
   { id: "stairs", by: ["stairs"], after: ["move"], title: "Stairs",
@@ -148,6 +172,10 @@ export class Tutor {
   private fade = 0;
   private offFor = 0;
   private counted = 0;
+  /** What the equip tip lights up in the pack: what would serve the player better than what they have on. */
+  wanted = new Set<number>();
+  private wantAt = 0;
+  private worn = "";
 
   constructor(h: TutorHost) {
     ({ game: this.game, overlays: this.overlays, hud: this.hud, explore: this.explore, renderer: this.renderer, input: this.input, chat: this.chat, net: this.net } = h);
@@ -202,36 +230,72 @@ export class Tutor {
       if (this.quietFor > SETTLE) this.ask();
       return;
     }
+    if ((this.wantAt -= dt) <= 0) { this.wantAt = 0.3; this.wanted = this.tip?.inside ? this.worthWearing() : new Set(); }
+    this.light();
     if (this.tip) {
-      if (this.tip.by.some((d) => this.since.has(d))) { this.finish(true); return; }
-      if (!quiet) { this.quietFor = 0; this.show(false); return; }
-      if (!free) return;
+      const t = this.tip, ready = this.ready(t, quiet, free);
+      if (t.by.some((d) => this.since.has(d))) { this.finish(true); return; }
+      // Out of the screen it is about: it goes, to come again when that is open next.
+      if (t.inside && !ready) { this.drop(); return; }
+      if (!ready) { this.quietFor = 0; this.show(false); return; }
       // What it is about isn't here any more (the chest is behind you, you are well again): it goes, to come again some other time.
-      if (this.tip.when && (this.offFor = this.tip.when(this) ? 0 : this.offFor + dt) > OFF_TOPIC) { this.tip = null; this.show(false); this.gap = GAP_DONE; return; }
+      if (t.when && (this.offFor = t.when(this) ? 0 : this.offFor + dt) > OFF_TOPIC) { this.drop(); return; }
       this.quietFor += dt;
-      if (!this.up && this.quietFor > SETTLE) this.show(true);
+      if (!this.up && this.quietFor > (t.inside || t.fight ? 0.3 : SETTLE)) this.show(true);
       if (this.up && (this.shownFor += dt) > LINGER) this.finish(false);
       return;
     }
-    if (!quiet || !free) { this.quietFor = 0; return; }
-    this.quietFor += dt;
-    this.played += dt;
     this.gap -= dt;
-    if (this.quietFor < SETTLE || this.gap > 0) return;
     // What fits now is looked for a few times a second.
     if ((this.lookAt -= dt) > 0) return;
     this.lookAt = 0.3;
-    const next = this.next();
+    // A first foe, or the pack open with something in it to put on: these come at once, as long as the last tip has gone.
+    if (this.fade <= 0) {
+      const now = this.next((t) => !!(t.inside || t.fight) && this.ready(t, quiet, free));
+      if (now) { this.begin(now); return; }
+    }
+    if (!quiet || !free) { this.quietFor = 0; return; }
+    this.quietFor += 0.3;
+    this.played += 0.3;
+    if (this.quietFor < SETTLE || this.gap > 0) return;
+    const next = this.next((t) => !t.inside && !t.fight);
     if (next) this.begin(next);
   }
 
+  /** Whether the tip can be on screen now. */
+  private ready(t: Tip, quiet: boolean, free: boolean): boolean {
+    if (t.inside) return this.overlays.open && this.overlays.kind === t.inside && !isBusy() && !this.game.over;
+    return free && (t.fight ? !this.game.over : quiet);
+  }
+
+  /** The tip goes without counting as shown: it may come again. */
+  private drop(): void {
+    this.tip = null;
+    this.show(false);
+    this.gap = GAP_DONE;
+  }
+
+  /** The things in the pack worth putting on. */
+  private worthWearing(): Set<number> {
+    const p = this.game.player;
+    return new Set(spare(this.game).filter((i) => i.cls !== "staff" || p.spells.length > 0).filter((i) => betterFor(p, i, false)).map((i) => i.uid));
+  }
+
+  /** Lights up in the pack what the equip tip is about (the pack is drawn anew often, so this is done every frame). */
+  private light(): void {
+    const root = document.getElementById("overlay");
+    if (!root) return;
+    const on = !!this.tip?.inside && this.up && this.overlays.kind === "inventory";
+    root.querySelectorAll<HTMLElement>(".bag .cell[data-uid]").forEach((el) => el.classList.toggle("want", on && this.wanted.has(Number(el.dataset.uid))));
+  }
+
   /** The first tip not yet shown that may come now. Tips about what the player has done already are put away unseen. */
-  private next(): Tip | undefined {
+  private next(ok: (t: Tip) => boolean): Tip | undefined {
     const seen = new Set(TIPS.seen);
     for (const t of TIPS_LIST) {
       if (seen.has(t.id) || (t.net !== undefined && t.net !== this.net)) continue;
       if (!t.always && t.by.some((d) => this.done.has(d))) { this.seen(t); seen.add(t.id); continue; }
-      if (t.after?.some((a) => !seen.has(a)) || (t.played ?? 0) > this.played) continue;
+      if (!ok(t) || t.after?.some((a) => !seen.has(a)) || (t.played ?? 0) > this.played) continue;
       if (!t.when || t.when(this)) return t;
     }
     return undefined;
@@ -242,8 +306,10 @@ export class Tutor {
     this.since.clear();
     this.looked = this.walked = this.shownFor = this.offFor = 0;
     const title = typeof t.title === "string" ? t.title : t.title(this);
-    this.el.innerHTML = `<div class="tip-head">${title}</div><div class="tip-text">${t.text(this)}</div><div class="tip-foot">Backspace: put this tip away</div>`;
+    if (t.inside) this.wanted = this.worthWearing();
+    this.el.innerHTML = `<div class="tip-head">${title}</div><div class="tip-text">${t.text(this)}</div>${t.inside ? "" : `<div class="tip-foot">Backspace: put this tip away</div>`}`;
     this.el.classList.remove("done");
+    this.el.classList.toggle("over", !!t.inside);
     this.fade = 0;
     this.show(true);
   }
@@ -304,7 +370,12 @@ You can turn them off or on again in the options (Esc).` , noCancel: true });
     if (this.chat.typing) this.did("chat");
     if ((g.timeScale > 1 && !g.exploreFast) || g.sitting) this.did("rest");
     const playing = this.input.locked && !this.overlays.open;
-    if (playing && this.input.lmb) this.did("attack");
+    // A blow at a foe (swinging at the air doesn't count): the tip about fighting is for the first one seen.
+    if ((playing && this.input.lmb && foeInSight(g)) || p.kills > 0) this.did("attack");
+    // Something put on or taken off, however it was done.
+    const worn = Object.entries(p.equip).filter(([, i]) => i).map(([s, i]) => `${s}${i!.uid}`).sort().join();
+    if (this.worn && worn !== this.worn) this.did("equip");
+    this.worn = worn;
     const w = this.was;
     if (w && w.level !== here) this.did("stairs");
     else if (w && playing) {

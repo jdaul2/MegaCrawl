@@ -156,9 +156,25 @@ function warp(g: Game, arg: string): void {
 }
 
 /** Every rune there is, of the branches and of Pandemonium's lords. */
+const RUNE_NAMES = (): string[] => [...Object.values(RUNES).map((x) => x.name), ...PAN_LORDS.map((x) => x.rune)];
 function allRunes(g: Game): void {
   const p = g.player;
-  for (const r of [...Object.values(RUNES).map((x) => x.name), ...PAN_LORDS.map((x) => x.rune)]) if (!p.runes.includes(r)) p.runes.push(r);
+  for (const r of RUNE_NAMES()) if (!p.runes.includes(r)) p.runes.push(r);
+}
+
+/** /runes: every rune; /runes:0 none at all; /runes:<n> that many more, of those not yet had, at random. */
+function runes(g: Game, arg: string): void {
+  const p = g.player, a = arg.trim();
+  if (!a) { allRunes(g); say(g, `You have every rune: ${p.runes.length} of them.`, "lightmagenta"); return; }
+  const n = Number(a);
+  if (!Number.isInteger(n) || n < 0) { fail(g, "/runes, /runes:0 or /runes:<how many>"); return; }
+  if (n === 0) { p.runes.length = 0; say(g, "You have no runes now.", "lightmagenta"); return; }
+  const left = RUNE_NAMES().filter((r) => !p.runes.includes(r));
+  if (!left.length) { fail(g, `You have every rune already: ${p.runes.length} of them.`); return; }
+  const got: string[] = [];
+  while (got.length < n && left.length) got.push(...left.splice(Math.floor(Math.random() * left.length), 1));
+  p.runes.push(...got);
+  say(g, `You have ${got.length > 1 ? `${got.length} more runes` : "one more rune"} (${got.join(", ")}): ${p.runes.length} in all.`, "lightmagenta");
 }
 
 /** /temple: the runes, the Orb, and there, beside the table. */
@@ -285,12 +301,12 @@ const COMMANDS: Command[] = [
     else if (a.trim() === "1" || !was) g.player.marks.delete("orb_power");
     beginFinale(g);
   } },
-  { name: "runes", help: "every rune", cheat: true, run: (g) => { allRunes(g); say(g, `You have every rune: ${g.player.runes.length} of them.`, "lightmagenta"); } },
+  { name: "runes", args: "[:<how many>]", help: "every rune; /runes:3 three more at random, /runes:0 none at all", cheat: true, run: runes },
   { name: "orb", help: "the Orb of Zot", cheat: true, run: (g) => {
     if (g.player.hasOrb) { fail(g, "You have it already."); return; }
     g.player.hasOrb = true;
     g.player.marks.delete("orb_power");
-    say(g, "You have the Orb of Zot.", "lightmagenta");
+    say(g, `You have the Orb of Zot, and ${g.player.runes.length || "no"} rune${g.player.runes.length === 1 ? "" : "s"}.`, "lightmagenta");
   } },
   { name: "temple", help: "to the Temple's table, with the Orb and every rune", cheat: true, run: toTemple },
   { name: "heal", help: "full health and magic, and no poison", cheat: true, run: (g) => { const p = g.player; p.hp = p.maxHp; p.mp = p.maxMp; p.status.delete("poison"); say(g, "You are whole again."); } },
@@ -333,6 +349,8 @@ export function command(g: Game, text: string): void {
   name = name.toLowerCase();
   // "/give?potions" as well as "/give? potions".
   if (name.includes("?") && !name.endsWith("?")) { arg = `${name.slice(name.indexOf("?") + 1)} ${arg}`.trim(); name = name.slice(0, name.indexOf("?") + 1); }
+  // "/runes:3" as well as "/runes 3".
+  if (name.includes(":") && !COMMANDS.some((x) => x.name === name)) { arg = `${name.slice(name.indexOf(":") + 1)} ${arg}`.trim(); name = name.slice(0, name.indexOf(":")); }
   const c = COMMANDS.find((x) => x.name === name) ?? (name === "buddah" ? COMMANDS.find((x) => x.name === "buddha") : undefined);
   if (!c) { fail(g, `There is no command /${name}. /? lists them.`); return; }
   if (c.cheat && !g.cheats?.on) { fail(g, `/${c.name} is a cheat: /cheats 1 turns cheats on.`); return; }
