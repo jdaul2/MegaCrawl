@@ -54,6 +54,11 @@ export class Mp4Mux {
   finish(): Blob {
     if (!this.avcC || !this.samples.length) throw new Error("the encoder gave out no picture");
     const a = this.sound?.samples.length && this.sound.config ? this.sound : undefined;
+    // No sound past the end of the picture: a player would hold its last frame while the sound went on.
+    if (a) {
+      const end = this.samples.length * 1e6 / this.fps, past = a.times.findIndex((t) => t >= end);
+      if (past > 0) a.samples.length = a.times.length = a.lasts.length = past;
+    }
     const ftyp = box("ftyp", str("isom"), u32(0x200), str("isom"), str("iso2"), str(this.codec === "hevc" ? "hvc1" : "avc1"), str("mp41"));
     // moov's size does not depend on where the samples are, so it can be made once to measure, and again to place them.
     const moov = (at: number) => this.moov(at, a);

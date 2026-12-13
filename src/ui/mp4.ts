@@ -76,7 +76,7 @@ export function aacOk(): Promise<boolean> {
   return aac;
 }
 
-/** Takes what reaches it, in pieces of a tenth of a second or so, to the page; silence where nothing does. */
+/** Takes what reaches it, in pieces of a twentieth of a second or so, to the page; silence where nothing does. */
 const TAP = `class Tap extends AudioWorkletProcessor {
   constructor() { super(); this.l = []; this.r = []; this.n = 0; this.port.onmessage = () => { this.send(); this.port.postMessage("flushed"); }; }
   send() {
@@ -91,7 +91,7 @@ const TAP = `class Tap extends AudioWorkletProcessor {
     const i = inputs[0], l = i && i[0] ? i[0].slice() : new Float32Array(128);
     this.l.push(l); this.r.push(i && i[1] ? i[1].slice() : l.slice());
     this.n += l.length;
-    if (this.n >= 4096) this.send();
+    if (this.n >= 2048) this.send();
     return true;
   }
 }
@@ -300,9 +300,12 @@ export class Mp4Job {
     hush.gain.value = 0;
     // Joined to the speakers through silence, so that it is kept going.
     tap.connect(hush).connect(ctx.destination);
+    // Moves the replay on as far as the sound has gone, every frame and every time the tap sends what it heard.
+    let step: (() => void) | undefined;
     tap.port.onmessage = (e: MessageEvent) => {
       if (e.data === "flushed") { flushed?.(); return; }
       if (!open || !Array.isArray(e.data)) return;
+      step?.();
       const [L, R] = e.data as [Float32Array, Float32Array], n = L.length, data = new Float32Array(n * 2);
       data.set(L, 0);
       data.set(R, n);
@@ -320,23 +323,33 @@ export class Mp4Job {
     let raf = 0;
     try {
       await new Promise<void>((res) => {
-        let last = ctx.currentTime, since = 0;
-        this.stopNow = res;
-        const frame = () => {
-          if (this.cancelled || failed) { res(); return; }
-          // The sound's clock, not the screen's: the replay goes on exactly as far as the sound has.
-          const now = ctx.currentTime, dt = Math.max(0, Math.min(0.25, now - last));
+        let last = ctx.currentTime, since = 0, over = false;
+        const end = () => { over = true; step = undefined; res(); };
+        this.stopNow = end;
+        // The sound's clock, not the screen's: the replay goes on exactly as far as the sound has, however long the page stood
+        // still (a new floor being built, the tab hidden), in small steps. Were it to fall behind, the sound would run on
+        // past the end of the picture.
+        step = () => {
+          if (over) return;
+          if (this.cancelled || failed) { end(); return; }
+          const now = ctx.currentTime;
+          let left = Math.max(0, now - last);
           last = now;
-          r.frame(dt);
-          g.update(dt);
-          audio.update(dt);
+          while (left > 0 && !(r.clock >= to || r.done)) {
+            const dt = Math.min(left, 0.05);
+            left -= dt;
+            r.frame(dt);
+            g.update(dt);
+            audio.update(dt);
+            since += dt;
+          }
           // Drawn now and then, only so that the floor's sounds know where they are.
-          if ((since += dt) >= 0.5) { renderer.render(since, g.walks); since = 0; }
+          if (since >= 0.5) { renderer.render(since, g.walks); since = 0; }
           const p = Math.max(0, Math.min(1, (r.clock - from) / (to - from)));
           if (Math.floor(p * 200) !== Math.floor(this.progress * 200)) { this.progress = p; this.onChange?.(); }
-          if (r.clock >= to || r.done) { res(); return; }
-          raf = requestAnimationFrame(frame);
+          if (r.clock >= to || r.done) end();
         };
+        const frame = () => { step?.(); if (!over) raf = requestAnimationFrame(frame); };
         raf = requestAnimationFrame(frame);
       });
       // What the tap still holds.
