@@ -11,6 +11,7 @@ import type { Game } from "./game";
 import { ID, type Item, type ItemClass, KEY_NAMES, itemName, makeJewellery, newItem, skillName, wandCharges } from "./items";
 import { deleteMutation, mutate } from "./mutations";
 import { expNeeded } from "./player";
+import { randomize } from "./randomize";
 
 /** What has been turned on. Kept with the game, so a save made with cheats on loads with them on. */
 export interface Cheats { on: boolean; god?: boolean; buddha?: boolean; invisible?: boolean; /** Ever on in this game: a win then is not kept. */ used?: boolean }
@@ -249,6 +250,30 @@ function spawn(g: Game, arg: string, team: "hostile" | "player"): void {
   else say(g, `${def.name[0].toUpperCase()}${def.name.slice(1)} ${team === "player" ? "joins you" : "appears"}${made > 1 ? `, ${made} of them` : ""}.`);
 }
 
+/** /randomize [level] [species] [background]: somebody else at random; what is typed is kept, the rest is rolled. */
+function reroll(g: Game, arg: string): void {
+  const wish: { xl?: number; species?: string; job?: string } = {};
+  const species: Entry<string>[] = Object.values(DATA.species).map((s) => ({ key: norm(s.id.replace(/^SP_/, "")), name: s.name, it: s.id }));
+  const jobs: Entry<string>[] = Object.values(DATA.jobs).filter((j) => j.id !== "JOB_GRAVEDIGGER").map((j) => ({ key: norm(j.id.replace(/^JOB_/, "")), name: j.name, it: j.id }));
+  const fits = (all: Entry<string>[], k: string) => {
+    const exact = all.filter((e) => e.key === k || norm(e.name) === k);
+    return exact.length ? exact : all.filter((e) => e.key.includes(k) || norm(e.name).includes(k));
+  };
+  for (const w of arg.trim().split(/\s+/).filter(Boolean)) {
+    const n = Number(w);
+    if (Number.isInteger(n)) {
+      if (n < 1 || n > 27) { fail(g, "The level is from 1 to 27."); return; }
+      wish.xl = n;
+      continue;
+    }
+    const k = norm(w), sp = fits(species, k), jb = fits(jobs, k);
+    if (sp.length === 1 && !(jb.length === 1 && norm(jb[0].name) === k)) wish.species = sp[0].it;
+    else if (jb.length === 1) wish.job = jb[0].it;
+    else { fail(g, `"${w}" isn't one species or background${sp.length + jb.length ? `: it could be ${[...sp, ...jb].slice(0, 8).map((e) => e.key).join(", ")}` : ""}.`); return; }
+  }
+  randomize(g, wish);
+}
+
 function toggle(g: Game, k: "god" | "buddha" | "invisible", on: string, off: string): void {
   const c = g.cheats!;
   c[k] = !c[k];
@@ -337,6 +362,7 @@ const COMMANDS: Command[] = [
     for (const m of foes) g.killMonster(m, g.player, "cheat");
     say(g, `${foes.length} ${foes.length === 1 ? "enemy dies" : "enemies die"}.`);
   } },
+  { name: "randomize", args: "[level] [species] [background]", help: "become somebody else at random, partway through a run, on a floor that suits them; /randomize 18 minotaur keeps what you type", cheat: true, run: reroll },
   { name: "where", help: "where you are", cheat: false, run: (g) => say(g, `${placeName(g.level.branch, g.level.depth)} (${g.level.branch}), at ${tileX(g.player)},${tileY(g.player)}.`) },
 ];
 function line(c: Command): string { return `/${c.name}${c.args ? ` ${c.args}` : ""}  -  ${c.help}`; }

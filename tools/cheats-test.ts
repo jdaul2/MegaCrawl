@@ -1,7 +1,7 @@
 // Commands and cheats typed into the chat in single player. Usage: npx tsx tools/cheats-test.ts
 import { readFileSync } from "node:fs";
 import { DATA, loadData } from "../src/data";
-import { planDungeon } from "../src/dungeon/population";
+import { absDepth, planDungeon } from "../src/dungeon/population";
 import { ABILITIES } from "../src/game/abilities";
 import { cheated, command } from "../src/game/cheats";
 import { isRoof } from "../src/dungeon/roof";
@@ -105,6 +105,29 @@ run("/mutate horns");
 check((p.mutations.MUT_HORNS ?? 0) > 0, `/mutate horns (${last()})`);
 run("/unknown");
 check(/no command/.test(last()), "an unknown command says so");
+
+// Somebody else at random, on a floor that suits them.
+{
+  const uid = p.uid, name = p.playerName;
+  run("/randomize 18 minotaur berserker");
+  check(g.player === p && p.uid === uid && p.playerName === name, "/randomize changes who you are, not the player object, its uid or name");
+  check(p.xl === 18 && p.species.id === "SP_MINOTAUR" && p.job.id === "JOB_BERSERKER", `/randomize 18 minotaur berserker keeps what is typed (${last()})`);
+  check(p.skill("axes") + p.skill("maces_and_flails") + p.skill("polearms") + p.skill("long_blades") + p.skill("short_blades") + p.skill("staves") + p.skill("unarmed_combat") >= 8 && p.skill("fighting") >= 6, `a level 18 berserker can fight (fighting ${p.skill("fighting").toFixed(1)})`);
+  check(Math.abs(absDepth(g.level.branch, g.level.depth) - 18) <= 4, `on a floor that suits level 18 (${g.level.branch}:${g.level.depth})`);
+  check(p.hp === p.maxHp && p.maxHp > 60, `whole, with a level 18's health (${p.maxHp})`);
+  check(/isn't one/.test(run("/randomize zzz")), "a word that is no species or background says so");
+  const seen = new Set<string>();
+  let bad = "";
+  for (let i = 0; i < 40; i++) {
+    run("/randomize");
+    seen.add(p.species.id);
+    const deep = absDepth(g.level.branch, g.level.depth);
+    if (p.xl < 2 || !p.alive() || g.level.branch === "BRANCH_TEMPLE" || Math.abs(deep - [0, 0, 1, 2, 3, 3, 4, 5, 6, 7, 9, 10, 11, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 26, 27, 29, 30][p.xl]) > 5 && g.level.branch !== "BRANCH_PANDEMONIUM")
+      bad ||= `XL ${p.xl} ${p.species.name} ${p.job.name} at ${g.level.branch}:${g.level.depth}`;
+    if (Object.entries(p.equip).some(([, it]) => it && !p.inventory.includes(it))) bad ||= "wears something not in the pack";
+  }
+  check(!bad && seen.size >= 10, `forty rolls: all sound, ${seen.size} species (${bad || last()})`);
+}
 
 // Kept in the save.
 run("/god");
