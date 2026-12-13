@@ -196,7 +196,9 @@ export class SoundSystem {
     const ctx = this.ctx;
     if (!ctx) return undefined;
     if (on) {
-      this.tap ??= ctx.createMediaStreamDestination();
+      // A new one each time: the video made stops the tracks it was given, and a stopped track stays silent for good.
+      if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } }
+      this.tap = ctx.createMediaStreamDestination();
       try { this.out.disconnect(ctx.destination); } catch { /* not joined */ }
       this.out.connect(this.tap);
       this.master.gain.cancelScheduledValues(ctx.currentTime);
@@ -204,7 +206,8 @@ export class SoundSystem {
       this.buses.ui.gain.setValueAtTime(0, ctx.currentTime);
       return this.tap.stream;
     }
-    if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } }
+    if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } this.tap = undefined; }
+    try { this.out.disconnect(ctx.destination); } catch { /* not joined */ }
     this.out.connect(ctx.destination);
     this.buses.ui.gain.setValueAtTime(0.55, ctx.currentTime);
     this.applyVolume();
