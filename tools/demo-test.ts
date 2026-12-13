@@ -9,7 +9,7 @@ import { forceArtefact, newItem, resetIdentification } from "../src/game/items";
 import { tileX, tileY } from "../src/game/actor";
 import type { Shop } from "../src/game/shops";
 import { Player } from "../src/game/player";
-import { Recorder, Replayer, demoSecs, harmless, readDemo } from "../src/net/demo";
+import { Recorder, Replayer, demoSecs, harmless, joinPieces, readDemo } from "../src/net/demo";
 import { deserializeGame } from "../src/game/save";
 
 const dir = new URL("../public/data/", import.meta.url);
@@ -142,14 +142,17 @@ for (let i = 0; i < 600; i++) {
   g3.update(dt);
   auto.frame(dt);
   asked.frame(dt);
-  if (i % 100 === 99) { pieces.push(auto.take()); await new Promise((res) => setTimeout(res, 0)); }
+  if (i % 100 === 99) { pieces.push(await auto.take(i === 299)); await new Promise((res) => setTimeout(res, 0)); }
 }
+// Not finished: what has been kept so far reads to its end (one long gzip stream would hold most of it back).
+const sofar = await readDemo(await joinPieces(pieces));
+check(sofar.lines.length > 50 && demoSecs(sofar.lines) > 3, `an unfinished recording reads as far as it was kept (${demoSecs(sofar.lines).toFixed(1)} s)`);
 // The automatic one ends first, though it began first.
-pieces.push(auto.take());
+pieces.push(await auto.take());
 pieces.push((await auto.stop()).blob);
 for (let i = 0; i < 120; i++) { g3.update(dt); asked.frame(dt); }
 const whole = await asked.stop();
-const fromPieces = await readDemo(new Blob(pieces));
+const fromPieces = await readDemo(await joinPieces(pieces));
 check(fromPieces.lines.filter((l) => !l.startsWith('["')).length >= 290 && demoSecs(fromPieces.lines) > 9.5, `a recording kept in pieces reads as one (${demoSecs(fromPieces.lines).toFixed(1)} s)`);
 const all = await readDemo(whole.blob);
 check(Math.abs(demoSecs(all.lines) - 12) < 0.2, `the other went on after it stopped (${demoSecs(all.lines).toFixed(1)} s)`);

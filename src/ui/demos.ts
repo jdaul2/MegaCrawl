@@ -19,7 +19,7 @@ export class Demos {
   constructor(private g: Game, private leave: () => void) {
     if (OPTIONS.autoRecord && !g.over) this.auto = new AutoRecording(g, OPTIONS.recordMB * 1e6);
     // The page going: what has been recorded by itself so far is kept.
-    addEventListener("pagehide", () => { void this.auto?.keep(); });
+    addEventListener("pagehide", () => { void this.auto?.keep({ plain: true }); });
   }
 
   get recording(): boolean { return !!this.rec; }

@@ -62,12 +62,16 @@ class Sink {
   private enc = new TextEncoder();
   /** Bytes of the file so far; gzip gives them out in bursts, so it runs a little behind. */
   size = 0;
-  /** How many of the chunks have been taken away already. */
-  private taken = 0;
+  /** Without `keep`: the lines not yet taken, as they are, and the bytes of the pieces taken. */
+  private waiting: Uint8Array<ArrayBuffer>[] = [];
+  private waitingBytes = 0;
+  private packed = 0;
 
-  /** `keep`: hold on to every chunk for the file at the end; else only those not yet taken. */
+  /** `keep`: one gzip stream, every chunk of it held on to for the file at the end. Else the lines wait to be taken in pieces,
+   *  each packed by itself (gzip keeps back what it has been given until its stream ends, so what one long stream has given
+   *  out at any moment can't be read to its end; a piece by itself can). */
   constructor(private keep = true) {
-    if (typeof CompressionStream === "undefined") return;
+    if (!keep || typeof CompressionStream === "undefined") return;
     const cs = new CompressionStream("gzip"), r = cs.readable.getReader();
     this.writer = cs.writable.getWriter();
     this.drained = (async () => {
@@ -82,22 +86,33 @@ class Sink {
 
   write(line: string): void {
     const b = this.enc.encode(`${line}\n`);
-    if (this.writer) void this.writer.write(b);
+    if (!this.keep) {
+      this.waiting.push(b);
+      this.waitingBytes += b.byteLength;
+      // Packed, it will be about a sixth.
+      this.size = this.packed + Math.round(this.waitingBytes / 6);
+    } else if (this.writer) void this.writer.write(b);
     else { this.chunks.push(b); this.size += b.byteLength; }
   }
 
-  /** What gzip has given out since the last time. */
-  take(): Blob {
-    const b = new Blob(this.chunks.slice(this.taken));
-    if (this.keep) this.taken = this.chunks.length;
-    else { this.chunks = []; this.taken = 0; }
+  /** Without `keep`: the lines since the last time, as a gzip file by itself, or as plain text when there is no time to pack them
+   *  (the page is going away). Empty when there were none. */
+  async take(plain = false): Promise<Blob> {
+    const raw = new Blob(this.waiting);
+    this.waiting = [];
+    this.waitingBytes = 0;
+    if (!raw.size) return raw;
+    const b = plain || typeof CompressionStream === "undefined" ? raw : await new Response(raw.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+    this.packed += b.size;
+    this.size = this.packed + Math.round(this.waitingBytes / 6);
     return b;
   }
 
-  /** The file; when pieces have been taken without being kept, only what is left. */
+  /** The file; when pieces have been taken, the last of them. */
   async close(): Promise<Blob> {
+    if (!this.keep) return this.take();
     if (this.writer) { await this.writer.close(); await this.drained; }
-    return new Blob(this.keep ? this.chunks : this.chunks.slice(this.taken), { type: "application/octet-stream" });
+    return new Blob(this.chunks, { type: "application/octet-stream" });
   }
 }
 
@@ -188,8 +203,8 @@ export class Recorder {
   get secs(): number { return this.clock; }
   get size(): number { return this.sink.size; }
   get full(): boolean { return this.sink.size >= this.limit; }
-  /** What has been written since the last time; only for a recorder made with `keep: false`. */
-  take(): Blob { return this.sink.take(); }
+  /** What has been written since the last time, as a file by itself; only for a recorder made with `keep: false`. */
+  take(plain = false): Promise<Blob> { return this.sink.take(plain); }
 
   /** The whole game, to be played on from: not once it is over, nor on the top of the tower, where the game isn't saved either. */
   private save(): void {
@@ -268,7 +283,8 @@ export async function demoText(blob: Blob, most = MOST_TEXT): Promise<string> {
       parts.push(dec.decode(value, { stream: true }));
     }
   } catch (e) {
-    if (n > most || !parts.length) throw e;
+    if (n > most) throw e;
+    if (!parts.length) throw new Error("it breaks off before anything in it can be read: it was never finished");
     cut = true;
   }
   const text = parts.join("");
@@ -414,8 +430,21 @@ export async function getDemo(id: string): Promise<DemoRecord | undefined> {
   if (!d || !id.startsWith("auto:")) return d;
   const parts: Blob[] = [];
   for (let i = 0; i < (d.parts ?? 0); i++) { const b = await idb<Blob | undefined>("readonly", (s) => s.get(partKey(d.made, i))); if (b) parts.push(b); }
-  const blob = new Blob(parts, { type: "application/octet-stream" });
-  return { ...d, blob, size: blob.size };
+  return { ...d, blob: await joinPieces(parts), size: parts.reduce((n, b) => n + b.size, 0) };
+}
+/** The pieces of an automatic recording as one file. Each piece is a file by itself, gzip or plain text: their text, one after
+ *  another, as far as they can be read. Those kept before that was so (pieces of one gzip stream, the later ones starting
+ *  anywhere): the pieces as they are. */
+export async function joinPieces(parts: Blob[]): Promise<Blob> {
+  parts = parts.filter((b) => b.size);
+  const heads = await Promise.all(parts.map(async (b) => new Uint8Array(await b.slice(0, 2).arrayBuffer())));
+  const own = heads.every((h) => (h[0] === 0x1f && h[1] === 0x8b) || h[0] === 0x5b || h[0] === 0x7b);
+  if (!own) return new Blob(parts, { type: "application/octet-stream" });
+  const texts: string[] = [];
+  for (const b of parts) {
+    try { texts.push(await demoText(b)); } catch { break; }
+  }
+  return new Blob(texts, { type: "text/plain" });
 }
 
 /** Its file as one whole: an automatic one's pieces, or one cut short, packed again. */
@@ -469,10 +498,10 @@ export class AutoRecording {
     return { id: this.id, title: h.title, made: h.made, secs: r3(r.secs), size: r.size, build: h.build, blob: new Blob(), auto: true, open, parts: this.part };
   }
 
-  /** What has been recorded since the last piece, kept. */
-  keep(last?: Blob): Promise<void> {
-    const piece = last ?? this.rec.take(), open = !last;
-    this.writing = this.writing.then(async () => {
+  /** What has been recorded since the last piece, kept: packed, or as it is when the page is going away (`plain`). */
+  keep(o: { plain?: boolean; last?: Promise<Blob> } = {}): Promise<void> {
+    const piece = o.last ?? this.rec.take(o.plain), open = !o.last;
+    this.writing = Promise.all([this.writing, piece]).then(async ([, piece]) => {
       if (piece.size) { const i = this.part++; await idb("readwrite", (s) => s.put(piece, partKey(this.rec.header.made, i))); }
       const d = this.record(open), { blob: _, ...meta } = d;
       await idb("readwrite", (s) => s.put(meta, this.id));
@@ -485,9 +514,7 @@ export class AutoRecording {
     if (this.done) return;
     this.done = true;
     clearInterval(this.timer);
-    await this.keep(this.rec.take());
-    const d = await this.rec.stop();
-    await this.keep(d.blob);
+    await this.keep({ last: this.rec.stop().then((d) => d.blob) });
     if (this.rec.secs < 5) await deleteDemo(this.id).catch(() => undefined);
   }
 }
