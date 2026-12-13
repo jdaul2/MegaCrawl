@@ -46,7 +46,9 @@ export class SoundSystem {
   private voices!: AudioNode;
   /** What everything but the voices is mixed into, ahead of the compressor; and what keeps an eye on the output. */
   private mix!: GainNode;
-  private fused?: { comp: DynamicsCompressorNode; even: DynamicsCompressorNode; thin: BiquadFilterNode };
+  private fused?: { comp: DynamicsCompressorNode; even: DynamicsCompressorNode; thin: BiquadFilterNode; limit: DynamicsCompressorNode; trim: GainNode; down: GainNode; clip: WaveShaperNode };
+  /** The very last of it, after the volume and the limiter: what goes to the speakers. */
+  private out!: GainNode;
   private convs: ConvolverNode[] = [];
   private voiceRooms!: AudioNode[];
   private lastPlayed = new Map<string, number>();
@@ -88,7 +90,8 @@ export class SoundSystem {
     const ctx = new AudioContext({ latencyHint: "interactive" });
     this.ctx = ctx;
     this.master = ctx.createGain();
-    this.master.connect(ctx.destination);
+    this.out = ctx.createGain();
+    this.out.connect(ctx.destination);
     // The compressors and the echoes' filter come after plain gains, so that they can be made again (see `watch`).
     this.mix = ctx.createGain();
     const comp = this.mix;
@@ -240,7 +243,7 @@ export class SoundSystem {
   /** The compressors and the echoes' filter: made new, in place of any before. */
   private fuse(): void {
     const ctx = this.ctx!, old = this.fused;
-    if (old) { this.mix.disconnect(); (this.voices as GainNode).disconnect(); this.reverbSend.disconnect(); for (const n of [old.comp, old.even, old.thin]) n.disconnect(); }
+    if (old) { this.mix.disconnect(); (this.voices as GainNode).disconnect(); this.reverbSend.disconnect(); this.master.disconnect(); for (const n of [old.comp, old.even, old.thin, old.limit, old.trim, old.down, old.clip]) n.disconnect(); }
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 4;
@@ -255,17 +258,50 @@ export class SoundSystem {
     this.voices.connect(even).connect(this.master);
     this.reverbSend.connect(thin);
     for (const c of this.convs) thin.connect(c);
-    this.fused = { comp, even, thin };
+    // Nothing reaches the speakers too loud to play, however many sounds come at once (a fight, an explosion, people
+    // talking over it): a fast limiter above the effects, the voices and the volume together, then a gentle bend that only
+    // touches what is left over the top. Without them a few hits at once went 9 dB over and crackled.
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -3;
+    limit.knee.value = 0;
+    limit.ratio.value = 20;
+    limit.attack.value = 0.001;
+    limit.release.value = 0.15;
+    // The browser makes a compressor's output louder by itself (by 1.7 dB with these settings): taken back, so that
+    // what is under the limit sounds as it did.
+    const trim = ctx.createGain();
+    trim.gain.value = 1 / 1.2176;
+    const { down, clip } = this.softClip();
+    this.master.connect(limit).connect(trim).connect(down).connect(clip).connect(this.out);
+    this.fused = { comp, even, thin, limit, trim, down, clip };
+  }
+
+  /**
+   * Leaves everything up to 0.85 as it is, and bends what is above it smoothly towards 0.99, so that no sample is ever cut
+   * off flat. The curve reaches four times over the top: the signal goes in at a quarter (`down`) and the curve makes up for it.
+   */
+  private softClip(): { down: GainNode; clip: WaveShaperNode } {
+    const ctx = this.ctx!, down = ctx.createGain(), clip = ctx.createWaveShaper(), N = 8193, RANGE = 4, KNEE = 0.85, ROOM = 0.99 - KNEE;
+    down.gain.value = 1 / RANGE;
+    const curve = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const x = ((i / (N - 1)) * 2 - 1) * RANGE, a = Math.abs(x);
+      curve[i] = Math.sign(x) * (a <= KNEE ? a : KNEE + ROOM * Math.tanh((a - KNEE) / ROOM));
+    }
+    clip.curve = curve;
+    // Bending makes new high tones; working at four times the rate keeps them from folding back down as a hiss.
+    clip.oversample = "4x";
+    return { down, clip };
   }
 
   /**
    * A single sample that isn't a number, from anywhere, stays in a compressor or a filter for good, and from then on
-   * nothing is heard at all. Should that happen, they are made again.
+   * nothing is heard at all. Should that happen, they are made again (the limiter and the clipper's filters too).
    */
   private watch(): void {
     const ctx = this.ctx!, a = ctx.createAnalyser(), buf = new Float32Array(256);
     a.fftSize = 256;
-    this.master.connect(a);
+    this.out.connect(a);
     setInterval(() => {
       if (ctx.state !== "running") return;
       a.getFloatTimeDomainData(buf);

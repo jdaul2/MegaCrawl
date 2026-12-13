@@ -455,3 +455,19 @@ body.touch #title .col { max-height: calc(70vh / var(--ui-zoom, 1)); }
 body.touch #touch.menu { z-index: 12; }
 body.touch #tip { pointer-events: auto; }
 body.touch #tip .tip-foot { display: none; }
+
+/* The buttons' pictures, with a word under each. */
+#touch button:not(.act) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; line-height: 1; }
+#touch button svg { width: 46%; height: auto; max-height: 60%; flex: none; filter: drop-shadow(0 0 2px #000); }
+#touch button .lbl { font-size: 10px; letter-spacing: 0.2px; white-space: nowrap; }
+#touch .attack svg { width: 44%; }
+#touch .attack .lbl { font-size: 11px; }
+#touch .down { width: 52px; height: 52px; bottom: 98px; right: calc(88px + env(safe-area-inset-right)); }
+#touch .ttop button { min-width: 50px; height: 48px; padding: 3px 6px 2px; }
+#touch .ttop button svg { width: 22px; height: 22px; max-height: none; }
+#touch .tmore button { height: 52px; flex-direction: column; }
+#touch .tmore button svg { width: 22px; height: 22px; max-height: none; }
+#touch .tmore button .lbl { font-size: 11px; }
+#touch .tmore { top: 62px; }
+#touch .tclose svg { width: 20px; height: 20px; }
+#touch .tclose .lbl { display: none; }

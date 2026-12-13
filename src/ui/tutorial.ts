@@ -163,7 +163,7 @@ const TOUCH_TEXT: Record<string, ((t: Tutor) => string) | null> = {
   stairs: () => `Stand on the stairs and tap the button that comes up to go down. Anywhere else, ${b("&#9660;")} walks you to the nearest stairs down that you know of.`,
   rest: (t) => t.net ? `${b("&#8943;")} then ${b("Rest")} sits you down: you recover ten times as fast, but are helpless if something comes.`
     : `${b("&#8943;")} then ${b("Rest")}: time runs fast until you are well again, or until something comes.`,
-  bar: () => `The bar at the bottom holds spells, abilities and things to use: tap a slot to use it. ${b("Use")} uses the last one chosen again.`,
+  bar: () => `The bar at the bottom holds spells, abilities and things to use. Tap a slot to choose it and ${b("Use")} to use it, or tap a slot twice quickly.`,
   quiver: () => `${b("Use")} throws or shoots what is in your quiver, when no slot of the bar is chosen. ${b("&#8943;")} has ${b("Throw / shoot")} too.`,
   spells: () => `${b("Magic")} lists your spells and abilities: to cast, use or learn them. Hold one a moment and drag it onto the bar.`,
   incant: (t) => {
@@ -173,7 +173,7 @@ const TOUCH_TEXT: Record<string, ((t: Tutor) => string) | null> = {
   },
   potions: () => `${b("&#8943;")} then ${b("Potions")} shows your potions, to drink one. What a new kind does, you learn by drinking it: try them when it is safe.`,
   evoke: () => `${b("&#8943;")} then ${b("Evoke")} shows what you can evoke: wands, talismans and other tools of magic.`,
-  levelup: () => `${b("&#8943;")} has your ${b("Skills")}, and which of them you are training, and ${b("Character")}: everything about you.`,
+  levelup: () => `${b("Skills")} at the top shows your skills, and which of them you are training. ${b("&#8943;")} then ${b("Character")} shows everything about you.`,
   lookat: () => `${b("&#8943;")} then ${b("Look at")} tells you about the creature in front of you. It is good to know before a fight.`,
   door: () => `${b("&#8943;")} then ${b("Close door")} closes the nearest open door.`,
   together: () => `${b("&#8943;")} then ${b("Chat")} writes to the others, and holding ${b("Talk")} speaks to them. Your party is under ${b("&#8943;")} too.`,

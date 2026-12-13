@@ -6,3 +6,6 @@ server-dist/
 server-data/
 _src/
 __pycache__/
+steam-stage/
+dist-steam/
+steam/output/

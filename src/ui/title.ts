@@ -9,6 +9,7 @@ import { MODE_NAMES, PERIODS, PERIOD_NAMES, type Period, type Public, RANKED, ty
 import { CharPicker, esc } from "./charpick";
 import { graveOpen, graveyardHtml, speak, stones } from "./graves";
 import { mountCard, saveCard, victories, victoriesHtml } from "./victory";
+import { DESKTOP } from "../desktop";
 import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl, setOption } from "./options";
 import { BUILD } from "../version";
 import notice from "../../NOTICE?raw";
@@ -207,7 +208,8 @@ export class Title {
       <div class="menu two">${button("normal", "Single Player Casual")}${button("hardcore", "Single Player Hardcore")}</div>
       <div class="menu four">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("hcpve", "PvE Co-op Hardcore")}${button("pvp", "PvP Public Hardcore")}</div>
       <div class="menu four">${button("spectate", "Spectate")}${button("scores", "Leaderboards")}${button("options", "Options")}${button("help", "Help")}</div>
-      ${victories().length ? `<div class="menu">${button("victories", `Victories <small>${victories().length} won in this browser</small>`)}</div>` : ""}
+      ${victories().length ? `<div class="menu">${button("victories", `Victories <small>${victories().length} won ${DESKTOP ? "on this computer" : "in this browser"}</small>`)}</div>` : ""}
+      ${DESKTOP ? `<div class="menu"><button id="quit">Quit</button></div>` : ""}
       <div class="foot">Version ${esc(BUILD.version)}${BUILD.commit ? ` <span class="dim">(${esc(BUILD.commit)}${BUILD.date ? `, ${esc(BUILD.date)}` : ""})</span>` : ""} · <a data-go="changes">What's new</a> · <a data-go="credits">Credits</a>${stones().length ? ` · <a data-go="graves">Graveyard</a>` : ""} · <a data-go="terms">Terms of Service</a></div>`;
   }
 
@@ -373,6 +375,7 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     on("[data-win]", (el) => { this.winOpen = Number(el.dataset.win); this.render(); });
     on("[data-winsave]", (el) => { const v = victories()[Number(el.dataset.winsave)]; if (v) saveCard(v); });
     if (this.screen === "victories") { const v = victories()[this.winOpen]; if (v) mountCard(R.querySelector(".wincard-at"), v); }
+    on("#quit", () => DESKTOP?.quit());
     on("#cont", () => { this.hide(); this.host.cont!.onContinue(); });
     on("#go", () => {
       const c = this.picker.choice;

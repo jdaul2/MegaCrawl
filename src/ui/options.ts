@@ -1,5 +1,6 @@
 // The player's settings, kept in the browser. Shown from the main menu and from the help screen.
 import { SOUND } from "../audio/sound";
+import { DESKTOP } from "../desktop";
 
 const KEY = "megacrawl-options";
 
@@ -55,6 +56,7 @@ export function optionsHtml(): string {
     ${tick("invertY", "Invert vertical look", o.invertY)}
     ${slider("fov", "Field of view", 60, 100, 1, o.fov, SHOW.fov(o.fov))}
     ${slider("resolution", "Picture sharpness (lower is faster)", 0.4, 1, 0.05, o.resolution, SHOW.resolution(o.resolution))}
+    ${DESKTOP ? `${tick("fullscreen", "Full screen (also F11 or Alt+Enter)", DESKTOP.fullscreen())}` : ""}
     <h3>Touch screen</h3>
     ${choice("touch", "Controls on the screen", o.touch, [["auto", "On phones (automatic)"], ["on", "Always"], ["off", "Never"]])}
     ${tick("aimAssist", "Help with aiming: attacking turns you towards the nearest foe in front", o.aimAssist)}
@@ -124,6 +126,7 @@ export function bindOptions(root: HTMLElement): void {
       if (k === "server") { setOption("server", (v as string).trim()); const hint = root.querySelector("[data-server-hint]"); if (hint) hint.innerHTML = serverHint(v as string); return; }
       if (k === "volume") { SOUND.changeVolume((v as number) - SOUND.volume); const m = root.querySelector<HTMLInputElement>("[data-opt=muted]"); if (m) m.checked = false; }
       else if (k === "muted") { if (SOUND.muted !== v) SOUND.toggleMute(); }
+      else if (k === "fullscreen") { if (DESKTOP && el instanceof HTMLInputElement) el.checked = DESKTOP.fullscreen(v as boolean); }
       else {
         // Turning the tips on or off is the answer to the question they would have asked.
         if (k === "tutorial") { TIPS.asked = true; keepTips(); }

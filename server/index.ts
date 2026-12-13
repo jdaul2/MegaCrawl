@@ -49,6 +49,7 @@ const allowed = env.ORIGINS?.split(",").map((o) => o.trim()).filter(Boolean);
 function welcome(req: IncomingMessage): boolean {
   const from = req.headers.origin;
   if (!from) return true; // not a browser
+  if (from === "app://megacrawl") return true; // the desktop game (desktop/main.cjs); no web page can claim this origin
   if (allowed) return allowed.includes(from);
   try { const h = new URL(from).hostname; return h === new URL(`http://${req.headers.host}`).hostname || h === "localhost" || h === "127.0.0.1"; } catch { return false; }
 }

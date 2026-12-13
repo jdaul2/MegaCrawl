@@ -1,0 +1,13 @@
+{
+  "appId": "io.github.jdaul2.megacrawl",
+  "productName": "MegaCrawl",
+  "copyright": "Copyright 2025-2026 the MegaCrawl authors. GPL-2.0-or-later.",
+  "directories": { "app": "steam-stage", "output": "dist-steam", "buildResources": "desktop" },
+  "files": ["**/*", "!legal/**", "!**/node_modules/**"],
+  "extraFiles": [{ "from": "steam-stage/legal", "to": "." }],
+  "asar": true,
+  "npmRebuild": false,
+  "electronLanguages": ["en-US"],
+  "win": { "target": "dir", "icon": "desktop/icon.ico", "signAndEditExecutable": true },
+  "linux": { "target": "dir", "icon": "desktop/icon.png", "executableName": "megacrawl", "category": "Game" }
+}

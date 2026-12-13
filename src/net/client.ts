@@ -1,6 +1,7 @@
 // The browser's end of the line to the server: says who you are, comes back after a dropped connection, and keeps the mirror
 // of the game up to date.
 import { NetGame } from "./mirror";
+import { DESKTOP } from "../desktop";
 import { PROTOCOL, type ToClient, type ToServer } from "./protocol";
 
 type Of<K extends ToClient["m"]> = Extract<ToClient, { m: K }>;
@@ -140,7 +141,8 @@ export class Connection {
         break;
       case "no":
         if (m.fatal) { this.closed = true; this.game = undefined; this.ws?.close(); }
-        on.no?.(m.why, !!m.fatal);
+        // An old desktop build is brought up to date by Steam, not by reloading.
+        on.no?.(DESKTOP && m.fatal ? m.why.replace("Please reload the page.", "Please let Steam update it, then start it again.") : m.why, !!m.fatal);
         break;
       case "start":
         // The same character after a dropped connection: carry on where we were.

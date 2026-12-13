@@ -1,3 +1,4 @@
+import { DESKTOP } from "./desktop"; // first: the desktop build fills localStorage from its files before anything reads it
 import { cheated } from "./game/cheats";
 import { runStats } from "./game/tally";
 import { keepVictory, runKit } from "./ui/victory";
@@ -198,6 +199,11 @@ function startGame(game: Game, conn?: Connection): void {
     const leave = () => { if (waking) wake(); else autosave(); };
     document.addEventListener("visibilitychange", () => { if (document.hidden) leave(); });
     window.addEventListener("pagehide", leave);
+    // The desktop window waits for the save before it closes; a page being left can't be made to wait.
+    DESKTOP?.onClosing(async () => {
+      if (waking) wake();
+      if (!net && !game.over) await saveGame(game).catch((e) => console.warn("save failed", e));
+    });
     autosave();
     (window as unknown as { megacrawl: unknown }).megacrawl = { game, renderer, hud, overlays, audio, sound: SOUND, input, actionBar, explore, tutor, data: DATA };
     canvas.addEventListener("click", () => void SOUND.init());
@@ -390,7 +396,6 @@ function startGame(game: Game, conn?: Connection): void {
       if (!best) return;
       const k = Math.min(1, dt * 9), turn = Math.atan2(Math.sin(best.yaw - p.yaw), Math.cos(best.yaw - p.yaw));
       p.yaw += turn * k;
-      p.pitch -= p.pitch * k * 0.5;
       game.updateAim(p.yaw);
     };
     let last = performance.now();

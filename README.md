@@ -28,7 +28,7 @@ Single player needs nothing else. For the multiplayer modes also start the game 
 npm run server     # ws://localhost:8787, which the dev server passes on; its data is in server-data/
 ```
 
-`npm run build` produces a static site in `dist/`. `npm run build:server` bundles the game server, and `npm start` runs both from http://localhost:8787. [deploy/README.md](deploy/README.md) explains how to put it on the internet. Add `?debug` to the URL to keep the game running without pointer lock (used for automated testing).
+`npm run build` produces a static site in `dist/`. `python tools/build_steam.py wss://<server>/ws` makes the desktop game for Steam, see [steam/README.md](steam/README.md). `npm run build:server` bundles the game server, and `npm start` runs both from http://localhost:8787. [deploy/README.md](deploy/README.md) explains how to put it on the internet. Add `?debug` to the URL to keep the game running without pointer lock (used for automated testing).
 
 ### Regenerating the data
 

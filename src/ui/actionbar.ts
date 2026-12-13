@@ -53,6 +53,9 @@ export class ActionBar {
     this.sigs = [];
   }
 
+  /** The last slot tapped on a touch screen, and when: two taps at once use it. */
+  private tapped = { i: -1, t: 0 };
+
   activate(i: number): void {
     const p = this.game.player;
     const s = p.actionBar[i];
@@ -168,8 +171,15 @@ export class ActionBar {
     el.addEventListener("click", () => {
       const p = this.game.player;
       if (!p.actionBar[i]) return;
-      // On a touch screen a tap uses it: there is no key to press.
-      if (document.body.classList.contains("touch")) { p.actionSel = i; this.activate(i); this.update(0); return; }
+      // On a touch screen a tap chooses it (for the Use button), and a second tap at once uses it.
+      if (document.body.classList.contains("touch")) {
+        const now = performance.now(), again = this.tapped.i === i && now - this.tapped.t < 380;
+        this.tapped = again ? { i: -1, t: 0 } : { i, t: now };
+        p.actionSel = i;
+        if (again) this.activate(i); else this.showLabel(i);
+        this.update(0);
+        return;
+      }
       p.actionSel = i;
       this.showLabel(i);
       this.update(0);

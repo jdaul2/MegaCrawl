@@ -18,6 +18,7 @@ import { migrateSacrifices } from "./religion_ext";
 import { grantInnateMutations } from "./innate";
 import { mutLevel } from "./mutations";
 import { World } from "./world";
+import { DESKTOP } from "../desktop";
 
 const VERSION = 1;
 const CLASSES: Record<string, { prototype: object }> = { Player, Monster, Level, IdState };
@@ -256,6 +257,8 @@ export async function saveGame(g: Game): Promise<void> {
   saving = (async () => {
     const f = serializeGame(g);
     const blob = await gzip(JSON.stringify(f));
+    // The desktop build keeps it in a file, for Steam Cloud.
+    if (DESKTOP) { await DESKTOP.save.write(JSON.stringify(f.summary), new Uint8Array(await blob.arrayBuffer())); return; }
     await idb("readwrite", (s) => s.put({ summary: f.summary, blob, gz: typeof CompressionStream !== "undefined" }, KEY));
   })();
   try { await saving; } finally { saving = null; }
@@ -263,6 +266,12 @@ export async function saveGame(g: Game): Promise<void> {
 
 export async function loadSave(): Promise<{ summary: SaveSummary; load: () => Promise<Game> } | null> {
   try {
+    if (DESKTOP) {
+      const file = await DESKTOP.save.read();
+      if (!file) return null;
+      const blob = new Blob([file.data as Uint8Array<ArrayBuffer>]);
+      return { summary: JSON.parse(file.summary) as SaveSummary, load: async () => deserializeGame(JSON.parse(await gunzip(blob, typeof CompressionStream !== "undefined"))) };
+    }
     const rec = await idb<{ summary: SaveSummary; blob: Blob; gz: boolean } | undefined>("readonly", (s) => s.get(KEY));
     if (!rec) return null;
     return { summary: rec.summary, load: async () => deserializeGame(JSON.parse(await gunzip(rec.blob, rec.gz))) };
@@ -272,5 +281,6 @@ export async function loadSave(): Promise<{ summary: SaveSummary; load: () => Pr
 }
 
 export async function deleteSave(): Promise<void> {
+  if (DESKTOP) { try { await DESKTOP.save.remove(); } catch { /* nothing saved */ } return; }
   try { await idb("readwrite", (s) => s.delete(KEY)); } catch { /* nothing saved */ }
 }
