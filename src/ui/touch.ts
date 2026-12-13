@@ -319,7 +319,7 @@ export class TouchControls {
         this.looking.x = e.clientX;
         this.looking.y = e.clientY;
         this.looking.far += Math.abs(dx) + Math.abs(dy);
-        const k = 2.8 * OPTIONS.touchLook / OPTIONS.sensitivity;
+        const k = 5.6 * OPTIONS.touchLook / OPTIONS.sensitivity;
         inp.addLook(dx * k, dy * k);
       }
     });
