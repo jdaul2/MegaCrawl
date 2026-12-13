@@ -14,18 +14,23 @@ import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl, setOption } fr
 import { BUILD } from "../version";
 import notice from "../../NOTICE?raw";
 import { SOUND } from "../audio/sound";
+import { type DemoRecord, deleteDemo, listDemos, sizeText, timeText } from "../net/demo";
+import { download, openFile } from "./demos";
+import { AUDIO, CANT_MP4, QUALITIES, RESOLUTIONS, canMp4, clearMp4, mp4Job, parseTime, startMp4, videoBps } from "./mp4";
 
 /** What makes a sound when the mouse comes onto it or presses it. */
-const PRESSABLE = "button, a, select, input[type=checkbox], label:has(input[type=checkbox]), .opt, [data-go], [data-board], [data-period], [data-watch], [data-play], [data-enter], [data-del], .spoiler";
+const PRESSABLE = "button, a, select, input[type=checkbox], label:has(input[type=checkbox]), .opt, [data-go], [data-board], [data-period], [data-watch], [data-play], [data-enter], [data-del], [data-replay], .spoiler";
 
 export interface ContinueOption { summary: SaveSummary; onContinue: () => void }
 export interface TitleHost {
   solo(c: NewChar, hardcore: boolean): void;
   online(g: NetGame, conn: Connection): void;
+  /** Play a recording kept in the browser (net/demo.ts). */
+  replay(id: string): void;
   cont?: ContinueOption;
 }
 
-type Screen = "main" | "solo" | "coop" | "lobby" | Public | "new" | "scores" | "spectate" | "options" | "help" | "changes" | "credits" | "terms" | "graves" | "victories";
+type Screen = "main" | "solo" | "coop" | "lobby" | Public | "new" | "scores" | "spectate" | "replays" | "options" | "help" | "changes" | "credits" | "terms" | "graves" | "victories";
 
 const TOKEN = "megacrawl-token", BACK = "megacrawl-back";
 /** Where to go after the page has been loaded again. */
@@ -74,6 +79,12 @@ export class Title {
   /** The leaderboard on show, and the screen to go back to from it. */
   private board: { mode: Ranked; period: Period; back: Screen } = { mode: "hcpve", period: "all", back: "main" };
   private players?: WatchInfo[];
+  /** The recordings kept in the browser, once looked up. */
+  private demos?: DemoRecord[];
+  /** The box for making a video of a recording (ui/mp4.ts), while it is open. */
+  private mp4?: { id: string; res: number; fps: 30 | 60; q: number; sound: boolean; audio: number; from: string; to: string; why: string };
+  /** What is needed of the last video's settings, to begin the next with. */
+  private mp4Last = { res: 1, fps: 60 as 30 | 60, q: 1, sound: true, audio: 0 };
   private code = "";
   private sure = "";
   /** What to ask for once the line is up. */
@@ -82,12 +93,23 @@ export class Title {
   constructor(private host: TitleHost) {
     this.picker.onChange = () => this.render();
     this.menuSounds();
+    // While a video is being made, no game begins: it would be heard in the video, and drawn instead of it.
+    this.root.addEventListener("click", (e) => {
+      if (!mp4Job()?.busy) return;
+      const t = (e.target as Element | null)?.closest("#go, #cont, [data-replay], [data-watch], [data-play], [data-enter], #join, #ready, #begin, [data-create], #opendemo");
+      if (!t) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.note = "A video is being made. Wait for it to finish, or cancel it, first.";
+      this.render();
+    }, true);
     let to = "";
     try { to = sessionStorage.getItem(BACK) ?? ""; sessionStorage.removeItem(BACK); } catch { /* none */ }
     const [where, arg] = to.split(":");
     if (where === "coop" && arg) { this.code = arg; this.go("coop", () => this.conn!.send({ m: "enter", code: arg })); }
     else if (where === "coop") this.openCoop();
     else if (where === "spectate") this.openSpectate();
+    else if (where === "mp4") this.openReplays(true);
     else if (where === "watch" && arg) this.go("spectate", () => this.watch(arg));
     else if (where === "resume") this.go("main", () => { /* the server puts us back in */ });
     else if (isPublic(where)) this.openPublic(where);
@@ -211,7 +233,7 @@ export class Title {
       ${c ? `<div class="menu"><button id="cont" class="wide">${label("continue", `Continue: ${esc(c.summary.name)} the ${esc(c.summary.title)} <small>level ${c.summary.xl}, ${esc(c.summary.place)}, ${c.summary.hardcore ? "Hardcore" : "Casual"}</small>`)}</button></div>` : ""}
       <div class="menu two">${button("normal", "Single Player Casual")}${button("hardcore", "Single Player Hardcore")}</div>
       <div class="menu four">${button("coop", "PvE Private Co-op")}${button("pve", "PvE Public Co-op")}${button("hcpve", "PvE Co-op Hardcore")}${button("pvp", "PvP Public Hardcore")}</div>
-      <div class="menu four">${button("spectate", "Spectate")}${button("scores", "Leaderboards")}${button("options", "Options")}${button("help", "Help")}</div>
+      <div class="menu four">${button("spectate", "Spectate")}${button("replays", "Replays")}${button("scores", "Leaderboards")}${button("options", "Options")}${button("help", "Help")}</div>
       ${victories().length ? `<div class="menu">${button("victories", `Victories <small>${victories().length} won ${DESKTOP ? "on this computer" : "in this browser"}</small>`)}</div>` : ""}
       ${DESKTOP ? `<div class="menu"><button id="quit">Quit</button></div>` : ""}
       <div class="foot"><a class="discord" href="${DISCORD}" target="_blank" rel="noopener" title="Talk with the other players on Discord">${DISCORD_ICON}<span>Join us on Discord</span></a></div>
@@ -335,6 +357,92 @@ These terms may change as the game does; the newest are always the ones here. If
       <div class="start"><button data-go="main">Back</button></div>`;
   }
 
+  private replayList(): string {
+    const rows = (this.demos ?? []).map((d) => `<tr><td>${esc(d.title)}</td><td>${timeText(d.secs)}</td><td class="dim">${sizeText(d.size)} · ${ago(d.made)}</td>
+      <td><button data-replay="${esc(d.id)}">Watch</button> <button data-mp4="${esc(d.id)}">MP4</button> <button data-demofile="${esc(d.id)}">Save file</button> <button data-demodel="${esc(d.id)}">${this.sure === d.id ? "Really delete?" : "Delete"}</button></td></tr>`).join("");
+    return `<div class="sub">Replays: watch your games again, as you saw them.</div>
+      ${this.mp4JobHtml()}
+      <div class="box"><h3>Your recordings</h3><table class="list replays">${rows || `<tr><td class="dim">${this.demos ? "No recordings are kept in this browser yet." : "..."}</td></tr>`}</table>
+        <div class="start"><button id="opendemo">Open a .dem file...</button><span class="dim">The last ten are kept here; each is also saved as a .dem file when it is made.</span></div></div>
+      <div class="box"><h3>How to record</h3><div class="text">In a single-player game, press Enter to open the chat and type <b>/record</b>. A red REC and the time show at the top while it records what you see and do: the fights, the menus you open, the sounds and the messages.
+Type <b>/stop</b> to end it. It is kept here and saved as a .dem file, which you can give to others to open here. Going to the main menu also stops it and keeps it. It stops by itself when its file reaches the size set in the Options (100 MB to begin with; a minute usually takes well under one).
+<b>/replay</b> in a game lists your recordings too; your game is saved first.</div></div>
+      <div class="box"><h3>Making a video</h3><div class="text"><b>MP4</b> beside a recording, or <b>/mp4</b> in a game, makes a video of it: choose the size, the sound, and from when to when. You can stay on this screen meanwhile. With the game's sound it plays the stretch again as it was, so it takes as long as the stretch does; keep the game's window in front, or the browser slows it down. Without sound it is made as fast as your computer can draw it. The video shows the dungeon as you saw it, without the panels around it (health, the log, the map).</div></div>
+      <div class="box"><h3>While watching</h3><div class="text"><b>Space</b> pauses, and shows the time track: drag it to go to any moment, or click a mark to see what happened there: stairs taken, artefacts found, named monsters killed, runes, the Orb of Zot, and death.
+It plays at a quarter of the speed up to four times it: the buttons on the track, or <b>[</b> and <b>]</b>. <b>←</b> and <b>→</b> go five seconds back or on. <b>Esc</b> opens the menu, from where you go back to the main menu.</div></div>
+      <div class="start"><button data-go="main">Back</button></div>
+      ${this.mp4 ? this.mp4Html() : ""}`;
+  }
+
+  /** The video being made, or the last one made: how far along, or how it went. */
+  private mp4JobHtml(): string {
+    const j = mp4Job();
+    if (!j) return "";
+    j.onChange = () => this.mp4Changed();
+    const pct = Math.round(j.progress * 100);
+    const what = { preparing: "Getting ready", recording: `${pct}%`, saving: "Saving", done: `Saved as ${esc(j.note)}`, failed: `It couldn't be made: ${esc(j.note)}`, cancelled: "Cancelled" }[j.state];
+    return `<div class="box mp4job"><h3>Video: ${esc(j.title || "...")} <span class="dim">${timeText(j.s.from)} to ${timeText(j.s.to)}, ${j.s.height}p</span></h3>
+      <div class="start"><div class="mp4bar"><div style="width:${j.state === "done" ? 100 : pct}%"></div></div><span class="mp4what">${what}</span>${j.busy ? `<button id="mp4cancel">Cancel</button>` : `<button id="mp4clear">OK</button>`}</div></div>`;
+  }
+
+  /** Only the bar moves while it records; the screen is drawn again when it is over. */
+  private mp4Changed(): void {
+    if (this.screen !== "replays" || this.root.style.display === "none") return;
+    const j = mp4Job(), box = this.root.querySelector(".mp4job");
+    if (!j || !box || j.state !== "recording") { this.render(); return; }
+    const pct = Math.round(j.progress * 100);
+    box.querySelector<HTMLElement>(".mp4bar > div")!.style.width = `${pct}%`;
+    box.querySelector(".mp4what")!.textContent = `${pct}%`;
+  }
+
+  private mp4Html(): string {
+    const m = this.mp4!, demos = this.demos ?? [];
+    const opt = (v: string | number, text: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${esc(text)}</option>`;
+    return `<div class="modal"><div class="box mp4form"><h3>Make an MP4 video</h3>
+      <label><span>Recording</span><select id="mp4demo">${demos.map((d) => opt(d.id, `${d.title} (${timeText(d.secs)})`, d.id === m.id)).join("")}</select></label>
+      <label><span>Size</span><select id="mp4res">${RESOLUTIONS.map(([, , t], i) => opt(i, t, i === m.res)).join("")}</select></label>
+      <label><span>Frames a second</span><select id="mp4fps">${opt(60, "60", m.fps === 60)}${opt(30, "30", m.fps === 30)}</select></label>
+      <label><span>Picture quality</span><select id="mp4q">${QUALITIES.map(([, t], i) => opt(i, t, i === m.q)).join("")}</select></label>
+      <label><span>Game sound</span><input type="checkbox" id="mp4sound"${m.sound ? " checked" : ""}></label>
+      <label><span>Sound quality</span><select id="mp4audio"${m.sound ? "" : " disabled"}>${AUDIO.map(([, t], i) => opt(i, t, i === m.audio)).join("")}</select></label>
+      <label><span>From</span><input id="mp4from" value="${esc(m.from)}" placeholder="0:00" autocomplete="off"></label>
+      <label><span>To</span><input id="mp4to" value="${esc(m.to)}" placeholder="1:00" autocomplete="off"></label>
+      <div class="dim">Times as minutes:seconds. ${m.sound ? "With sound it takes as long to make as the stretch is long: the sound can only be recorded as it plays." : "Without sound it is made as fast as your computer can draw it, usually much faster than it plays."}</div>
+      ${m.why ? `<div class="note">${esc(m.why)}</div>` : ""}
+      <div class="start"><button id="mp4go">Make MP4</button><button id="mp4close">Cancel</button></div></div></div>`;
+  }
+
+  /** The box for a video of this recording, from its start to its end. */
+  private openMp4(id?: string): void {
+    const d = this.demos?.find((x) => x.id === id) ?? this.demos?.[0];
+    if (!d) { this.note = "There is no recording to make a video of yet. /record in a single-player game makes one."; this.render(); return; }
+    this.mp4 = { id: d.id, ...this.mp4Last, from: "0:00", to: timeText(Math.ceil(d.secs)), why: canMp4(this.mp4Last.sound) ? "" : CANT_MP4 };
+    this.render();
+  }
+
+  private makeMp4(): void {
+    const m = this.mp4!, d = this.demos?.find((x) => x.id === m.id);
+    if (!d) return;
+    const from = parseTime(m.from), to = parseTime(m.to), [width, height] = RESOLUTIONS[m.res], sound = m.sound ? AUDIO[m.audio][0] : 0;
+    const why = !canMp4(sound > 0) ? CANT_MP4 : Number.isNaN(from) || Number.isNaN(to) ? "Write the times as minutes:seconds, such as 1:05." : to <= from ? "The end has to be after the beginning."
+      : from >= d.secs ? `The recording is only ${timeText(d.secs)} long.` : mp4Job()?.busy ? "A video is being made already." : "";
+    if (why) { m.why = why; this.render(); return; }
+    this.mp4Last = { res: m.res, fps: m.fps, q: m.q, sound: m.sound, audio: m.audio };
+    startMp4({ id: d.id, width, height, fps: m.fps, videoBps: videoBps(QUALITIES[m.q][0], width, height, m.fps), audioBps: sound, from, to: Math.min(to, d.secs) });
+    this.mp4 = undefined;
+    this.render();
+  }
+
+  private openReplays(mp4 = false): void {
+    this.screen = "replays";
+    this.demos = undefined;
+    void listDemos().then((d) => { this.demos = d; }, () => { this.demos = []; }).then(() => {
+      if (this.screen !== "replays") return;
+      if (mp4) this.openMp4();
+      else this.render();
+    });
+  }
+
   private optionList(): string { return `<div class="sub">Options</div><div class="box">${optionsHtml()}</div><div class="start"><button data-go="main">Back</button></div>`; }
 
   private helpText(): string {
@@ -360,6 +468,7 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       case "new": return this.newChar();
       case "scores": return this.scoreList();
       case "spectate": return this.playerList();
+      case "replays": return this.replayList();
       case "options": return this.optionList();
       case "help": return this.helpText();
       case "changes": return this.changes();
@@ -396,6 +505,29 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     on("[data-dropbot]", (el) => this.conn?.send({ m: "dropbot", id: el.dataset.dropbot! }));
     on("#copy", () => void navigator.clipboard?.writeText(this.lobby?.code ?? ""));
     on("[data-watch]", (el) => this.watch(el.dataset.watch!));
+    on("[data-replay]", (el) => { this.hide(); this.host.replay(el.dataset.replay!); });
+    on("[data-demofile]", (el) => { const d = this.demos?.find((x) => x.id === el.dataset.demofile); if (d) download(d); });
+    on("[data-demodel]", (el) => {
+      const id = el.dataset.demodel!;
+      if (this.sure !== id) { this.sure = id; this.render(); return; }
+      this.sure = "";
+      void deleteDemo(id).finally(() => this.openReplays());
+    });
+    on("[data-mp4]", (el) => this.openMp4(el.dataset.mp4));
+    on("#mp4go", () => this.makeMp4());
+    on("#mp4close", () => { this.mp4 = undefined; this.render(); });
+    on("#mp4cancel", () => mp4Job()?.cancel());
+    on("#mp4clear", () => { const j = mp4Job(); if (j) j.onChange = undefined; clearMp4(); this.render(); });
+    if (this.mp4) {
+      const m = this.mp4, sel = (id: string) => R.querySelector<HTMLSelectElement | HTMLInputElement>(id);
+      const demo = sel("#mp4demo");
+      if (demo) demo.onchange = () => { const d = this.demos?.find((x) => x.id === demo.value); if (d) { m.id = d.id; m.from = "0:00"; m.to = timeText(Math.ceil(d.secs)); this.render(); } };
+      for (const [id, k] of [["#mp4res", "res"], ["#mp4fps", "fps"], ["#mp4q", "q"], ["#mp4audio", "audio"]] as const) { const el = sel(id); if (el) el.onchange = () => { (m as Record<string, unknown>)[k] = Number(el.value); }; }
+      const snd = R.querySelector<HTMLInputElement>("#mp4sound");
+      if (snd) snd.onchange = () => { m.sound = snd.checked; m.why = canMp4(m.sound) ? "" : CANT_MP4; this.render(); };
+      for (const [id, k] of [["#mp4from", "from"], ["#mp4to", "to"]] as const) { const el = sel(id); if (el) el.oninput = () => { m[k] = el.value; }; }
+    }
+    on("#opendemo", () => openFile((d) => { this.hide(); this.host.replay(d.id); }, (why) => { this.note = why; this.render(); }));
     on("[data-play]", (el) => this.play({ id: el.dataset.play! }));
     on("[data-board]", (el) => this.openBoard(el.dataset.board as Ranked, this.board.period));
     on("[data-period]", (el) => this.openBoard(this.board.mode, el.dataset.period as Period));
@@ -440,6 +572,7 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
       case "pve": case "hcpve": case "pvp": this.openPublic(where); return;
       case "leave": this.conn?.quit(); this.lobby = undefined; this.openCoop(); return;
       case "spectate": this.openSpectate(); return;
+      case "replays": this.openReplays(); break;
       case "victories": this.winOpen = 0; this.screen = "victories"; break;
       case "scores": {
         const from = this.screen;

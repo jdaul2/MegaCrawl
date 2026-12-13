@@ -25,6 +25,9 @@ import type { TrapType } from "../game/traps";
 import { Floor, type Rules, World } from "../game/world";
 import type { Mate, MonSnap, ProjSnap, Snap, ToClient } from "./protocol";
 
+/** What the screen puts on a game, kept when it is rewound. */
+const KEEP_ON_REWIND = ["hooks", "onSelf", "onShop", "onMenu", "useStairs", "hardcore", "remote"];
+
 /** Creatures glide to where they were last seen over this long: a little more than the time between two messages. */
 const GLIDE = 0.12;
 
@@ -71,7 +74,24 @@ export class NetGame extends Game {
   onMenu?: (m: MenuShown | null) => void;
 
   static start(m: Extract<ToClient, { m: "start" }>, send: (c: Cmd) => void): NetGame {
-    const p = Object.create(Player.prototype) as Player, g = Object.create(NetGame.prototype) as NetGame;
+    const g = Object.create(NetGame.prototype) as NetGame;
+    g.init(m, send, Object.create(Player.prototype) as Player);
+    return g;
+  }
+
+  /** Back to how it was before the first snapshot, for a recording played again from earlier (net/demo.ts). What the screen
+   *  has put on it stays: its hooks and handlers, and the same player object. */
+  rewind(m: Extract<ToClient, { m: "start" }>): void {
+    const own = this as unknown as Record<string, unknown>, p = this.player as unknown as Record<string, unknown>;
+    const kept = Object.fromEntries(KEEP_ON_REWIND.filter((k) => k in own).map((k) => [k, own[k]]));
+    for (const k of Object.keys(own)) delete own[k];
+    for (const k of Object.keys(p)) delete p[k];
+    this.init(m, this.remote ?? (() => {}), p as unknown as Player);
+    Object.assign(this, kept);
+  }
+
+  private init(m: Extract<ToClient, { m: "start" }>, send: (c: Cmd) => void, p: Player): void {
+    const g = this as NetGame;
     const w = new MirrorWorld(new Map(), m.rules as Rules);
     Object.assign(p, {
       isPlayer: true, uid: m.uid, playerName: m.char.name, species: DATA.species[m.char.species], job: DATA.jobs[m.char.job], px: 0, py: 0, yaw: 0, pitch: 0, hp: 1, maxHp: 1, mp: 0, maxMp: 0, xl: 1, xp: 0, gold: 0,
@@ -86,7 +106,6 @@ export class NetGame extends Game {
     });
     w.games = [g];
     setIdentification(w.looks!);
-    return g;
   }
 
   // ------------------------------------------------------------------ what you do

@@ -179,7 +179,7 @@ export interface RenderHooks {
   /** Ask the player to pick one option (god gifts, Ru's sacrifices...); undefined = cancelled. */
   choose?: (title: string, opts: { key: string; label: string; value: string }[], cb: (v: string | undefined) => void) => void;
   /** /record, /stop and /replay (ui/demos.ts): only where the game is played on a screen. */
-  demo?: (k: "record" | "stop" | "replay", arg: string) => void;
+  demo?: (k: "record" | "stop" | "replay" | "mp4", arg: string) => void;
 }
 
 export type ReadTarget = NonNullable<ReadResult["needsTarget"]>;

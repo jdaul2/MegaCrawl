@@ -274,7 +274,7 @@ function reroll(g: Game, arg: string): void {
   randomize(g, wish);
 }
 
-function demo(g: Game, k: "record" | "stop" | "replay", arg: string): void {
+function demo(g: Game, k: "record" | "stop" | "replay" | "mp4", arg: string): void {
   if (g.hooks.demo) g.hooks.demo(k, arg);
   else fail(g, "Recordings can only be made where the game is shown.");
 }
@@ -371,6 +371,7 @@ const COMMANDS: Command[] = [
   { name: "record", help: "record what you see and do, to watch again with /replay", cheat: false, run: (g) => demo(g, "record", "") },
   { name: "stop", help: "stop recording, and keep the recording (also as a .dem file)", cheat: false, run: (g) => demo(g, "stop", "") },
   { name: "replay", help: "watch a recording again: one kept here, or a .dem file", cheat: false, run: (g, a) => demo(g, "replay", a) },
+  { name: "mp4", help: "make an MP4 video of a recording (on the Replays screen; your game is saved first)", cheat: false, run: (g) => demo(g, "mp4", "") },
   { name: "where", help: "where you are", cheat: false, run: (g) => say(g, `${placeName(g.level.branch, g.level.depth)} (${g.level.branch}), at ${tileX(g.player)},${tileY(g.player)}.`) },
 ];
 function line(c: Command): string { return `/${c.name}${c.args ? ` ${c.args}` : ""}  -  ${c.help}`; }

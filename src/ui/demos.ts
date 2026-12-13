@@ -3,6 +3,7 @@
 import type { Game } from "../game/game";
 import { type DemoRecord, Recorder, demoFileName, keepDemo, listDemos, readDemo, setPendingReplay, sizeText, timeText } from "../net/demo";
 import { OPTIONS } from "./options";
+import { comeBack } from "./title";
 
 export class Demos {
   private rec?: Recorder;
@@ -14,9 +15,10 @@ export class Demos {
 
   get recording(): boolean { return !!this.rec; }
 
-  handle(k: "record" | "stop" | "replay", arg: string): void {
+  handle(k: "record" | "stop" | "replay" | "mp4", arg: string): void {
     if (k === "record") this.start();
     else if (k === "stop") void this.stop();
+    else if (k === "mp4") { comeBack("mp4"); this.leave(); }
     else void this.replay(arg);
   }
 
@@ -81,7 +83,7 @@ export class Demos {
   }
 }
 
-function download(d: DemoRecord): void {
+export function download(d: DemoRecord): void {
   const a = document.createElement("a"), url = URL.createObjectURL(d.blob);
   a.href = url;
   a.download = demoFileName(d);
@@ -92,7 +94,7 @@ function download(d: DemoRecord): void {
 }
 
 /** A .dem file from the disk, checked and kept in the browser to be played after the page loads again. */
-function openFile(then: (d: DemoRecord) => void, fail: (why: string) => void): void {
+export function openFile(then: (d: DemoRecord) => void, fail: (why: string) => void): void {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".dem";

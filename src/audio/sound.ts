@@ -189,6 +189,28 @@ export class SoundSystem {
     return p;
   }
 
+  private tap?: MediaStreamAudioDestinationNode;
+  /** On: what is heard, as a stream to record (ui/mp4.ts), at full volume, without the menu's clicks, and not out of the
+   *  speakers meanwhile. Off: back as it was. */
+  capture(on: boolean): MediaStream | undefined {
+    const ctx = this.ctx;
+    if (!ctx) return undefined;
+    if (on) {
+      this.tap ??= ctx.createMediaStreamDestination();
+      try { this.out.disconnect(ctx.destination); } catch { /* not joined */ }
+      this.out.connect(this.tap);
+      this.master.gain.cancelScheduledValues(ctx.currentTime);
+      this.master.gain.setValueAtTime(1, ctx.currentTime);
+      this.buses.ui.gain.setValueAtTime(0, ctx.currentTime);
+      return this.tap.stream;
+    }
+    if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } }
+    this.out.connect(ctx.destination);
+    this.buses.ui.gain.setValueAtTime(0.55, ctx.currentTime);
+    this.applyVolume();
+    return undefined;
+  }
+
   applyVolume(): void {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume: this.volume, muted: this.muted })); } catch { /* for this time only */ }
     if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.05);

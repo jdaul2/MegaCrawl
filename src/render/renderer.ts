@@ -153,10 +153,16 @@ export class Renderer {
   private bob = 0;
   time = 0;
 
-  constructor(private canvas: HTMLCanvasElement, private game: Game) {
+  /** Drawn into a canvas of this size that nobody sees, to be made into a video (ui/mp4.ts): nothing is put on the page. */
+  readonly fixed?: [number, number];
+  private gone = false;
+  private onResize = () => this.resize();
+
+  constructor(private canvas: HTMLCanvasElement, private game: Game, opts: { size?: [number, number] } = {}) {
+    this.fixed = opts.size;
     SEEN.by = (pc) => !hiddenFrom(this.game, pc);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, document.body.classList.contains("touch") ? 1 : 1.5));
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -183,15 +189,17 @@ export class Renderer {
     this.camera.add(this.vmLight);
     this.vfx = new Vfx(this.scene, canvas);
     this.finale = new FinaleView(this.scene, this.vfx, (x, y) => this.ground(x, y));
+    this.finale.quiet = !!this.fixed;
     this.snare = new SnareView(canvas);
     this.vfx.camera = this.camera;
     this.hookBlows();
     onOptions(() => {
+      if (this.gone) return;
       this.camera.fov = OPTIONS.fov;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, document.body.classList.contains("touch") ? 1 : 1.5) * OPTIONS.resolution);
+      this.renderer.setPixelRatio(this.pixelRatio());
       this.resize();
     });
-    window.addEventListener("resize", () => this.resize());
+    window.addEventListener("resize", this.onResize);
     this.attach(game);
   }
 
@@ -235,8 +243,23 @@ export class Renderer {
     this.rebuildLevel();
   }
 
+  /** Sharper on fine screens, as the options say; a video is made pixel for pixel. */
+  private pixelRatio(): number {
+    if (this.fixed) return 1;
+    return Math.min(window.devicePixelRatio, document.body.classList.contains("touch") ? 1 : 1.5) * OPTIONS.resolution;
+  }
+
+  /** Done with: what it holds on the graphics card is let go. */
+  dispose(): void {
+    this.gone = true;
+    window.removeEventListener("resize", this.onResize);
+    this.lootTag?.remove();
+    this.renderer.dispose();
+  }
+
   resize(): void {
-    const w = window.innerWidth, h = window.innerHeight;
+    if (this.gone) return;
+    const [w, h] = this.fixed ?? [window.innerWidth, window.innerHeight];
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -546,7 +569,7 @@ export class Renderer {
       if (k > most) { most = k; best = { fi, o }; }
     }
     this.lookedLoot = best?.fi.item.uid;
-    if (!best) { if (this.lootTag) this.lootTag.style.display = "none"; return; }
+    if (!best || this.fixed) { if (this.lootTag) this.lootTag.style.display = "none"; return; }
     if (!this.lootTag) {
       this.lootTag = document.createElement("div");
       this.lootTag.id = "loottag";

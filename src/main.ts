@@ -27,6 +27,7 @@ import type { Connection } from "./net/client";
 import { NetGame } from "./net/mirror";
 import { type Replayer, Replayer as Replay, getDemo, readDemo, setPendingReplay, takePendingReplay, timeText } from "./net/demo";
 import { Demos } from "./ui/demos";
+import { ReplayBar, SPEEDS } from "./ui/replaybar";
 import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
@@ -49,21 +50,20 @@ async function boot(): Promise<void> {
     return;
   }
   const save = await loadSave();
-  // /replay loaded the page again to play a recording (ui/demos.ts).
+  /** A recording kept in the browser, played: from the Replays screen, or after /replay has loaded the page again. */
+  const playDemo = async (id: string) => {
+    const d = await getDemo(id);
+    if (!d) throw new Error("it is no longer kept in this browser");
+    const { header, lines } = await readDemo(d.blob);
+    const r = Replay.start(header, lines);
+    document.getElementById("title")!.style.display = "none";
+    startGame(r.g, undefined, { r, id });
+  };
+  const failed = (e: unknown) => `The recording couldn't be played: ${e instanceof Error ? e.message : e}`;
   let replayFailed = "";
   const pending = takePendingReplay();
   if (pending) {
-    try {
-      const d = await getDemo(pending);
-      if (!d) throw new Error("it is no longer kept in this browser");
-      const { header, lines } = await readDemo(d.blob);
-      const r = Replay.start(header, lines);
-      document.getElementById("title")!.style.display = "none";
-      startGame(r.g, undefined, { r, id: pending });
-      return;
-    } catch (e) {
-      replayFailed = `The recording couldn't be played: ${e instanceof Error ? e.message : e}`;
-    }
+    try { await playDemo(pending); return; } catch (e) { replayFailed = failed(e); }
   }
   const title = new Title({
     solo(choice, hardcore) {
@@ -80,6 +80,7 @@ async function boot(): Promise<void> {
       // A character new to the dungeon hears what it came for.
       if (!(game instanceof NetGame && game.watching) && game.player.xp === 0 && game.player.kills === 0) showIntro(game);
     },
+    replay: (id) => { playDemo(id).catch((e) => title.show(failed(e))); },
     cont: save ? {
       summary: save.summary,
       onContinue: async () => { try { startGame(await save.load()); } catch (e) { title.show(`Couldn't load the saved game: ${e}`); } },
@@ -267,6 +268,9 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
       game.hooks.demo = (k, a) => demos.handle(k, a);
       overlays.onShown = (m) => { game.menu = m; };
     }
+    // A replay's time track, while it is paused (ui/replaybar.ts).
+    const pauseReplay = (on: boolean) => { if (!replay) return; replay.r.paused = on; replayHint = 0; bar?.show(on); };
+    const bar = replay ? new ReplayBar(replay.r, () => pauseReplay(false)) : undefined;
     if (replay) {
       const ng = game as NetGame;
       ng.onMenu = (m) => overlays.mirror(m);
@@ -381,7 +385,17 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
         game.msg(`Volume ${Math.round(v * 100)}%.`, "darkgrey");
         return;
       }
-      if (replay && e.code === "Space") { replay.r.paused = !replay.r.paused; replayHint = 0; pausedBanner.textContent = "Paused (Space plays on, Esc for the menu)"; return; }
+      if (replay && bar) {
+        const r = replay.r;
+        if (e.code === "Space") { pauseReplay(!r.paused); return; }
+        if (e.code === "ArrowLeft" || e.code === "ArrowRight") { bar.seek(r.clock + (e.code === "ArrowLeft" ? -5 : 5)); return; }
+        if (e.code === "BracketLeft" || e.code === "BracketRight") {
+          const i = SPEEDS.indexOf(r.speed) + (e.code === "BracketLeft" ? -1 : 1);
+          r.speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i))];
+          bar.update(true);
+          return;
+        }
+      }
       if (watching) { if (e.key === "Alt") { hud.bigMap = !hud.bigMap; hud.drawMinimap(); } return; }
       if (game.over) return;
       if (e.key === "^") { cmds.god(); return; }
@@ -438,8 +452,8 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
     let last = performance.now();
     let gameOverShown = false, buried = false, replayEnded = false;
     // How to work a replay, for a moment at its start.
-    let replayHint = replay ? performance.now() + 4000 : 0;
-    if (replay) pausedBanner.textContent = "Replay: Space pauses, Esc for the menu";
+    let replayHint = replay ? performance.now() + 5000 : 0;
+    if (replay) pausedBanner.textContent = "Replay: Space pauses and shows the time track; Esc for the menu";
     const frame = (now: number) => {
       const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       busyFrame(now - last);
@@ -462,7 +476,7 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
         p.yaw -= mx;
         p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch - my));
       };
-      pausedBanner.classList.toggle("hidden", !waking && !replay?.r.paused && !(replay && now < replayHint));
+      pausedBanner.classList.toggle("hidden", !waking && !(replay && now < replayHint));
       if (watching) {
         input.consumeMouse();
         moving = (game as NetGame).walks;
@@ -508,18 +522,23 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
         if (net && !game.over && explore.active && explore.following) explore.update(dt);
       }
       replay?.r.frame(dt);
-      if (net || active || overlays.open || game.over) game.update(dt);
+      // A replay's world goes as fast as it plays, and stands still while it is paused.
+      const gdt = replay ? (replay.r.paused ? 0 : dt * replay.r.speed) : dt;
+      if (net || active || overlays.open || game.over) game.update(gdt);
       demos?.frame(dt);
-      if (replay?.r.done && !replayEnded) {
+      bar?.update();
+      if (replay && !replay.r.done) replayEnded = false;
+      else if (replay && !replayEnded && !replay.r.paused) {
         replayEnded = true;
-        setTimeout(() => overlays.select(`The recording is over (${timeText(replay.r.secs)}).`, [{ key: "r", label: "Watch it again", value: "r" }, { key: "m", label: "Main menu", value: "m" }], (v) => {
+        setTimeout(() => overlays.select(`The recording is over (${timeText(replay.r.secs)}).`, [{ key: "t", label: "Back to the time track", value: "t" }, { key: "r", label: "Watch it again from the start", value: "r" }, { key: "m", label: "Main menu", value: "m" }], (v) => {
+          if (v === "t") { pauseReplay(true); return; }
           if (v === "r") setPendingReplay(replay.id);
           location.reload();
         }), 1500);
       }
       net?.frame(dt);
       if (!autoPaused) checkLowHp();
-      renderer.render(dt, moving);
+      renderer.render(gdt, moving);
       chat.frame();
       hud.update(dt);
       touch?.frame(dt);

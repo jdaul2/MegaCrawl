@@ -5,6 +5,9 @@ import { idb } from "../game/save";
 import type { Game } from "../game/game";
 import type { Level } from "../dungeon/level";
 import { RULES } from "../game/world";
+import { absDepth } from "../dungeon/population";
+import { itemName } from "../game/items";
+import type { Monster } from "../game/monster";
 import { BUILD } from "../version";
 import { NetGame } from "./mirror";
 import type { Snap, ToClient } from "./protocol";
@@ -17,6 +20,10 @@ const RATE = 30;
 const MOST_GAP = 0.25;
 /** How many recordings are kept in the browser; each is also downloaded as a file. */
 const KEEP = 10;
+
+/** Moments shown on a replay's time track. */
+export type MarkKind = "stairs" | "artefact" | "unique" | "rune" | "orb" | "death";
+export interface Mark { t: number; k: MarkKind; label: string }
 
 export interface DemoHeader { kind: typeof KIND; v: number; build: string; made: number; title: string; start: Extract<ToClient, { m: "start" }> }
 /** A recording kept in the browser. */
@@ -67,6 +74,7 @@ export class Recorder {
   private main: View;
   private fan: View;
   private before: Hooked;
+  private shopWas: Game["hooks"]["openShop"];
   private sink = new Sink();
   private n = 0;
   private warp = 1;
@@ -74,6 +82,9 @@ export class Recorder {
   private clock = 0;
   private next = 0;
   private stopped = false;
+  /** What is told on the time track: the floor you were on, the artefacts you had, runes, the Orb, whether you were dead. */
+  private was: { level: Level; arts: Set<number>; runes: number; orb: boolean; dead: boolean };
+  private heardWas: Game["hooks"]["sfx"];
 
   /** `limit`: bytes the file may grow to. */
   constructor(readonly g: Game, readonly limit: number) {
@@ -94,8 +105,41 @@ export class Recorder {
       const a = mine[k] as ((...x: unknown[]) => void) | undefined, b = this.before[k] as ((...x: unknown[]) => void) | undefined;
       (h as Record<string, unknown>)[k] = (...x: unknown[]) => { a?.(...x); b?.(...x); };
     }
+    // A shop opened is shown with what it sells, as the server shows a spectator the shop the player is in (server/member.ts).
+    this.shopWas = h.openShop;
+    h.openShop = (shop) => { this.main.shop = shop; this.shopWas?.(shop); };
     // Recorded as a spectator sees it: with the menus that are open, and where the player looks up or down.
     this.fan = new View(g, this.main);
+    this.was = { level: g.level, arts: new Set(p.inventory.filter((i) => i.art).map((i) => i.uid)), runes: p.runes.length, orb: p.hasOrb, dead: g.over === "dead" };
+    // Named monsters killed, by you or those on your side.
+    this.heardWas = h.sfx;
+    h.sfx = (e) => {
+      const d = e as unknown as { k: string; m?: Monster; src?: { team?: string } | null };
+      if (d.k === "monDie" && d.m && (d.m.def.unique || d.m.customName) && d.m.team !== "player" && (d.src === p || d.src?.team === "player")) this.mark("unique", `Killed ${d.m.name(true)}`);
+      this.heardWas?.(e);
+    };
+  }
+
+  private mark(k: MarkKind, label: string): void {
+    this.sink.write(JSON.stringify(["m", r3(this.clock), k, label]));
+  }
+
+  /** Whatever has happened since the last frame that goes on the time track. */
+  private moments(): void {
+    const g = this.g, p = g.player, w = this.was;
+    if (g.level !== w.level) {
+      const from = absDepth(w.level.branch, w.level.depth), to = absDepth(g.level.branch, g.level.depth);
+      if (g.level.key !== w.level.key) this.mark("stairs", `${to > from ? "Down to" : to < from ? "Up to" : "To"} ${g.placeName()}`);
+      w.level = g.level;
+    }
+    for (const it of p.inventory) if (it.art && !w.arts.has(it.uid)) { w.arts.add(it.uid); this.mark("artefact", itemName(it, { article: true })); }
+    if (p.runes.length > w.runes) this.mark("rune", `The ${p.runes[p.runes.length - 1]} rune`);
+    w.runes = p.runes.length;
+    if (p.hasOrb && !w.orb) this.mark("orb", "The Orb of Zot");
+    w.orb = p.hasOrb;
+    const dead = g.over === "dead";
+    if (dead && !w.dead) this.mark("death", `Died${p.deathCause ? `, killed by ${p.deathCause}` : ""}`);
+    w.dead = dead;
   }
 
   /** Seconds recorded. */
@@ -107,6 +151,7 @@ export class Recorder {
   frame(dt: number): void {
     if (this.stopped) return;
     this.clock += Math.min(MOST_GAP, Math.max(0, dt));
+    this.moments();
     if (this.clock < this.next) return;
     this.next = Math.max(this.next + 1 / RATE, this.clock);
     const g = this.g, p = g.player;
@@ -122,6 +167,7 @@ export class Recorder {
     this.stopped = true;
     this.fan.leave();
     for (const k of HOOKS) (this.g.hooks as Record<string, unknown>)[k] = this.before[k];
+    this.g.hooks.openShop = this.shopWas;
     const blob = await this.sink.close();
     return { id: `demo:${this.header.made}`, title: this.header.title, made: this.header.made, secs: r3(this.clock), size: blob.size, build: this.header.build, blob };
   }
@@ -142,37 +188,80 @@ export async function readDemo(blob: Blob): Promise<{ header: DemoHeader; lines:
   return { header, lines: lines.slice(1) };
 }
 
-/** Plays the lines into a game that only looks on. */
+/** The hooks that are quiet while a replay goes quickly to another moment: nothing on the way is heard or shown. */
+const QUIET = ["sfx", "vfx", "swing", "levelChanged", "featChanged", "pickedUp", "read"] as const;
+
+/** Plays the lines into a game that only looks on; can go to any moment, and faster or slower. */
 export class Replayer {
   /** Seconds into the recording. */
   clock = 0;
   paused = false;
-  private i = 0;
+  /** How fast it plays: 1 as it was. */
+  speed = 1;
   readonly secs: number;
+  readonly marks: Mark[] = [];
+  private times: number[] = [];
+  private snaps: string[] = [];
+  private i = 0;
 
-  constructor(readonly g: NetGame, private lines: string[]) {
-    this.secs = lines.length ? parseFloat(lines[lines.length - 1].slice(1)) : 0;
+  constructor(readonly g: NetGame, readonly header: DemoHeader, lines: string[]) {
+    for (const l of lines) {
+      if (l.startsWith('["m"')) { const [, t, k, label] = JSON.parse(l) as [string, number, MarkKind, string]; this.marks.push({ t, k, label }); continue; }
+      this.times.push(parseFloat(l.slice(1)));
+      this.snaps.push(l);
+    }
+    this.secs = this.times.length ? this.times[this.times.length - 1] : 0;
   }
 
   /** The game, already on the first floor of the recording, as a spectator's is when its screen is made. */
   static start(header: DemoHeader, lines: string[]): Replayer {
-    const r = new Replayer(NetGame.start(header.start, () => { /* nothing can be done in a replay */ }), lines);
+    const r = new Replayer(NetGame.start(header.start, () => { /* nothing can be done in a replay */ }), header, lines);
     // The first snapshot has the floor in it, and comes a frame after the recording began.
-    if (lines.length) r.clock = parseFloat(lines[0].slice(1));
-    r.frame(0);
+    r.clock = r.times[0] ?? 0;
+    r.play();
     if (!r.g.level) throw new Error("it has no floor to begin on");
     return r;
   }
 
-  get done(): boolean { return this.i >= this.lines.length; }
+  get done(): boolean { return this.i >= this.snaps.length; }
+  /** Where it begins: the first snapshot. */
+  get begins(): number { return this.times[0] ?? 0; }
 
   frame(dt: number): void {
     if (this.paused || this.done) return;
-    this.clock += Math.min(MOST_GAP, dt);
-    while (this.i < this.lines.length && parseFloat(this.lines[this.i].slice(1)) <= this.clock) {
-      const [, s] = JSON.parse(this.lines[this.i++]) as [number, Snap];
+    this.clock += Math.min(MOST_GAP, Math.max(0, dt)) * this.speed;
+    this.play();
+  }
+
+  private play(): void {
+    while (this.i < this.snaps.length && this.times[this.i] <= this.clock) {
+      const [, s] = JSON.parse(this.snaps[this.i++]) as [number, Snap];
       this.g.apply(s);
     }
+  }
+
+  /** To that moment: forward by playing quickly, back by starting again and playing quickly up to it. */
+  seek(t: number): void {
+    const g = this.g, h = g.hooks as Record<string, unknown>;
+    t = Math.max(this.begins, Math.min(this.secs, t));
+    const heard = Object.fromEntries(QUIET.map((k) => [k, h[k]])), menu = g.onMenu, shop = g.onShop, was = g.level;
+    for (const k of QUIET) h[k] = undefined;
+    g.onMenu = g.onShop = undefined;
+    try {
+      if (t < this.clock) { g.rewind(this.header.start); this.i = 0; }
+      this.clock = t;
+      this.play();
+      // What was flying or flashing on the way is over; those who were walking are where they were going.
+      if (g.floor) g.floor.effects.length = 0;
+      g.update(0.5);
+    } finally {
+      Object.assign(h, heard);
+      g.onMenu = menu;
+      g.onShop = shop;
+    }
+    if (g.level !== was) g.hooks.levelChanged?.();
+    else g.hooks.featChanged?.();
+    g.onMenu?.(g.menu);
   }
 }
 
@@ -193,6 +282,10 @@ export async function listDemos(): Promise<DemoRecord[]> {
     if (d) out.push(d);
   }
   return out.sort((a, b) => b.made - a.made);
+}
+
+export async function deleteDemo(id: string): Promise<void> {
+  await idb("readwrite", (s) => s.delete(id));
 }
 
 export async function getDemo(id: string): Promise<DemoRecord | undefined> {

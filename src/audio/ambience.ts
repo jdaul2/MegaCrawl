@@ -8,7 +8,7 @@ import type { BedKind, LoopKind } from "./synth";
 import type { LoopMade, LoopWanted } from "./synthworker";
 
 interface Voice { spot: Spot; src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; out: PannerNode }
-interface Bed { gain: GainNode }
+interface Bed { gain: GainNode; src: AudioBufferSourceNode }
 /** One sound of an animal or a thing: [start, from Hz, to Hz, seconds, loudness]. */
 type Note = [number, number, number, number, number];
 
@@ -91,9 +91,19 @@ export class Ambience {
       src.connect(gain);
       this.sound.intoAmbience(gain, 0);
       src.start();
-      this.beds.set(kind, (b = { gain }));
+      this.beds.set(kind, (b = { gain, src }));
     }
     b.gain.gain.setTargetAtTime(level, ctx.currentTime, 0.45);
+  }
+
+  /** Everything still sounding fades away: the game it was for is over (a video made of a replay, ui/mp4.ts). */
+  silence(): void {
+    const ctx = this.sound.ctx;
+    if (!ctx) return;
+    for (const [k, v] of [...this.voices]) this.stop(k, v, 0.4);
+    for (const b of this.beds.values()) { b.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.2); b.src.stop(ctx.currentTime + 1.5); }
+    this.beds.clear();
+    this.level = undefined;
   }
 
   update(dt: number, l: Level, px: number, py: number): void {

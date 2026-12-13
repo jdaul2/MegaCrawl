@@ -32,6 +32,8 @@ function wardMaterial(): THREE.ShaderMaterial {
 }
 
 export class FinaleView {
+  /** Puts nothing on the page: drawn for a video (ui/mp4.ts). */
+  quiet = false;
   /** Whose end it is, or -1 when there is none going on. */
   holder = -1;
   /** You yourself were struck down, and look on. */
@@ -73,7 +75,7 @@ export class FinaleView {
         this.reset();
         this.holder = e.holder;
         this.good = !!e.ward;
-        document.body.classList.add("finale");
+        if (!this.quiet) document.body.classList.add("finale");
         break;
       case "near": this.nearT = 0; break;
       case "say":
@@ -152,6 +154,7 @@ export class FinaleView {
   }
 
   private say(text: string): void {
+    if (this.quiet) return;
     const el = (this.caption ??= Object.assign(document.createElement("div"), { id: "moonsays" }));
     if (!el.isConnected) document.body.appendChild(el);
     el.textContent = text;
@@ -212,16 +215,19 @@ export class FinaleView {
       this.darkFrom -= dt;
       if (this.darkFrom <= 0) { this.darkFrom = -1; this.dark = 1; }
     }
-    const veil = (this.veil ??= Object.assign(document.createElement("div"), { id: "moonveil" }));
-    if (!veil.isConnected) {
-      // Under the menus, so that the card at the end is seen over it.
-      const menus = document.getElementById("overlay");
-      if (menus) menus.before(veil);
-      else document.body.appendChild(veil);
+    // A veil over the page, which a video being made (quiet) doesn't have.
+    if (!this.quiet) {
+      const veil = (this.veil ??= Object.assign(document.createElement("div"), { id: "moonveil" }));
+      if (!veil.isConnected) {
+        // Under the menus, so that the card at the end is seen over it.
+        const menus = document.getElementById("overlay");
+        if (menus) menus.before(veil);
+        else document.body.appendChild(veil);
+      }
+      veil.style.opacity = String(this.dark);
+      // The good end fades to light, not dark.
+      veil.style.background = this.good ? "radial-gradient(circle at 50% 40%, #fff6e0, #ffd890 60%, #c89850)" : "";
     }
-    veil.style.opacity = String(this.dark);
-    // The good end fades to light, not dark.
-    veil.style.background = this.good ? "radial-gradient(circle at 50% 40%, #fff6e0, #ffd890 60%, #c89850)" : "";
     // Looking on through the eyes of whoever brought the Orb.
     if (this.culled) {
       const h = g.level.monsters.find((m) => m.uid === this.holder);

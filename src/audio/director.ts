@@ -427,6 +427,13 @@ export class AudioDirector {
     this.raging = on;
   }
 
+  /** The game is over for good: what goes on sounding by itself fades away. */
+  stop(): void {
+    this.ambience.silence();
+    SOUND.setAmbience("");
+    SOUND.lowHealth = 0;
+  }
+
   update(dt: number): void {
     const g = this.game;
     const p = g.player;

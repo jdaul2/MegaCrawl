@@ -82,6 +82,8 @@ def main():
                 eye.putpixel((x, y), eye.getpixel((13 - y if 13 - y < x else 8, 5)) if x + y < 18 else (105, 105, 105, 255))
     eye = Image.composite(eye, Image.new("RGBA", eye.size), ball)
     icon("spectate", (eye.resize((28, 28), Image.NEAREST),))
+    # Replays: a mirror that shows again what it saw.
+    icon("replays", (tile("item/item_misc_misc_phantom_mirror"),))
     icon("options", (gear.resize((gear.width * 2, gear.height * 2), Image.NEAREST),))
     icon("help", (tile("dngn/altars/unknown"),))
 
