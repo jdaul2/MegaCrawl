@@ -522,3 +522,5 @@ body.touch #tip .tip-foot { display: none; }
 .mp4bar { flex: 1; height: 12px; background: #111; border: 1px solid #555; }
 .mp4bar > div { height: 100%; background: #4a9fdf; transition: width 0.3s; }
 #title .mp4what { min-width: 60px; font-size: 13px; }
+#title .fetchrow input, #title .sharedbox input { width: min(460px, 60vw); }
+#title .fetchrow { margin-top: 8px; }

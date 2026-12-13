@@ -29,6 +29,8 @@ export class ReplayBar {
   private clip?: { a: number; b: number };
   /** A clip is to be made of this stretch. */
   onClip?: (from: number, to: number) => void;
+  /** The game is to be played on from where the replay is. */
+  onFromHere?: () => void;
 
   constructor(private r: Replayer, private onPlay: () => void) {
     const span = Math.max(0.001, r.secs - r.begins), pct = (t: number) => `${((t - r.begins) / span) * 100}%`;
@@ -38,6 +40,7 @@ export class ReplayBar {
     this.root.innerHTML = `
       <div class="rb-top"><button class="rb-play" title="Play (Space)">▶</button><span class="rb-time"></span>
         <button class="rb-clipbtn" title="Mark out a stretch to make into a video">✂ Clip</button>
+        <button class="rb-fromhere" title="Leave the replay and play the game on from here">⏵ Play from here</button>
         <span class="rb-speeds">${SPEEDS.map((s) => `<button data-speed="${s}" title="Play at ${s} times the speed ([ and ])">${speedText(s)}</button>`).join("")}</span></div>
       <div class="rb-track">
         <div class="rb-marks">${r.marks.map((m, i) => `<button class="rb-mark" data-mark="${i}" style="left:${pct(m.t)};color:${LOOK[m.k].colour}" title="${esc(m.label)} (${timeText(m.t)})">${glyph(m)}</button>`).join("")}</div>
@@ -81,6 +84,7 @@ export class ReplayBar {
       this.setClip({ a, b: Math.min(r.secs, a + 15) });
     };
     R.querySelector<HTMLButtonElement>(".rb-noclip")!.onclick = () => this.setClip(undefined);
+    R.querySelector<HTMLButtonElement>(".rb-fromhere")!.onclick = () => this.onFromHere?.();
     R.querySelector<HTMLButtonElement>(".rb-make")!.onclick = () => { if (this.clip) this.onClip?.(this.clip.a, this.clip.b); };
     R.querySelectorAll<HTMLButtonElement>("[data-here]").forEach((b) => (b.onclick = () => this.move(b.dataset.here as "a" | "b", r.clock)));
     R.querySelectorAll<HTMLInputElement>("[data-t]").forEach((i) => (i.onchange = () => {

@@ -14,8 +14,9 @@ import { OPTIONS, bindOptions, onOptions, optionsHtml, serverUrl, setOption } fr
 import { BUILD } from "../version";
 import notice from "../../NOTICE?raw";
 import { SOUND } from "../audio/sound";
-import { type DemoRecord, deleteDemo, listDemos, sizeText, timeText } from "../net/demo";
-import { download, openFile } from "./demos";
+import { type DemoRecord, deleteDemo, getDemo, keepAuto, listDemos, sizeText, timeText } from "../net/demo";
+import { SHARE_MOST, fetchShared, shareCode, shareDemo } from "../net/share";
+import { downloadDemo, openFile } from "./demos";
 import { clearMp4, mp4Job } from "./mp4";
 import { Mp4Form } from "./mp4form";
 
@@ -82,6 +83,13 @@ export class Title {
   private players?: WatchInfo[];
   /** The recordings kept in the browser, once looked up. */
   private demos?: DemoRecord[];
+  /** The automatic recordings of the latest runs (net/demo.ts AutoRecording). */
+  private autos?: DemoRecord[];
+  /** A recording being sent to the server, or fetched from it; and the link to the one last sent. */
+  private sharing = "";
+  private shared?: { title: string; link: string };
+  /** What was pasted to fetch a shared recording. */
+  private fetchText = "";
   private code = "";
   private sure = "";
   /** What to ask for once the line is up. */
@@ -107,6 +115,7 @@ export class Title {
     else if (where === "coop") this.openCoop();
     else if (where === "spectate") this.openSpectate();
     else if (where === "mp4") this.openReplays(true);
+    else if (!where && this.linked()) { /* the Replays screen, fetching it */ }
     else if (where === "watch" && arg) this.go("spectate", () => this.watch(arg));
     else if (where === "resume") this.go("main", () => { /* the server puts us back in */ });
     else if (isPublic(where)) this.openPublic(where);
@@ -355,18 +364,34 @@ These terms may change as the game does; the newest are always the ones here. If
   }
 
   private replayList(): string {
+    const busy = (id: string, label: string) => (this.sharing === id ? " disabled" : "") + (this.sharing === id ? ` title="${label}"` : "");
+    const share = (d: DemoRecord) => d.size > SHARE_MOST
+      ? `<button disabled title="Over ${SHARE_MOST / 1024 / 1024} MB: too big to send. A shorter recording, or a part of it made into a video, can be shared instead.">Upload</button>`
+      : `<button data-share="${esc(d.id)}"${busy(d.id, "Sending...")}>${this.sharing === d.id ? "Sending..." : d.link ? "Upload again" : "Upload"}</button>`;
+    const del = (d: DemoRecord) => `<button data-demodel="${esc(d.id)}">${this.sure === d.id ? "Really delete?" : "Delete"}</button>`;
+    const link = (d: DemoRecord) => d.link ? ` <button data-copylink="${esc(d.link)}" title="${esc(d.link)}">Copy link</button>` : "";
     const rows = (this.demos ?? []).map((d) => `<tr><td>${esc(d.title)}</td><td>${timeText(d.secs)}</td><td class="dim">${sizeText(d.size)} · ${ago(d.made)}</td>
-      <td><button data-replay="${esc(d.id)}">Watch</button> <button data-mp4="${esc(d.id)}">MP4</button> <button data-demofile="${esc(d.id)}">Save file</button> <button data-demodel="${esc(d.id)}">${this.sure === d.id ? "Really delete?" : "Delete"}</button></td></tr>`).join("");
+      <td><button data-replay="${esc(d.id)}">Watch</button> <button data-mp4="${esc(d.id)}">MP4</button> <button data-demofile="${esc(d.id)}">Save file</button> ${share(d)}${link(d)} ${del(d)}</td></tr>`).join("");
+    const autos = (this.autos ?? []).map((d) => `<tr><td>${esc(d.title)}${d.open ? ` <span class="dim">(cut short)</span>` : ""}</td><td>${timeText(d.secs)}</td><td class="dim">${sizeText(d.size)} · ${ago(d.made)}</td>
+      <td><button data-replay="${esc(d.id)}">Watch</button> <button data-mp4="${esc(d.id)}">MP4</button> <button data-keepauto="${esc(d.id)}" title="Keep it for good, with your other recordings">Keep</button> <button data-demofile="${esc(d.id)}">Save file</button> ${share(d)}${link(d)} ${del(d)}</td></tr>`).join("");
     return `<div class="sub">Replays: watch your games again, as you saw them.</div>
       ${this.mp4JobHtml()}
+      ${this.shared ? `<div class="box sharedbox"><h3>Link to ${esc(this.shared.title)}</h3><div class="start"><input id="sharelink" readonly value="${esc(this.shared.link)}"><button id="copyshared">Copy</button><button id="closeshared">OK</button></div>
+        <div class="dim">Anybody with this link can watch the recording: paste it under Replays, or open it in a browser. The server keeps recordings only until it needs the room, the oldest going first, so keep your own copy too.</div></div>` : ""}
       <div class="box"><h3>Your recordings</h3><table class="list replays">${rows || `<tr><td class="dim">${this.demos ? "No recordings are kept in this browser yet." : "..."}</td></tr>`}</table>
-        <div class="start"><button id="opendemo">Open a .dem file...</button><span class="dim">The last ten are kept here; each is also saved as a .dem file when it is made.</span></div></div>
+        <div class="start"><button id="opendemo">Open a .dem file...</button><span class="dim">They stay until you delete them; each is also saved as a .dem file when it is made.</span></div>
+        <div class="start fetchrow"><input id="fetchlink" placeholder="Paste a link to a shared recording, or its code" value="${esc(this.fetchText)}" autocomplete="off" spellcheck="false"><button id="fetchshared"${this.sharing === "fetch" ? " disabled" : ""}>${this.sharing === "fetch" ? "Fetching..." : "Get it"}</button></div></div>
+      <div class="box"><h3>Your latest runs <small class="dim">(recorded by themselves)</small></h3>${OPTIONS.autoRecord || autos ? "" : `<div class="dim">Turned off in the Options.</div>`}<table class="list replays">${autos || `<tr><td class="dim">${this.autos ? "None yet: each game you play here is recorded until it ends or you leave it." : "..."}</td></tr>`}</table>
+        <div class="dim">The last three are kept, then make way for newer ones. <b>Keep</b> one to have it for good. They can be turned off in the Options.</div></div>
+      <div class="box"><h3>Sharing</h3><div class="text"><b>Upload</b> sends a recording of up to ${SHARE_MOST / 1024 / 1024} MB to the game's server and gives you a link to it, to show a bug or a good run to others. Whoever has the link can paste it above to watch it; it is then kept on their computer for good.
+The server keeps what is sent only until it needs the room, the oldest going first.</div></div>
       <div class="box"><h3>How to record</h3><div class="text">In a single-player game, press Enter to open the chat and type <b>/record</b>. A red REC and the time show at the top while it records what you see and do: the fights, the menus you open, the sounds and the messages.
 Type <b>/stop</b> to end it. It is kept here and saved as a .dem file, which you can give to others to open here. Going to the main menu also stops it and keeps it. It stops by itself when its file reaches the size set in the Options (100 MB to begin with; a minute usually takes well under one).
 <b>/replay</b> in a game lists your recordings too; your game is saved first.</div></div>
       <div class="box"><h3>Making a video</h3><div class="text"><b>MP4</b> beside a recording, or <b>/mp4</b> in a game, makes a video of it: choose the size, the sound, and from when to when. You can stay on this screen meanwhile. With the game's sound it plays the stretch again as it was, so it takes as long as the stretch does; keep the game's window in front, or the browser slows it down. Without sound it is made as fast as your computer can draw it. The video shows the dungeon as you saw it, without the panels around it (health, the log, the map).</div></div>
       <div class="box"><h3>While watching</h3><div class="text"><b>Space</b> pauses, and shows the time track: drag it to go to any moment, or click a mark to see what happened there: stairs taken, artefacts found, named monsters killed, runes, the Orb of Zot, and death.
 <b>✂ Clip</b> on the time track marks out a stretch, between two handles you drag or times you write in, and makes a video of just that.
+<b>⏵ Play from here</b> leaves the replay and plays the game on from that moment (from the nearest moment kept before it: one every half minute, and one on arriving on each floor). It takes the place of your saved game, and counts as a game where cheats were used.
 It plays at a quarter of the speed up to four times it: the buttons on the track, or <b>[</b> and <b>]</b>. <b>←</b> and <b>→</b> go five seconds back or on. <b>Esc</b> opens the menu, from where you go back to the main menu.</div></div>
       <div class="start"><button data-go="main">Back</button></div>
 `;
@@ -395,7 +420,7 @@ It plays at a quarter of the speed up to four times it: the buttons on the track
 
   /** The box for a video of this recording (ui/mp4form.ts), from its start to its end. */
   private openMp4(id?: string): void {
-    if (!Mp4Form.show({ demos: this.demos ?? [], id, onStart: () => this.render() })) {
+    if (!Mp4Form.show({ demos: [...(this.demos ?? []), ...(this.autos ?? [])], id, onStart: () => this.render() })) {
       this.note = "There is no recording to make a video of yet. /record in a single-player game makes one.";
       this.render();
     }
@@ -403,12 +428,56 @@ It plays at a quarter of the speed up to four times it: the buttons on the track
 
   private openReplays(mp4 = false): void {
     this.screen = "replays";
-    this.demos = undefined;
-    void listDemos().then((d) => { this.demos = d; }, () => { this.demos = []; }).then(() => {
+    this.demos = this.autos = undefined;
+    void Promise.all([listDemos().catch(() => []), listDemos("auto").catch(() => [])]).then(([d, a]) => { this.demos = d; this.autos = a; }).then(() => {
       if (this.screen !== "replays") return;
       if (mp4) this.openMp4();
       else this.render();
     });
+  }
+
+  /** Opened by a link to a shared recording (net/share.ts): the Replays screen, fetching it. */
+  private linked(): boolean {
+    let code: string | undefined;
+    try { code = shareCode(new URLSearchParams(location.search).get("replay") ?? ""); } catch { /* none */ }
+    if (!code) return false;
+    try { history.replaceState(null, "", location.pathname); } catch { /* it stays in the address */ }
+    this.fetchText = code;
+    this.openReplays();
+    void this.fetchLink();
+    return true;
+  }
+
+  private async fetchLink(): Promise<void> {
+    if (this.sharing) return;
+    this.sharing = "fetch";
+    this.render();
+    try {
+      const d = await fetchShared(this.fetchText);
+      this.fetchText = "";
+      this.note = `Fetched "${d.title}" (${timeText(d.secs)}). It is kept here with your recordings.`;
+    } catch (e) {
+      this.note = `The recording couldn't be fetched: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      this.sharing = "";
+      this.openReplays();
+    }
+  }
+
+  private async share(id: string): Promise<void> {
+    if (this.sharing) return;
+    this.sharing = id;
+    this.render();
+    try {
+      const d = await getDemo(id);
+      if (!d) throw new Error("it is no longer kept here");
+      this.shared = { title: d.title, link: await shareDemo(d) };
+    } catch (e) {
+      this.note = `The recording couldn't be sent: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      this.sharing = "";
+      this.openReplays();
+    }
   }
 
   private optionList(): string { return `<div class="sub">Options</div><div class="box">${optionsHtml()}</div><div class="start"><button data-go="main">Back</button></div>`; }
@@ -474,7 +543,15 @@ P shows the others: follow somebody who is near, or teleport to them if you aren
     on("#copy", () => void navigator.clipboard?.writeText(this.lobby?.code ?? ""));
     on("[data-watch]", (el) => this.watch(el.dataset.watch!));
     on("[data-replay]", (el) => { this.hide(); this.host.replay(el.dataset.replay!); });
-    on("[data-demofile]", (el) => { const d = this.demos?.find((x) => x.id === el.dataset.demofile); if (d) download(d); });
+    on("[data-demofile]", (el) => void downloadDemo(el.dataset.demofile!).catch((e) => { this.note = `It couldn't be saved: ${e instanceof Error ? e.message : e}`; this.render(); }));
+    on("[data-share]", (el) => void this.share(el.dataset.share!));
+    on("[data-keepauto]", (el) => void keepAuto(el.dataset.keepauto!).then((d) => { this.note = `"${d.title}" is kept for good.`; }, (e) => { this.note = `It couldn't be kept: ${e instanceof Error ? e.message : e}`; }).finally(() => this.openReplays()));
+    on("[data-copylink]", (el) => void navigator.clipboard?.writeText(el.dataset.copylink!).then(() => { el.textContent = "Copied"; }));
+    on("#copyshared", (el) => { const i = R.querySelector<HTMLInputElement>("#sharelink"); i?.select(); void navigator.clipboard?.writeText(i?.value ?? "").then(() => { el.textContent = "Copied"; }); });
+    on("#closeshared", () => { this.shared = undefined; this.render(); });
+    on("#fetchshared", () => void this.fetchLink());
+    const fl = R.querySelector<HTMLInputElement>("#fetchlink");
+    if (fl) { fl.oninput = () => { this.fetchText = fl.value; }; fl.onkeydown = (e) => { if (e.key === "Enter") void this.fetchLink(); }; }
     on("[data-demodel]", (el) => {
       const id = el.dataset.demodel!;
       if (this.sure !== id) { this.sure = id; this.render(); return; }

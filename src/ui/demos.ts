@@ -1,7 +1,8 @@
 // /record, /stop and /replay in a game played here (net/demo.ts has the recordings themselves). A recording is kept in the
 // browser and downloaded as a .dem file; /replay picks one of those kept, or opens a file, and the page loads again to play it.
+// Besides, unless the options say not to, the whole game is recorded by itself until it ends or the page goes (AutoRecording).
 import type { Game } from "../game/game";
-import { type DemoRecord, Recorder, demoFileName, keepDemo, listDemos, readDemo, setPendingReplay, sizeText, timeText } from "../net/demo";
+import { AutoRecording, type DemoRecord, Recorder, demoFileName, demoSecs, getDemo, keepDemo, listDemos, readDemo, setPendingReplay, sizeText, timeText, wholeFile } from "../net/demo";
 import { OPTIONS } from "./options";
 import { comeBack } from "./title";
 
@@ -10,8 +11,16 @@ export class Demos {
   private sign?: HTMLElement;
   private signAt = -1;
 
+  private auto?: AutoRecording;
+  /** Seconds since the game ended, while the automatic recording goes on a little to show how. */
+  private overFor = 0;
+
   /** `leave`: save the game and load the page again. */
-  constructor(private g: Game, private leave: () => void) {}
+  constructor(private g: Game, private leave: () => void) {
+    if (OPTIONS.autoRecord && !g.over) this.auto = new AutoRecording(g, OPTIONS.recordMB * 1e6);
+    // The page going: what has been recorded by itself so far is kept.
+    addEventListener("pagehide", () => { void this.auto?.keep(); });
+  }
 
   get recording(): boolean { return !!this.rec; }
 
@@ -23,12 +32,22 @@ export class Demos {
   }
 
   frame(dt: number): void {
+    this.autoFrame(dt);
     const r = this.rec;
     if (!r) return;
     r.frame(dt);
     if (r.full) { void this.stop(`It reached ${OPTIONS.recordMB} MB, the most the options allow.`); return; }
     const s = Math.floor(r.secs);
     if (this.sign && s !== this.signAt) { this.signAt = s; this.sign.textContent = `● REC ${timeText(s)}`; }
+  }
+
+  /** The automatic recording goes on until the game is over (and a few seconds after), it is turned off, or it is full. */
+  private autoFrame(dt: number): void {
+    const a = this.auto;
+    if (!a) return;
+    a.frame(dt);
+    this.overFor = this.g.over ? this.overFor + dt : 0;
+    if (this.overFor > 4 || !OPTIONS.autoRecord || a.rec.full) { this.auto = undefined; void a.stop(); }
   }
 
   private start(): void {
@@ -80,7 +99,17 @@ export class Demos {
   /** Before the page goes: what has been recorded so far is kept. */
   async finish(): Promise<void> {
     if (this.rec) await this.stop("Leaving the game.");
+    const a = this.auto;
+    this.auto = undefined;
+    await a?.stop();
   }
+}
+
+/** A recording kept here saved as a .dem file: an automatic one put together, or one cut short packed again. */
+export async function downloadDemo(id: string): Promise<void> {
+  const d = await getDemo(id);
+  if (!d) throw new Error("it is no longer kept here");
+  download({ ...d, blob: await wholeFile(d) });
 }
 
 export function download(d: DemoRecord): void {
@@ -103,7 +132,7 @@ export function openFile(then: (d: DemoRecord) => void, fail: (why: string) => v
     if (!f) return;
     try {
       const { header, lines } = await readDemo(f);
-      const d: DemoRecord = { id: `demo:${Date.now()}`, title: header.title, made: Date.now(), secs: lines.length ? parseFloat(lines[lines.length - 1].slice(1)) : 0, size: f.size, build: header.build, blob: f };
+      const d: DemoRecord = { id: `demo:${Date.now()}`, title: header.title, made: Date.now(), secs: demoSecs(lines), size: f.size, build: header.build, blob: f };
       await keepDemo(d);
       then(d);
     } catch (e) {

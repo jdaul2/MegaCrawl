@@ -85,6 +85,11 @@ export function encodeGraph(root: unknown, skip?: (owner: object, key: string) =
   return enc(root);
 }
 
+const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
+/** A save may be somebody else's (in a recording played on from, net/demo.ts): it can only point at the game's own data, by its own
+ *  keys, and make the game's own classes; no key can reach into what objects are made from. */
+function bad(why: string): never { throw new Error(`The save is damaged (${why}).`); }
+
 /** `each` sees every plain object when it is complete. */
 export function decodeGraph(e: Enc, each?: (o: Record<string, unknown>) => void): unknown {
   const objs: unknown[] = [];
@@ -92,17 +97,17 @@ export function decodeGraph(e: Enc, each?: (o: Record<string, unknown>) => void)
     if (v === null || typeof v !== "object") return v;
     const o = v as Record<string, unknown>;
     if ("$n" in o) return Number(o.$n);
-    if ("$d" in o) return (o.$d as string[]).reduce<unknown>((a, k) => (a as Record<string, unknown>)[k], DATA);
+    if ("$d" in o) return (Array.isArray(o.$d) ? o.$d : bad("data")).reduce<unknown>((a, k) => (typeof k === "string" && own(a, k) ? (a as Record<string, unknown>)[k] : bad("data")), DATA);
     if ("$r" in o) return objs[o.$r as number];
     const id = o.$i as number;
     if ("$a" in o) { const a: unknown[] = []; objs[id] = a; for (const x of o.$a as Enc[]) a.push(dec(x)); return a; }
     if ("$m" in o) { const m = new Map(); objs[id] = m; for (const [k, x] of o.$m as [Enc, Enc][]) m.set(dec(k), dec(x)); return m; }
     if ("$s" in o) { const s = new Set(); objs[id] = s; for (const x of o.$s as Enc[]) s.add(dec(x)); return s; }
-    if ("$t" in o) { const t = new TYPED[o.$t as string](unb64(o.$b as string)); objs[id] = t; return t; }
-    const proto = o.$c ? CLASSES[o.$c as string].prototype : Object.prototype;
+    if ("$t" in o) { const T = own(TYPED, String(o.$t)) ? TYPED[String(o.$t)] : bad("array"); const t = new T(unb64(String(o.$b))); objs[id] = t; return t; }
+    const proto = o.$c ? (own(CLASSES, String(o.$c)) ? CLASSES[String(o.$c)] : bad("class")).prototype : Object.prototype;
     const obj = Object.create(proto) as Record<string, unknown>;
     objs[id] = obj;
-    for (const [k, x] of Object.entries(o.$o as Record<string, Enc>)) obj[k] = dec(x);
+    for (const [k, x] of Object.entries(o.$o as Record<string, Enc>)) if (k !== "__proto__" && k !== "constructor" && k !== "prototype") obj[k] = dec(x);
     each?.(obj);
     return obj;
   };
@@ -119,7 +124,7 @@ export interface SaveSummary {
   hardcore?: boolean;
 }
 
-interface SaveFile {
+export interface SaveFile {
   v: number;
   summary: SaveSummary;
   game: Enc;
@@ -254,14 +259,31 @@ export async function saveGame(g: Game): Promise<void> {
   // Nor on the top of the tower: the end is played through in one go.
   if (g.over || isRoof(g.level)) return;
   if (saving) await saving;
-  saving = (async () => {
-    const f = serializeGame(g);
-    const blob = await gzip(JSON.stringify(f));
-    // The desktop build keeps it in a file, for Steam Cloud.
-    if (DESKTOP) { await DESKTOP.save.write(JSON.stringify(f.summary), new Uint8Array(await blob.arrayBuffer())); return; }
-    await idb("readwrite", (s) => s.put({ summary: f.summary, blob, gz: typeof CompressionStream !== "undefined" }, KEY));
-  })();
+  saving = writeSave(serializeGame(g));
   try { await saving; } finally { saving = null; }
+}
+
+/** The saved game is to be played as soon as the page has loaded again (after "Play from here" in a replay). */
+const CONTINUE = "megacrawl-continue";
+export function continueAfterLoad(on: boolean): void { try { if (on) sessionStorage.setItem(CONTINUE, "1"); else sessionStorage.removeItem(CONTINUE); } catch { /* from the main menu then */ } }
+export function takeContinue(): boolean { try { const on = sessionStorage.getItem(CONTINUE) === "1"; sessionStorage.removeItem(CONTINUE); return on; } catch { return false; } }
+
+/** A recording's save (net/demo.ts) as the saved game, to be played on from. It counts as a game where cheats were used: going back
+ *  to an earlier moment undoes what happened after it. */
+export async function playOnFrom(f: SaveFile, note: string): Promise<void> {
+  const g = deserializeGame(f);
+  g.cheats = { on: false, ...(g.cheats ?? {}), used: true };
+  g.messages.length = Math.max(0, g.messages.length - 1);
+  g.msg(note, "lightcyan");
+  await writeSave(serializeGame(g));
+}
+
+/** A save file as the saved game: one made now, or one from a recording (net/demo.ts) to play on from. */
+export async function writeSave(f: SaveFile): Promise<void> {
+  const blob = await gzip(JSON.stringify(f));
+  // The desktop build keeps it in a file, for Steam Cloud.
+  if (DESKTOP) { await DESKTOP.save.write(JSON.stringify(f.summary), new Uint8Array(await blob.arrayBuffer())); return; }
+  await idb("readwrite", (s) => s.put({ summary: f.summary, blob, gz: typeof CompressionStream !== "undefined" }, KEY));
 }
 
 export async function loadSave(): Promise<{ summary: SaveSummary; load: () => Promise<Game> } | null> {

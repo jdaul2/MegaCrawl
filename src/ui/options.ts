@@ -4,7 +4,7 @@ import { DESKTOP } from "../desktop";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1, recordMB: 100 };
+export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1, recordMB: 100, autoRecord: true };
 
 /** The game's own server: the one this build was made for, or the one that served the page. */
 export function defaultServer(): string {
@@ -73,6 +73,8 @@ export function optionsHtml(): string {
     <h3>Recording <small>(/record, /stop, /replay)</small></h3>
     ${slider("recordMB", "Largest a recording may grow", 10, 2000, 10, o.recordMB, SHOW.recordMB(o.recordMB))}
     <div class="hint">A recording stops by itself when its file reaches this size. A minute of play usually takes well under a megabyte.</div>
+    ${tick("autoRecord", "Always record your latest runs, for a while", o.autoRecord)}
+    <div class="hint">Each game played here is recorded until it ends or you leave it, and the last three are kept under Replays, so a run you didn't think to record can still be watched and kept. Keep one there and it stays.</div>
     <h3>Spectators <small>(when playing with others)</small></h3>
     ${tick("noSpectators", "Disallow Spectators", o.noSpectators)}
     <div class="hint">Otherwise anybody can pick you from the list under Spectate in the main menu, and sees what you see. They don't hear or read what players say to each other. You see how many are watching.</div>

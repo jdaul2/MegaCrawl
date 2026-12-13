@@ -20,7 +20,7 @@ import { Chat } from "./ui/chat";
 import { initActionBar } from "./game/actionbar";
 import { AutoExplore } from "./game/explore";
 import { respawn } from "./game/respawn";
-import { deleteSave, loadSave, saveGame } from "./game/save";
+import { continueAfterLoad, deleteSave, loadSave, playOnFrom, saveGame, takeContinue } from "./game/save";
 import { tileX, tileY } from "./game/actor";
 import { act } from "./game/commands";
 import type { Connection } from "./net/client";
@@ -63,6 +63,10 @@ async function boot(): Promise<void> {
   };
   const failed = (e: unknown) => `The recording couldn't be played: ${e instanceof Error ? e.message : e}`;
   let replayFailed = "";
+  // "Play from here" in a replay: straight into the game.
+  if (takeContinue() && save) {
+    try { const g = await save.load(); document.getElementById("title")!.style.display = "none"; startGame(g); return; } catch { /* the main menu, which says so */ }
+  }
   const pending = takePendingReplay();
   if (pending) {
     try { await playDemo(pending); return; } catch (e) { replayFailed = failed(e); }
@@ -290,6 +294,26 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
           if (j.s.audioBps > 0) { pauseReplay(true); audio.stop(); videoSound = j; }
         } });
         if (!shown) bar.say("This recording isn't kept in the browser any more, so a video can't be made of it here.");
+      });
+    };
+    // Playing on from the last save in the recording at or before this moment.
+    if (replay && bar) bar.onFromHere = () => {
+      const r = replay.r, k = r.saveBefore(r.clock);
+      if (!k) {
+        bar.say(r.hasSaves ? "Nothing was kept before this moment to play from: go on a little." : "This recording was made before games could be played on from a replay.");
+        return;
+      }
+      void loadSave().then((cur) => {
+        const ago = r.clock - k.t, s = k.save.summary;
+        const when = `${timeText(k.t)}${ago >= 1 ? `, the nearest moment kept before this (${Math.round(ago)} s earlier)` : ""}`;
+        const lose = cur ? ` Your saved game, ${cur.summary.name} (level ${cur.summary.xl}, ${cur.summary.place}), is replaced by it and can't be got back.` : "";
+        overlays.select(`Play on from ${when}, as ${s.name}, level ${s.xl}, on ${s.place}?${lose} The game counts as one where cheats were used.`,
+          [{ key: "y", label: "Play from here", value: "y" }, { key: "n", label: "Stay in the replay", value: "n" }], (v) => {
+            if (v !== "y") return;
+            bar.say("Getting the game ready...");
+            void playOnFrom(k.save, `You play on from ${timeText(k.t)} in a recording.`).then(() => { continueAfterLoad(true); location.reload(); },
+              (e) => bar.say(`The game couldn't be made from the recording: ${e instanceof Error ? e.message : e}`));
+          });
       });
     };
     if (replay) {

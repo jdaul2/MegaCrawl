@@ -2,7 +2,7 @@
 //   PORT (8787), HOST (127.0.0.1: only a proxy on the same machine can reach it), DATA_DIR (server-data),
 //   SITE_DIR (dist), ORIGINS (pages allowed to connect, separated by commas; the server's own if not set),
 //   TRUST_PROXY (1: a proxy such as Caddy says who is calling), BACKUP_HOURS (6; 0: none),
-//   GUESTS_PER_HOUR (30: new players from one address)
+//   GUESTS_PER_HOUR (30: new players from one address), REPLAY_GB (5: room for recordings people share, server/replays.ts)
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { type IncomingMessage, createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -10,6 +10,7 @@ import { WebSocketServer } from "ws";
 import { loadData } from "../src/data";
 import { Store } from "./db";
 import { Hub } from "./hub";
+import { LIMITS, Replays } from "./replays";
 
 const env = process.env;
 const PORT = Number(env.PORT ?? 8787), HOST = env.HOST ?? "127.0.0.1";
@@ -20,6 +21,7 @@ if (!DATA_JSON) throw new Error("The game's data isn't there. Build the site fir
 await loadData(undefined, async (n) => JSON.parse(readFileSync(join(DATA_JSON, `${n}.json`), "utf8")));
 const store = new Store(join(KEEP, "megacrawl.db"));
 const hub = new Hub(store, { guests: Number(env.GUESTS_PER_HOUR) || undefined });
+const replays = new Replays(join(KEEP, "replays"), { ...LIMITS, room: (Number(env.REPLAY_GB) || 5) * 1024 ** 3 });
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
@@ -30,9 +32,10 @@ const http = createServer((req, res) => {
   let path: string;
   try { path = decodeURIComponent((req.url ?? "/").split("?")[0]); } catch { res.writeHead(400).end(); return; }
   if (path === "/health") {
-    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ ok: true, upSeconds: Math.round(process.uptime()), ...hub.stats }));
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ ok: true, upSeconds: Math.round(process.uptime()), ...hub.stats, ...replays.stats }));
     return;
   }
+  if (path === "/api/replays" || path.startsWith("/api/replays/")) { replays.handle(req, res, path, caller(req), welcome(req)); return; }
   if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405).end(); return; }
   const file = join(SITE, normalize(path === "/" ? "/index.html" : path));
   if (!file.startsWith(SITE + sep) || path.includes("\0") || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { "content-type": "text/plain" }).end("Not found"); return; }
@@ -58,9 +61,14 @@ function welcome(req: IncomingMessage): boolean {
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
 http.on("upgrade", (req, socket, head) => {
   if ((req.url ?? "").split("?")[0] !== "/ws" || !welcome(req)) { socket.destroy(); return; }
-  const proxied = env.TRUST_PROXY === "1" ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "";
-  wss.handleUpgrade(req, socket, head, (ws) => hub.connect(ws, proxied || req.socket.remoteAddress || ""));
+  wss.handleUpgrade(req, socket, head, (ws) => hub.connect(ws, caller(req)));
 });
+
+/** Who is calling: the address the proxy (Caddy) saw, when there is one to trust. */
+function caller(req: IncomingMessage): string {
+  const proxied = env.TRUST_PROXY === "1" ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "";
+  return proxied || req.socket.remoteAddress || "";
+}
 
 hub.run();
 http.listen(PORT, HOST, () => console.log(`MegaCrawl listens on http://${HOST}:${PORT}, with its data in ${KEEP}`));

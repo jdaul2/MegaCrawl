@@ -9,7 +9,8 @@ import { forceArtefact, newItem, resetIdentification } from "../src/game/items";
 import { tileX, tileY } from "../src/game/actor";
 import type { Shop } from "../src/game/shops";
 import { Player } from "../src/game/player";
-import { Recorder, Replayer, readDemo } from "../src/net/demo";
+import { Recorder, Replayer, demoSecs, harmless, readDemo } from "../src/net/demo";
+import { deserializeGame } from "../src/game/save";
 
 const dir = new URL("../public/data/", import.meta.url);
 await loadData(undefined, async (n) => JSON.parse(readFileSync(new URL(`${n}.json`, dir), "utf8")));
@@ -127,6 +128,49 @@ check(small.full, `a recording knows when it has reached its limit (${small.size
 await small.stop();
 
 await readDemo(new Blob(["nonsense"])).then(() => check(false, "nonsense is refused"), (e) => check(/isn't a MegaCrawl recording/.test(String(e)), "nonsense is refused"));
+
+// Two at once (an automatic recording and one asked for), one taken away in pieces, stopped in either order.
+const g3 = new Game(new Player("Two", DATA.species.SP_HUMAN, DATA.jobs.JOB_FIGHTER), planDungeon());
+command(g3, "/cheats 1");
+command(g3, "/god");
+let sfxHeard = 0;
+g3.hooks.sfx = () => { sfxHeard++; };
+const auto = new Recorder(g3, 1e8, { keep: false }), asked = new Recorder(g3, 1e8);
+const pieces: Blob[] = [];
+for (let i = 0; i < 600; i++) {
+  if (i % 200 === 0) command(g3, "/spawn orc:2");
+  g3.update(dt);
+  auto.frame(dt);
+  asked.frame(dt);
+  if (i % 100 === 99) { pieces.push(auto.take()); await new Promise((res) => setTimeout(res, 0)); }
+}
+// The automatic one ends first, though it began first.
+pieces.push(auto.take());
+pieces.push((await auto.stop()).blob);
+for (let i = 0; i < 120; i++) { g3.update(dt); asked.frame(dt); }
+const whole = await asked.stop();
+const fromPieces = await readDemo(new Blob(pieces));
+check(fromPieces.lines.filter((l) => !l.startsWith('["')).length >= 290 && demoSecs(fromPieces.lines) > 9.5, `a recording kept in pieces reads as one (${demoSecs(fromPieces.lines).toFixed(1)} s)`);
+const all = await readDemo(whole.blob);
+check(Math.abs(demoSecs(all.lines) - 12) < 0.2, `the other went on after it stopped (${demoSecs(all.lines).toFixed(1)} s)`);
+const before = sfxHeard;
+g3.hooks.sfx?.({ k: "test" } as unknown as SfxEvent);
+check(sfxHeard === before + 1, "and when both have stopped the game's own hooks still hear, once");
+const cut = await readDemo(whole.blob.slice(0, Math.floor(whole.blob.size * 0.9)));
+check(cut.lines.length > 10 && cut.lines.every((l) => { try { JSON.parse(l); return true; } catch { return false; } }), `one cut short gives what there is, to its last whole line (${cut.lines.length} of ${all.lines.length})`);
+
+// Played on from: the saves in a recording.
+check(r.hasSaves, "a recording has saves in it, to play on from");
+const late = r.saveBefore(r.secs), early = r.saveBefore(1);
+check(!!early && early.t < 0.2, `one from its very beginning (${early?.t})`);
+check(!!late && late.t > 400 / 60 && late.t < 400 / 60 + 3, `and one soon after arriving on a new floor (${late?.t.toFixed(2)} s)`);
+check(!r.saveBefore(-1), "none before it began");
+const back = deserializeGame(late!.save);
+check(back.level.branch === "BRANCH_DUNGEON" && back.level.depth === 3 && back.player.playerName === "Rec" && !back.over, `played on from, it is the game as it was then (${back.level.key}, ${back.player.playerName})`);
+
+// Text from somebody else's recording can't make HTML.
+const evil = harmless({ colour: 'red" onmouseover="alert(1)', text: "<img src=x onerror=alert(1)>", $d: ["monsters", "Boris's"], n: 3, list: ["it's", "`x`"] });
+check(!/[<>"'`]/.test(evil.colour + evil.text + evil.list.join("")) && evil.$d[1] === "Boris's" && evil.n === 3 && evil.text === "‹img src=x onerror=alert(1)›", "text in a recording can't make HTML; paths into the game's data are left alone");
 
 console.log(fails ? `${fails} FAILED` : "all passed");
 process.exit(fails ? 1 : 0);
