@@ -157,7 +157,10 @@ export class Replayer {
   /** The game, already on the first floor of the recording, as a spectator's is when its screen is made. */
   static start(header: DemoHeader, lines: string[]): Replayer {
     const r = new Replayer(NetGame.start(header.start, () => { /* nothing can be done in a replay */ }), lines);
+    // The first snapshot has the floor in it, and comes a frame after the recording began.
+    if (lines.length) r.clock = parseFloat(lines[0].slice(1));
     r.frame(0);
+    if (!r.g.level) throw new Error("it has no floor to begin on");
     return r;
   }
 

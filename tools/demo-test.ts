@@ -47,6 +47,7 @@ const want = { level: g.level.key, x: p.px, y: p.py, yaw: p.yaw, hp: p.hp, xl: p
 const { header, lines } = await readDemo(d.blob);
 check(header.title.startsWith("Rec the Minotaur Fighter") && lines.length >= 12 * 29, `the file reads back: "${header.title}", ${lines.length} snapshots`);
 const r = Replayer.start(header, lines), w = r.g;
+check(w.level?.key === "BRANCH_DUNGEON:1", "the replay is on its first floor before its screen is made");
 let menuSeen = false, played = 0;
 w.hooks.sfx = () => { played++; };
 w.onMenu = (m) => { if (m?.k === "inventory") menuSeen = true; };
