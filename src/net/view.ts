@@ -9,6 +9,7 @@ import type { Effect, Game, SfxEvent } from "../game/game";
 import { hiredOf } from "../game/mercs";
 import type { Monster } from "../game/monster";
 import type { Player } from "../game/player";
+import { ID } from "../game/items";
 import { encodeGraph } from "../game/save";
 import type { Shop } from "../game/shops";
 import { onDisplay } from "../game/keepers";
@@ -332,7 +333,7 @@ export class View {
       this.changed(out, "equip", Object.fromEntries(Object.entries(p.equip).flatMap(([k, v]) => (v ? [[k, v.uid]] : []))));
       this.changed(out, "faith", p.faith);
       this.changed(out, "hired", hiredOf(g));
-      this.changed(o, "known", [...g.known!.known], "g.known");
+      this.changed(o, "known", [...(g.known ?? ID).known], "g.known");
       this.changed(o, "seen", [...g.levels.keys()].filter((k) => g.levels.get(k) === g.level || g.world.hasMap(g, g.levels.get(k)!)), "g.seen");
     }
     // These change all the time in a fight, and are only looked at now and then.
@@ -372,7 +373,8 @@ export class View {
     this.changed(o, "incoming", by && { from: by.player.uid, dur: by.recall!.dur }, "g.incoming");
     this.changed(o, "lastDeath", g.lastDeath, "g.lastDeath");
     this.changed(o, "fought", Math.round(g.lastFight), "g.fought");
-    this.changed(o, "looks", w.looks && [...w.looks.appearance], "g.looks");
+    // Alone (a recording, see demo.ts) what things look like is the game's own.
+    this.changed(o, "looks", [...(w.looks ?? ID).appearance], "g.looks");
     this.changed(o, "convoy", w.convoy && { id: w.convoy.id, goal: w.convoy.goal, leader: w.convoy.leader, going: w.convoy.going, ready: [...w.convoy.ready] }, "g.convoy");
     this.changed(o, "names", [...g.level.shops].filter(([i]) => g.level.explored[i]).map(([i, x]) => [i, x.name, x.type, onDisplay(x)]), "names");
     if (Object.keys(o).length) s.g = o;

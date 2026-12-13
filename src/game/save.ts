@@ -230,7 +230,7 @@ function db(): Promise<IDBDatabase> {
   });
 }
 
-async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+export async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
   const d = await db();
   return new Promise((res, rej) => {
     const r = fn(d.transaction(STORE, mode).objectStore(STORE));

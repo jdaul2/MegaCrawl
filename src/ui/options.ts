@@ -4,7 +4,7 @@ import { DESKTOP } from "../desktop";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1 };
+export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1, recordMB: 100 };
 
 /** The game's own server: the one this build was made for, or the one that served the page. */
 export function defaultServer(): string {
@@ -44,7 +44,7 @@ const tick = (k: string, label: string, on: boolean) => `<label><span>${label}</
 const choice = (k: string, label: string, v: string, of: [string, string][]) =>
   `<label><span>${label}</span><select data-opt="${k}">${of.map(([x, t]) => `<option value="${x}"${x === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
 const SHOW: Record<string, (v: number) => string> = {
-  volume: (v) => `${Math.round(v * 100)}%`, sensitivity: (v) => `${v.toFixed(2)}x`, touchLook: (v) => `${v.toFixed(2)}x`, fov: (v) => `${v}°`, resolution: (v) => `${Math.round(v * 100)}%`, voiceVolume: (v) => `${Math.round(v * 100)}%`, npcVolume: (v) => `${Math.round(v * 100)}%`,
+  volume: (v) => `${Math.round(v * 100)}%`, sensitivity: (v) => `${v.toFixed(2)}x`, touchLook: (v) => `${v.toFixed(2)}x`, fov: (v) => `${v}°`, resolution: (v) => `${Math.round(v * 100)}%`, voiceVolume: (v) => `${Math.round(v * 100)}%`, npcVolume: (v) => `${Math.round(v * 100)}%`, recordMB: (v) => `${v} MB`,
 };
 
 export function optionsHtml(): string {
@@ -70,6 +70,9 @@ export function optionsHtml(): string {
     <h3>What creatures say</h3>
     ${choice("npcVoice", "Their speech", o.npcVoice, [["aloud", "Aloud and above their heads"], ["written", "Only above their heads"], ["off", "Only in the message log"]])}
     ${slider("npcVolume", "Volume of their voices", 0, 1.5, 0.1, o.npcVolume, SHOW.npcVolume(o.npcVolume))}
+    <h3>Recording <small>(/record, /stop, /replay)</small></h3>
+    ${slider("recordMB", "Largest a recording may grow", 10, 2000, 10, o.recordMB, SHOW.recordMB(o.recordMB))}
+    <div class="hint">A recording stops by itself when its file reaches this size. A minute of play usually takes well under a megabyte.</div>
     <h3>Spectators <small>(when playing with others)</small></h3>
     ${tick("noSpectators", "Disallow Spectators", o.noSpectators)}
     <div class="hint">Otherwise anybody can pick you from the list under Spectate in the main menu, and sees what you see. They don't hear or read what players say to each other. You see how many are watching.</div>

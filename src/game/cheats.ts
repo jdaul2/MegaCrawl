@@ -274,6 +274,11 @@ function reroll(g: Game, arg: string): void {
   randomize(g, wish);
 }
 
+function demo(g: Game, k: "record" | "stop" | "replay", arg: string): void {
+  if (g.hooks.demo) g.hooks.demo(k, arg);
+  else fail(g, "Recordings can only be made where the game is shown.");
+}
+
 function toggle(g: Game, k: "god" | "buddha" | "invisible", on: string, off: string): void {
   const c = g.cheats!;
   c[k] = !c[k];
@@ -363,6 +368,9 @@ const COMMANDS: Command[] = [
     say(g, `${foes.length} ${foes.length === 1 ? "enemy dies" : "enemies die"}.`);
   } },
   { name: "randomize", args: "[level] [species] [background]", help: "become somebody else at random, partway through a run, on a floor that suits them; /randomize 18 minotaur keeps what you type", cheat: true, run: reroll },
+  { name: "record", help: "record what you see and do, to watch again with /replay", cheat: false, run: (g) => demo(g, "record", "") },
+  { name: "stop", help: "stop recording, and keep the recording (also as a .dem file)", cheat: false, run: (g) => demo(g, "stop", "") },
+  { name: "replay", help: "watch a recording again: one kept here, or a .dem file", cheat: false, run: (g, a) => demo(g, "replay", a) },
   { name: "where", help: "where you are", cheat: false, run: (g) => say(g, `${placeName(g.level.branch, g.level.depth)} (${g.level.branch}), at ${tileX(g.player)},${tileY(g.player)}.`) },
 ];
 function line(c: Command): string { return `/${c.name}${c.args ? ` ${c.args}` : ""}  -  ${c.help}`; }

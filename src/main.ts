@@ -25,6 +25,8 @@ import { tileX, tileY } from "./game/actor";
 import { act } from "./game/commands";
 import type { Connection } from "./net/client";
 import { NetGame } from "./net/mirror";
+import { type Replayer, Replayer as Replay, getDemo, readDemo, setPendingReplay, takePendingReplay, timeText } from "./net/demo";
+import { Demos } from "./ui/demos";
 import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
@@ -47,6 +49,22 @@ async function boot(): Promise<void> {
     return;
   }
   const save = await loadSave();
+  // /replay loaded the page again to play a recording (ui/demos.ts).
+  let replayFailed = "";
+  const pending = takePendingReplay();
+  if (pending) {
+    try {
+      const d = await getDemo(pending);
+      if (!d) throw new Error("it is no longer kept in this browser");
+      const { header, lines } = await readDemo(d.blob);
+      const r = Replay.start(header, lines);
+      document.getElementById("title")!.style.display = "none";
+      startGame(r.g, undefined, { r, id: pending });
+      return;
+    } catch (e) {
+      replayFailed = `The recording couldn't be played: ${e instanceof Error ? e.message : e}`;
+    }
+  }
   const title = new Title({
     solo(choice, hardcore) {
       resetIdentification();
@@ -67,10 +85,11 @@ async function boot(): Promise<void> {
       onContinue: async () => { try { startGame(await save.load()); } catch (e) { title.show(`Couldn't load the saved game: ${e}`); } },
     } : undefined,
   });
+  if (replayFailed) title.show(replayFailed);
 }
 
-/** `conn`: the game runs on a server, and `game` is the picture of it. */
-function startGame(game: Game, conn?: Connection): void {
+/** `conn`: the game runs on a server, and `game` is the picture of it. `replay`: a recording played back into a game that only looks on. */
+function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: string }): void {
   {
     const player = game.player;
     const canvas = document.getElementById("view") as HTMLCanvasElement;
@@ -81,6 +100,8 @@ function startGame(game: Game, conn?: Connection): void {
     const input = new Input(canvas);
     /** Only looking through the eyes of somebody else. */
     const watching = game instanceof NetGame && !!game.watching;
+    /** Played here, and kept here: not online, nor a recording being watched. */
+    const solo = !conn && !watching;
     input.free = watching;
     input.touch = touchWanted();
     document.body.classList.toggle("spectator", watching);
@@ -130,7 +151,7 @@ function startGame(game: Game, conn?: Connection): void {
     };
     // Nothing pauses the game by itself any more: what would have is said in the log, and autoexplore stops.
     const autoPause = (text: string) => {
-      if (net || overlays.open || game.over) return;
+      if (!solo || overlays.open || game.over) return;
       explore.stop();
       game.msg(text, "yellow");
     };
@@ -167,7 +188,7 @@ function startGame(game: Game, conn?: Connection): void {
       input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
       autosave();
     };
-    const autosave = () => { if (!net && !game.over) void saveGame(game).catch((e) => console.warn("save failed", e)); };
+    const autosave = () => { if (solo && !game.over) void saveGame(game).catch((e) => console.warn("save failed", e)); };
     const prevLevel = game.hooks.levelChanged;
     let levels = 0;
     game.hooks.levelChanged = () => {
@@ -202,7 +223,8 @@ function startGame(game: Game, conn?: Connection): void {
     // The desktop window waits for the save before it closes; a page being left can't be made to wait.
     DESKTOP?.onClosing(async () => {
       if (waking) wake();
-      if (!net && !game.over) await saveGame(game).catch((e) => console.warn("save failed", e));
+      await demos?.finish();
+      if (solo && !game.over) await saveGame(game).catch((e) => console.warn("save failed", e));
     });
     autosave();
     (window as unknown as { megacrawl: unknown }).megacrawl = { game, renderer, hud, overlays, audio, sound: SOUND, input, actionBar, explore, tutor, data: DATA };
@@ -239,9 +261,23 @@ function startGame(game: Game, conn?: Connection): void {
     game.hooks.listing = (text) => { if (!watching) overlays.listing(text); };
     game.hooks.confirm = (text, yes, no, then) => overlays.select(text, [{ key: "y", label: yes, value: "y" }, { key: "n", label: no, value: "n" }], (v) => { if (v === "y") then(); });
     game.hooks.read = (text) => { if (!watching && !overlays.open) overlays.select(text, [{ key: "e", label: "Put it away", value: "" }], () => {}); };
+    // /record, /stop and /replay (ui/demos.ts). What is open is recorded too, as spectators are shown it.
+    const demos = solo ? new Demos(game, () => overlays.toMain?.()) : undefined;
+    if (demos) {
+      game.hooks.demo = (k, a) => demos.handle(k, a);
+      overlays.onShown = (m) => { game.menu = m; };
+    }
+    if (replay) {
+      const ng = game as NetGame;
+      ng.onMenu = (m) => overlays.mirror(m);
+      ng.onSelf = () => { overlays.stale = true; };
+      ng.onShop = (s) => { overlays.shopChanged(s); if (ng.menu?.k === "shop" && !overlays.open) overlays.mirror(ng.menu); };
+    }
     overlays.toMain = () => {
       if (net) { net.quit(); return; }
-      void saveGame(game).then(() => location.reload(), (e) => overlays.select(`The game couldn't be saved (${e}). Leave anyway?`,
+      // Out of a replay nothing is saved: the game it left was saved before it began.
+      if (replay) { location.reload(); return; }
+      void (async () => { await demos?.finish(); await saveGame(game); })().then(() => location.reload(), (e) => overlays.select(`The game couldn't be saved (${e}). Leave anyway?`,
         [{ key: "n", label: "Stay", value: "stay" }, { key: "y", label: "Leave without saving", value: "leave" }], (v) => { if (v === "leave") location.reload(); }));
     };
     // Autoexplore is a Shift *tap*, so Shift held for '>' / '<' doesn't trigger it.
@@ -325,7 +361,7 @@ function startGame(game: Game, conn?: Connection): void {
       if (autoPaused) { resumeAutoPause(); return; }
       if (e.code === "KeyS" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        if (!net && !game.over) void saveGame(game).then(() => game.msg("Game saved.", "lightgrey"), (err) => game.msg(`Save failed: ${err}`, "lightred"));
+        if (solo && !game.over) void saveGame(game).then(() => game.msg("Game saved.", "lightgrey"), (err) => game.msg(`Save failed: ${err}`, "lightred"));
         return;
       }
       if (overlays.handleKey(e)) return;
@@ -345,6 +381,7 @@ function startGame(game: Game, conn?: Connection): void {
         game.msg(`Volume ${Math.round(v * 100)}%.`, "darkgrey");
         return;
       }
+      if (replay && e.code === "Space") { replay.r.paused = !replay.r.paused; replayHint = 0; pausedBanner.textContent = "Paused (Space plays on, Esc for the menu)"; return; }
       if (watching) { if (e.key === "Alt") { hud.bigMap = !hud.bigMap; hud.drawMinimap(); } return; }
       if (game.over) return;
       if (e.key === "^") { cmds.god(); return; }
@@ -399,7 +436,10 @@ function startGame(game: Game, conn?: Connection): void {
       game.updateAim(p.yaw);
     };
     let last = performance.now();
-    let gameOverShown = false, buried = false;
+    let gameOverShown = false, buried = false, replayEnded = false;
+    // How to work a replay, for a moment at its start.
+    let replayHint = replay ? performance.now() + 4000 : 0;
+    if (replay) pausedBanner.textContent = "Replay: Space pauses, Esc for the menu";
     const frame = (now: number) => {
       const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
       busyFrame(now - last);
@@ -422,7 +462,7 @@ function startGame(game: Game, conn?: Connection): void {
         p.yaw -= mx;
         p.pitch = Math.max(-1.35, Math.min(1.35, p.pitch - my));
       };
-      pausedBanner.classList.toggle("hidden", !waking);
+      pausedBanner.classList.toggle("hidden", !waking && !replay?.r.paused && !(replay && now < replayHint));
       if (watching) {
         input.consumeMouse();
         moving = (game as NetGame).walks;
@@ -467,7 +507,16 @@ function startGame(game: Game, conn?: Connection): void {
         // With others you walk on while you look at your things.
         if (net && !game.over && explore.active && explore.following) explore.update(dt);
       }
+      replay?.r.frame(dt);
       if (net || active || overlays.open || game.over) game.update(dt);
+      demos?.frame(dt);
+      if (replay?.r.done && !replayEnded) {
+        replayEnded = true;
+        setTimeout(() => overlays.select(`The recording is over (${timeText(replay.r.secs)}).`, [{ key: "r", label: "Watch it again", value: "r" }, { key: "m", label: "Main menu", value: "m" }], (v) => {
+          if (v === "r") setPendingReplay(replay.id);
+          location.reload();
+        }), 1500);
+      }
       net?.frame(dt);
       if (!autoPaused) checkLowHp();
       renderer.render(dt, moving);
@@ -486,14 +535,14 @@ function startGame(game: Game, conn?: Connection): void {
         if (!waking) {
           explore.stop();
           pausedBanner.textContent = watching ? `${p.playerName} has died, killed by ${p.deathCause || "something"}, and will wake on the first floor...` : `You have died, killed by ${p.deathCause || "something"}. You will wake on the first floor...`;
-          waking = net ? 1 : window.setTimeout(wake, 3000);
+          waking = !solo ? 1 : window.setTimeout(wake, 3000);
         }
-      } else if (net && waking && !game.over) {
+      } else if (!solo && waking && !game.over) {
         // The server has woken you.
         waking = 0;
         pausedBanner.textContent = pausedText;
         input.lmb = input.rmb = input.rmbPressed = input.lmbPressed = false;
-      } else if (!net && game.over && !gameOverShown) {
+      } else if (solo && game.over && !gameOverShown) {
         gameOverShown = true;
         void deleteSave();
         if (game.over === "won") { overlays.winStats = { ...runStats(game, game.hardcore ? "Single Player Hardcore" : "Single Player Casual"), kit: runKit(game) }; if (!cheated(game)) keepVictory(overlays.winStats); }
