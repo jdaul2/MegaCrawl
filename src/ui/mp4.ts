@@ -3,13 +3,15 @@
 // by the browser (MediaRecorder) as it plays, so it takes as long as the stretch it makes: the game's sound is only had live.
 // Without, each frame is drawn a frame's time after the last and given to the browser's encoder (WebCodecs) as soon as it is,
 // and ui/mp4mux.ts makes the file: as fast as the computer can draw. Either way the main menu stays on the screen meanwhile.
-// Only the view of the dungeon is in it, not the panels around it (health, the log, the map), which are the page's.
+// The panels around the view (health, the log, the map) are the page's own and not on the canvas: asked for, ui/videohud.ts draws
+// them onto each frame as well.
 import { AudioDirector } from "../audio/director";
 import { SOUND } from "../audio/sound";
 import { type DemoRecord, Replayer, getDemo, readDemo, timeText } from "../net/demo";
 import type { NetGame } from "../net/mirror";
 import { Renderer } from "../render/renderer";
 import { Mp4Mux } from "./mp4mux";
+import { VideoHud } from "./videohud";
 
 export interface Mp4Settings {
   id: string;
@@ -25,6 +27,8 @@ export interface Mp4Settings {
   /** Seconds into the recording. */
   from: number;
   to: number;
+  /** The HUD drawn over the dungeon too. */
+  hud: boolean;
 }
 
 export const RESOLUTIONS: [number, number, string][] = [[1280, 720, "720p (1280 x 720)"], [1920, 1080, "1080p (1920 x 1080)"], [2560, 1440, "1440p (2560 x 1440)"], [3840, 2160, "4K (3840 x 2160)"]];
@@ -88,13 +92,14 @@ export class Mp4Job {
 
   async run(): Promise<void> {
     const s = this.s;
-    let renderer: Renderer | undefined, audio: AudioDirector | undefined, canvas: HTMLCanvasElement | undefined, raf = 0, capturing = false;
+    let renderer: Renderer | undefined, audio: AudioDirector | undefined, canvas: HTMLCanvasElement | undefined, framed: HTMLCanvasElement | undefined, raf = 0, capturing = false;
     const tidy = () => {
       cancelAnimationFrame(raf);
       audio?.stop();
       if (capturing) SOUND.capture(false);
       renderer?.dispose();
       canvas?.remove();
+      framed?.remove();
     };
     try {
       if (!canMp4(s.audioBps > 0)) throw new Error(CANT_MP4);
@@ -112,6 +117,22 @@ export class Mp4Job {
       document.body.appendChild(canvas);
       renderer = new Renderer(canvas, g, { size: [s.width, s.height] });
       renderer.resize();
+      // With the HUD, each frame is the dungeon copied onto a second canvas with the HUD drawn over it, and that is what is kept.
+      let picture: HTMLCanvasElement = canvas, draw = (dt: number) => { renderer!.render(dt, g.walks); };
+      if (s.hud) {
+        framed = document.createElement("canvas");
+        framed.width = s.width;
+        framed.height = s.height;
+        framed.style.cssText = canvas.style.cssText;
+        document.body.appendChild(framed);
+        const ctx = framed.getContext("2d")!, hud = new VideoHud(g), gl = canvas;
+        picture = framed;
+        draw = (dt) => {
+          renderer!.render(dt, g.walks);
+          ctx.drawImage(gl, 0, 0, s.width, s.height);
+          hud.draw(ctx, s.width, s.height, dt);
+        };
+      }
       if (s.audioBps > 0) {
         await SOUND.init();
         audio = new AudioDirector(g);
@@ -130,7 +151,7 @@ export class Mp4Job {
       const codec = s.audioBps > 0 ? undefined : await fastCodec(s);
       if (s.codec === "hevc" && !codec?.startsWith("hvc1")) throw new Error("this browser can't make H.265 videos; choose H.264");
       if (codec) {
-        const blob = await this.fast(codec, r, renderer, from, to);
+        const blob = await this.fast(codec, r, picture, draw, from, to);
         if (this.cancelled) { this.set("cancelled", ""); return; }
         save(blob, name);
         this.progress = 1;
@@ -139,7 +160,7 @@ export class Mp4Job {
       }
       const type = mp4Type(s.audioBps > 0);
       if (!type) throw new Error(CANT_MP4);
-      const stream = canvas.captureStream(s.fps);
+      const stream = picture.captureStream(s.fps);
       if (s.audioBps > 0) {
         const heard = SOUND.capture(true);
         capturing = true;
@@ -162,7 +183,7 @@ export class Mp4Job {
           last = now;
           r.frame(dt);
           g.update(dt);
-          renderer!.render(dt, g.walks);
+          draw(dt);
           audio?.update(dt);
           const p = Math.max(0, Math.min(1, (r.clock - from) / (to - from)));
           if (Math.floor(p * 200) !== Math.floor(this.progress * 200)) { this.progress = p; this.onChange?.(); }
@@ -187,7 +208,7 @@ export class Mp4Job {
   }
 
   /** Frame after frame, each 1/fps of a second on from the last, as fast as they can be drawn and encoded. */
-  private async fast(codec: string, r: Replayer, renderer: Renderer, from: number, to: number): Promise<Blob> {
+  private async fast(codec: string, r: Replayer, canvas: HTMLCanvasElement, draw: (dt: number) => void, from: number, to: number): Promise<Blob> {
     const s = this.s, g = r.g as NetGame, dt = 1 / s.fps, us = 1e6 / s.fps;
     const hevc = codec.startsWith("hvc1");
     const mux = new Mp4Mux(s.width, s.height, s.fps, hevc ? "hevc" : "avc");
@@ -196,14 +217,13 @@ export class Mp4Job {
     enc.configure({ codec, width: s.width, height: s.height, bitrate: s.videoBps, framerate: s.fps, latencyMode: "quality", ...(hevc ? { hevc: { format: "hevc" } } : { avc: { format: "avc" } }) } as VideoEncoderConfig);
     this.stopNow = () => { /* seen between frames */ };
     this.set("recording");
-    const canvas = renderer.renderer.domElement;
     let rested = performance.now();
     try {
       for (let i = 0; !this.cancelled; i++) {
         if (failed) throw failed;
         r.frame(dt);
         g.update(dt);
-        renderer.render(dt, g.walks);
+        draw(dt);
         // Taken from the canvas at once, before the page draws it again.
         const f = new VideoFrame(canvas, { timestamp: Math.round(i * us), duration: Math.round(us) });
         enc.encode(f, { keyFrame: i % (s.fps * 2) === 0 });

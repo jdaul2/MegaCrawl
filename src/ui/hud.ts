@@ -42,7 +42,7 @@ import { NetGame } from "../net/mirror";
 import { picture } from "../files";
 import { optionsHtml, bindOptions } from "./options";
 
-const CSS: Record<string, string> = {
+export const CSS: Record<string, string> = {
   lightgrey: "#c8c8c8", darkgrey: "#7a7a7a", white: "#ffffff", yellow: "#ffff60", lightred: "#ff6a6a",
   red: "#d03030", green: "#40c040", lightgreen: "#70ff70", lightblue: "#80a8ff", blue: "#4060ff",
   lightcyan: "#90ffff", cyan: "#40c0c0", magenta: "#d050d0", lightmagenta: "#ff80ff", orange: "#ff9a40", brown: "#b07a30",
@@ -55,7 +55,7 @@ function esc(s: string): string {
   return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 }
 
-const STATUS_LABELS: Record<string, [string, string]> = {
+export const STATUS_LABELS: Record<string, [string, string]> = {
   afterlife: ["Afterlife", "#c0e0ff"], hasted: ["Fast", "#80c0ff"], slowed: ["Slow", "#ff6060"], might: ["Might", "#ffff60"], berserk: ["Berserk", "#ff4040"],
   invisible: ["Invis", "#a0a0ff"], confused: ["Conf", "#ff60ff"], paralysed: ["Para", "#ff4040"], poison: ["Pois", "#60ff60"],
   brilliance: ["Brill", "#80ffff"], agility: ["Agi", "#80ffff"], resistance: ["Resist", "#80ffff"], flying: ["Fly", "#80ffff"],
@@ -191,13 +191,13 @@ const STATUS_INFO: Record<string, [string, string]> = {
 };
 
 /** Statuses shown with a red border (harmful). */
-const DEBUFFS = new Set([
+export const DEBUFFS = new Set([
   "slowed", "confused", "paralysed", "poison", "corroded", "weak", "lignified", "exhausted", "vulnerable", "silenced", "netted", "fogged",
   "afraid", "sentinel_mark", "immotile", "entangled", "bound", "held", "pinned", "blind", "dazed", "scorched", "englaciated", "sticky_flame", "petrified",
   "shroud_broken", "icemail_depleted",
 ]);
 
-function statusIconUrls(k: string): string[] {
+export function statusIconUrls(k: string): string[] {
   const ref = STATUS_ICONS[k] ?? (k.startsWith("form_") ? "abil:ABIL_END_TRANSFORMATION" : "");
   const [kind, id] = ref.split(":");
   if (kind === "spell") { const u = spellIcon(`SPELL_${id}`); return u ? [u] : []; }
@@ -207,7 +207,7 @@ function statusIconUrls(k: string): string[] {
   return [];
 }
 
-function fmtTime(sec: number): string {
+export function fmtTime(sec: number): string {
   if (sec >= 99.5 * 60) return "";
   if (sec >= 60) return `${Math.round(sec / 60)}m`;
   return `${Math.ceil(sec)}`;
@@ -486,42 +486,8 @@ export class Hud {
     this.el("target").innerHTML = `<span style="color:${col}">${esc(t.def.glyph)}</span> ${esc(t.name(false))} <span class="muted">(${health}${venom}${state}${t.team !== "player" ? "" : hostileTo(g.player, t) ? "" : ", ally"}${t.avatarOf ? `, level ${t.def.hd}` : ""}) ${dist}</span>`;
   }
 
-  /** A name above a spot on the big map, in the current colour, kept inside the map. */
-  private mapName(name: string, x: number, y: number): void {
-    const ctx = this.mini;
-    ctx.font = "bold 12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 3;
-    const half = ctx.measureText(name).width / 2 + 3, tx = Math.max(half, Math.min(ctx.canvas.width - half, x)), ty = y < 22 ? y + 19 : y - 9;
-    ctx.strokeText(name, tx, ty);
-    ctx.fillText(name, tx, ty);
-  }
-
-  private snow?: { c: HTMLCanvasElement; img: ImageData };
-  /** Grey static over the whole map, new each time it is drawn. */
-  private drawStatic(W: number, H: number, big: boolean): void {
-    const grain = big ? 4 : 2, w = Math.ceil(W / grain), h = Math.ceil(H / grain);
-    if (!this.snow || this.snow.c.width !== w || this.snow.c.height !== h) {
-      const c = document.createElement("canvas");
-      c.width = w; c.height = h;
-      this.snow = { c, img: new ImageData(w, h) };
-    }
-    const { c, img } = this.snow, d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const v = Math.random() * 150 | 0;
-      d[i] = v; d[i + 1] = v; d[i + 2] = v + 12; d[i + 3] = 255;
-    }
-    c.getContext("2d")!.putImageData(img, 0, 0);
-    const ctx = this.mini;
-    ctx.globalAlpha = big ? 0.6 : 1;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(c, 0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
-
   drawMinimap(): void {
-    const g = this.game, l = g.level, p = g.player;
+    const g = this.game;
     const canvas = this.mini.canvas;
     const big = this.bigMap;
     // The big map as large as the screen allows; the small one smaller on a small screen.
@@ -536,102 +502,139 @@ export class Hud {
     canvas.style.left = big ? `calc(50% - ${W / 2}px)` : "";
     canvas.style.right = big ? "auto" : "10px";
     canvas.style.top = big ? `calc(50% - ${H / 2}px)` : "10px";
-    const ctx = this.mini;
     // The full map (Alt) is see-through so you can keep an eye on the world behind it.
     canvas.classList.toggle("big", big);
-    if (big) ctx.clearRect(0, 0, W, H);
-    else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); }
-    // The Abyss can't be mapped: only static.
-    if (l.branch === "BRANCH_ABYSS") { this.drawStatic(W, H, big); return; }
-    ctx.globalAlpha = big ? 0.6 : 1;
-    for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
-      if (!l.explored[l.idx(x, y)]) continue;
-      const f = l.get(x, y);
-      let c: string;
-      switch (f) {
-        case F.FLOOR: c = "#3a3a3a"; break;
-        case F.DOOR: case F.OPEN_DOOR: case F.RUNED_DOOR: c = "#a06a2a"; break;
-        case F.STAIRS_DOWN: case F.BRANCH_DOWN: c = "#40ff60"; break;
-        case F.STAIRS_UP: case F.EXIT_DUNGEON: case F.BRANCH_UP: c = "#60a0ff"; break;
-        case F.SHALLOW_WATER: c = "#2a4a8a"; break;
-        case F.DEEP_WATER: c = "#1a2a6a"; break;
-        case F.LAVA: c = "#c03010"; break;
-        case F.TREE: c = "#2a6a2a"; break;
-        case F.ALTAR: c = godDef(l.altars.get(l.idx(x, y)))?.colour ?? "#ffffff"; break;
-        case F.SHOP: c = "#ffd700"; break;
-        case F.TRAP: c = "#c03030"; break;
-        case F.STATUE: case F.FOUNTAIN: case F.GRATE: c = "#909090"; break;
-        case F.BLESSED_FOUNTAIN: c = "#ffe890"; break;
-        case F.WAYPOINT: c = "#60d0ff"; break;
-        default: c = "#806a50";
-      }
-      ctx.fillStyle = c;
-      ctx.fillRect(x * scale, y * scale, scale, scale);
-    }
-    ctx.globalAlpha = big ? 0.85 : 1;
-    for (const fi of l.items) {
-      if (!l.explored[l.idx(fi.x, fi.y)]) continue;
-      ctx.fillStyle = fi.item.cls === "rune" || fi.item.cls === "orb" ? "#ff60ff" : "#b0b040";
-      ctx.fillRect(fi.x * scale + scale / 4, fi.y * scale + scale / 4, Math.max(1, scale / 2), Math.max(1, scale / 2));
-    }
-    for (const c of l.chests ?? []) {
-      if (c.open || !l.explored[l.idx(c.x, c.y)]) continue;
-      ctx.fillStyle = c.enchanted ? "#ff80ff" : "#ffb020";
-      ctx.fillRect(c.x * scale, c.y * scale, scale, scale);
-    }
-    for (const m of l.monsters) {
-      if (!g.seen.has(m.uid)) continue;
-      ctx.fillStyle = isKeeper(m) || isMerc(m) ? "#ffd700" : m.team === "player" ? (hostileTo(p, m) ? "#ff3030" : "#40ff40") : m.state === "asleep" ? "#a06060" : "#ff3030";
-      ctx.fillRect(m.tx * scale, m.ty * scale, scale, scale);
-    }
-    ctx.globalAlpha = 1;
-    // In Normal Mode, the ways into other branches, found or not; the big map names them.
-    if (!g.hardcore) for (const s of l.stairs) {
-      if (s.feat !== F.BRANCH_DOWN) continue;
-      const x = (s.x + 0.5) * scale, y = (s.y + 0.5) * scale, r = big ? 6 : 3;
-      ctx.fillStyle = "#000";
-      ctx.fillRect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2);
-      ctx.fillStyle = "#ffa040";
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      if (big) this.mapName(DATA.branches[s.destBranch!]?.shortName ?? s.label ?? "", x, y);
-    }
-    // Allies, wherever on the level they are.
-    if (g instanceof NetGame) for (const m of g.mates) {
-      if (!m.ally || m.over || m.uid === p.uid || m.level !== l.key) continue;
-      const body = l.monsters.find((o) => o.uid === m.uid), x = (body?.px ?? m.x + 0.5) * scale, y = (body?.py ?? m.y + 0.5) * scale, r = big ? 5 : 2.5;
-      ctx.fillStyle = "#000";
-      ctx.fillRect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2);
-      ctx.fillStyle = "#40ff40";
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      if (big) this.mapName(m.name, x, y);
-    }
-    // An X where you last died, with a dark edge so that it stands out on anything.
-    if (g.lastDeath?.level === l.key) {
-      const x = (g.lastDeath.x + 0.5) * scale, y = (g.lastDeath.y + 0.5) * scale, r = big ? 8 : 4.5;
-      ctx.lineCap = "round";
-      for (const [w, c] of big ? [[6, "#000"], [3, "#ff4040"]] as const : [[4, "#000"], [2, "#ff4040"]] as const) {
-        ctx.lineWidth = w;
-        ctx.strokeStyle = c;
-        ctx.beginPath();
-        ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
-        ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
-        ctx.stroke();
-      }
-    }
-    // player arrow
-    const cx = p.px * scale, cy = p.py * scale;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(Math.atan2(g.aimY, g.aimX) + Math.PI / 2);
-    ctx.fillStyle = "#ffff40";
-    ctx.beginPath();
-    const s = Math.max(4, scale * 1.4);
-    ctx.moveTo(0, -s);
-    ctx.lineTo(s * 0.6, s * 0.7);
-    ctx.lineTo(-s * 0.6, s * 0.7);
-    ctx.fill();
-    ctx.restore();
+    drawMap(this.mini, g, scale, W, H, big);
   }
+}
+
+/** A name above a spot on the big map, in the current colour, kept inside the map. */
+function mapName(ctx: CanvasRenderingContext2D, name: string, x: number, y: number): void {
+  ctx.font = "bold 12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 3;
+  const half = ctx.measureText(name).width / 2 + 3, tx = Math.max(half, Math.min(ctx.canvas.width - half, x)), ty = y < 22 ? y + 19 : y - 9;
+  ctx.strokeText(name, tx, ty);
+  ctx.fillText(name, tx, ty);
+}
+
+let snow: { c: HTMLCanvasElement; img: ImageData } | undefined;
+/** Grey static over the whole map, new each time it is drawn. */
+function drawStatic(ctx: CanvasRenderingContext2D, W: number, H: number, big: boolean): void {
+  const grain = big ? 4 : 2, w = Math.ceil(W / grain), h = Math.ceil(H / grain);
+  if (!snow || snow.c.width !== w || snow.c.height !== h) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    snow = { c, img: new ImageData(w, h) };
+  }
+  const { c, img } = snow, d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.random() * 150 | 0;
+    d[i] = v; d[i + 1] = v; d[i + 2] = v + 12; d[i + 3] = 255;
+  }
+  c.getContext("2d")!.putImageData(img, 0, 0);
+  ctx.globalAlpha = big ? 0.6 : 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(c, 0, 0, W, H);
+  ctx.globalAlpha = 1;
+}
+
+/** The map of the floor, W x H at scale pixels a square, into ctx: the page's minimap, or a video's (ui/videohud.ts). */
+export function drawMap(ctx: CanvasRenderingContext2D, g: Game, scale: number, W: number, H: number, big: boolean): void {
+  const l = g.level, p = g.player;
+  if (big) ctx.clearRect(0, 0, W, H);
+  else { ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); }
+  // The Abyss can't be mapped: only static.
+  if (l.branch === "BRANCH_ABYSS") { drawStatic(ctx, W, H, big); return; }
+  ctx.globalAlpha = big ? 0.6 : 1;
+  for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
+    if (!l.explored[l.idx(x, y)]) continue;
+    const f = l.get(x, y);
+    let c: string;
+    switch (f) {
+      case F.FLOOR: c = "#3a3a3a"; break;
+      case F.DOOR: case F.OPEN_DOOR: case F.RUNED_DOOR: c = "#a06a2a"; break;
+      case F.STAIRS_DOWN: case F.BRANCH_DOWN: c = "#40ff60"; break;
+      case F.STAIRS_UP: case F.EXIT_DUNGEON: case F.BRANCH_UP: c = "#60a0ff"; break;
+      case F.SHALLOW_WATER: c = "#2a4a8a"; break;
+      case F.DEEP_WATER: c = "#1a2a6a"; break;
+      case F.LAVA: c = "#c03010"; break;
+      case F.TREE: c = "#2a6a2a"; break;
+      case F.ALTAR: c = godDef(l.altars.get(l.idx(x, y)))?.colour ?? "#ffffff"; break;
+      case F.SHOP: c = "#ffd700"; break;
+      case F.TRAP: c = "#c03030"; break;
+      case F.STATUE: case F.FOUNTAIN: case F.GRATE: c = "#909090"; break;
+      case F.BLESSED_FOUNTAIN: c = "#ffe890"; break;
+      case F.WAYPOINT: c = "#60d0ff"; break;
+      default: c = "#806a50";
+    }
+    ctx.fillStyle = c;
+    ctx.fillRect(x * scale, y * scale, scale, scale);
+  }
+  ctx.globalAlpha = big ? 0.85 : 1;
+  for (const fi of l.items) {
+    if (!l.explored[l.idx(fi.x, fi.y)]) continue;
+    ctx.fillStyle = fi.item.cls === "rune" || fi.item.cls === "orb" ? "#ff60ff" : "#b0b040";
+    ctx.fillRect(fi.x * scale + scale / 4, fi.y * scale + scale / 4, Math.max(1, scale / 2), Math.max(1, scale / 2));
+  }
+  for (const c of l.chests ?? []) {
+    if (c.open || !l.explored[l.idx(c.x, c.y)]) continue;
+    ctx.fillStyle = c.enchanted ? "#ff80ff" : "#ffb020";
+    ctx.fillRect(c.x * scale, c.y * scale, scale, scale);
+  }
+  for (const m of l.monsters) {
+    if (!g.seen.has(m.uid)) continue;
+    ctx.fillStyle = isKeeper(m) || isMerc(m) ? "#ffd700" : m.team === "player" ? (hostileTo(p, m) ? "#ff3030" : "#40ff40") : m.state === "asleep" ? "#a06060" : "#ff3030";
+    ctx.fillRect(m.tx * scale, m.ty * scale, scale, scale);
+  }
+  ctx.globalAlpha = 1;
+  // In Normal Mode, the ways into other branches, found or not; the big map names them.
+  if (!g.hardcore) for (const s of l.stairs) {
+    if (s.feat !== F.BRANCH_DOWN) continue;
+    const x = (s.x + 0.5) * scale, y = (s.y + 0.5) * scale, r = big ? 6 : 3;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2);
+    ctx.fillStyle = "#ffa040";
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    if (big) mapName(ctx, DATA.branches[s.destBranch!]?.shortName ?? s.label ?? "", x, y);
+  }
+  // Allies, wherever on the level they are.
+  if (g instanceof NetGame) for (const m of g.mates) {
+    if (!m.ally || m.over || m.uid === p.uid || m.level !== l.key) continue;
+    const body = l.monsters.find((o) => o.uid === m.uid), x = (body?.px ?? m.x + 0.5) * scale, y = (body?.py ?? m.y + 0.5) * scale, r = big ? 5 : 2.5;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2);
+    ctx.fillStyle = "#40ff40";
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    if (big) mapName(ctx, m.name, x, y);
+  }
+  // An X where you last died, with a dark edge so that it stands out on anything.
+  if (g.lastDeath?.level === l.key) {
+    const x = (g.lastDeath.x + 0.5) * scale, y = (g.lastDeath.y + 0.5) * scale, r = big ? 8 : 4.5;
+    ctx.lineCap = "round";
+    for (const [w, c] of big ? [[6, "#000"], [3, "#ff4040"]] as const : [[4, "#000"], [2, "#ff4040"]] as const) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+      ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+      ctx.stroke();
+    }
+  }
+  // player arrow
+  const cx = p.px * scale, cy = p.py * scale;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.atan2(g.aimY, g.aimX) + Math.PI / 2);
+  ctx.fillStyle = "#ffff40";
+  ctx.beginPath();
+  const s = Math.max(4, scale * 1.4);
+  ctx.moveTo(0, -s);
+  ctx.lineTo(s * 0.6, s * 0.7);
+  ctx.lineTo(-s * 0.6, s * 0.7);
+  ctx.fill();
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------

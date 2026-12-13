@@ -18,7 +18,7 @@ export interface Mp4FormOpts {
 }
 
 /** What was chosen last time, to begin the next with; while the page lasts. */
-const last = { res: 1, fps: 60 as 30 | 60, q: 1, codec: 0, sound: true, audio: 0 };
+const last = { res: 1, fps: 60 as 30 | 60, q: 1, codec: 0, sound: true, audio: 0, hud: false };
 let hevc: boolean | undefined;
 
 /** "1:05", or "1:05.3" when it is not a whole second. */
@@ -85,6 +85,7 @@ export class Mp4Form {
       <label><span>Frames a second</span><select id="mp4fps">${opt(60, "60", m.fps === 60)}${opt(30, "30", m.fps === 30)}</select></label>
       <label><span>Picture quality</span><select id="mp4q">${QUALITIES.map(([, t], i) => opt(i, t, i === m.q)).join("")}</select></label>
       <label><span>Format</span><select id="mp4codec"${m.sound ? " disabled" : ""}>${CODECS.map(([k, t], i) => k === "hevc" && hevc === false ? "" : opt(i, t, i === (m.sound ? 0 : m.codec))).join("")}</select></label>
+      <label><span>Show the HUD</span><input type="checkbox" id="mp4hud"${m.hud ? " checked" : ""}></label>
       <label><span>Game sound</span><input type="checkbox" id="mp4sound"${m.sound ? " checked" : ""}></label>
       <label><span>Sound quality</span><select id="mp4audio"${m.sound ? "" : " disabled"}>${AUDIO.map(([, t], i) => opt(i, t, i === m.audio)).join("")}</select></label>
       <label><span>From</span><input id="mp4from" value="${esc(m.from)}" placeholder="0:00" autocomplete="off"></label>
@@ -103,6 +104,8 @@ export class Mp4Form {
       const s = el<HTMLSelectElement>(id);
       s.onchange = () => { (m as Record<string, unknown>)[k] = Number(s.value); size(); };
     }
+    const hud = el<HTMLInputElement>("#mp4hud");
+    hud.onchange = () => { m.hud = hud.checked; };
     const snd = el<HTMLInputElement>("#mp4sound");
     snd.onchange = () => { m.sound = snd.checked; m.why = canMp4(m.sound) ? "" : CANT_MP4; this.render(); };
     for (const [id, k] of [["#mp4from", "from"], ["#mp4to", "to"]] as const) {
@@ -120,8 +123,8 @@ export class Mp4Form {
     const why = !canMp4(sound > 0) ? CANT_MP4 : Number.isNaN(from) || Number.isNaN(to) ? "Write the times as minutes:seconds, such as 1:05." : to <= from ? "The end has to be after the beginning."
       : from >= d.secs ? `The recording is only ${timeText(d.secs)} long.` : mp4Job()?.busy ? "A video is being made already. Wait for it, or cancel it, first." : "";
     if (why) { m.why = why; this.render(); return; }
-    Object.assign(last, { res: m.res, fps: m.fps, q: m.q, codec: m.codec, sound: m.sound, audio: m.audio });
-    const j = startMp4({ id: d.id, width, height, fps: m.fps, codec, videoBps: vb, audioBps: sound, from, to: Math.min(to, d.secs) });
+    Object.assign(last, { res: m.res, fps: m.fps, q: m.q, codec: m.codec, sound: m.sound, audio: m.audio, hud: m.hud });
+    const j = startMp4({ id: d.id, width, height, fps: m.fps, codec, videoBps: vb, audioBps: sound, from, to: Math.min(to, d.secs), hud: m.hud });
     this.close();
     if (j) this.o.onStart?.(j);
   }
