@@ -16,6 +16,8 @@ export interface Mp4Settings {
   width: number;
   height: number;
   fps: 30 | 60;
+  /** H.265 only without sound, made by the encoder. */
+  codec: "avc" | "hevc";
   /** Bits a second of the picture. */
   videoBps: number;
   /** Bits a second of the sound; 0: no sound. */
@@ -27,10 +29,24 @@ export interface Mp4Settings {
 
 export const RESOLUTIONS: [number, number, string][] = [[1280, 720, "720p (1280 x 720)"], [1920, 1080, "1080p (1920 x 1080)"], [2560, 1440, "1440p (2560 x 1440)"], [3840, 2160, "4K (3840 x 2160)"]];
 /** Megabits a second of the picture at 1080p and 30 frames a second; more for more pixels and frames. */
-export const QUALITIES: [number, string][] = [[6, "Good"], [12, "High"], [24, "Very high"]];
+export const QUALITIES: [number, string][] = [[3, "Small"], [5, "Good"], [10, "High"], [20, "Very high"]];
+export const CODECS: ["avc" | "hevc", string][] = [["avc", "H.264: plays everywhere"], ["hevc", "H.265: about 40% smaller, for newer players and editors"]];
 export const AUDIO: [number, string][] = [[192_000, "192 kbps"], [128_000, "128 kbps"], [320_000, "320 kbps"]];
 
-export const videoBps = (q: number, width: number, height: number, fps: number) => Math.round(q * 1e6 * (width * height) / (1920 * 1080) * (fps === 60 ? 1.5 : 1));
+export const videoBps = (q: number, width: number, height: number, fps: number, codec: "avc" | "hevc" = "avc") =>
+  Math.round(q * 1e6 * (width * height) / (1920 * 1080) * (fps === 60 ? 1.5 : 1) * (codec === "hevc" ? 0.6 : 1));
+/** About how big the file will be, in bytes. */
+export const mp4Bytes = (videoBps: number, audioBps: number, secs: number) => Math.round((videoBps + audioBps) * secs / 8 + secs * 2000);
+
+/** Main profile, levels 5.1, 5.0, 4.1. */
+const HEVC = ["hvc1.1.6.L153.B0", "hvc1.1.6.L150.B0", "hvc1.1.6.L123.B0"];
+let hevc: Promise<boolean> | undefined;
+/** Whether the encoder here makes H.265 at 1080p; asked once. */
+export function hevcOk(): Promise<boolean> {
+  hevc ??= typeof VideoEncoder === "undefined" ? Promise.resolve(false)
+    : VideoEncoder.isConfigSupported({ codec: HEVC[0], width: 1920, height: 1080, bitrate: 5e6, framerate: 60, hevc: { format: "hevc" } } as VideoEncoderConfig).then((r) => !!r.supported, () => false);
+  return hevc;
+}
 
 /** The kind of MP4 this browser can record, with sound or without; undefined if it can't record MP4 at all. */
 export function mp4Type(sound: boolean): string | undefined {
@@ -112,6 +128,7 @@ export class Mp4Job {
 
       const name = fileName(d, from, to, s.height);
       const codec = s.audioBps > 0 ? undefined : await fastCodec(s);
+      if (s.codec === "hevc" && !codec?.startsWith("hvc1")) throw new Error("this browser can't make H.265 videos; choose H.264");
       if (codec) {
         const blob = await this.fast(codec, r, renderer, from, to);
         if (this.cancelled) { this.set("cancelled", ""); return; }
@@ -172,10 +189,11 @@ export class Mp4Job {
   /** Frame after frame, each 1/fps of a second on from the last, as fast as they can be drawn and encoded. */
   private async fast(codec: string, r: Replayer, renderer: Renderer, from: number, to: number): Promise<Blob> {
     const s = this.s, g = r.g as NetGame, dt = 1 / s.fps, us = 1e6 / s.fps;
-    const mux = new Mp4Mux(s.width, s.height, s.fps);
+    const hevc = codec.startsWith("hvc1");
+    const mux = new Mp4Mux(s.width, s.height, s.fps, hevc ? "hevc" : "avc");
     let failed: unknown;
     const enc = new VideoEncoder({ output: (c, m) => mux.add(c, m), error: (e) => { failed = e; } });
-    enc.configure({ codec, width: s.width, height: s.height, bitrate: s.videoBps, framerate: s.fps, latencyMode: "quality", avc: { format: "avc" } });
+    enc.configure({ codec, width: s.width, height: s.height, bitrate: s.videoBps, framerate: s.fps, latencyMode: "quality", ...(hevc ? { hevc: { format: "hevc" } } : { avc: { format: "avc" } }) } as VideoEncoderConfig);
     this.stopNow = () => { /* seen between frames */ };
     this.set("recording");
     const canvas = renderer.renderer.domElement;
@@ -216,6 +234,15 @@ function rest(): Promise<void> {
 /** An H.264 kind the browser's encoder can make at this size, or undefined if there is none (then it is recorded as it plays). */
 async function fastCodec(s: Mp4Settings): Promise<string | undefined> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return undefined;
+  if (s.codec === "hevc") {
+    for (const codec of HEVC) {
+      try {
+        const ok = await VideoEncoder.isConfigSupported({ codec, width: s.width, height: s.height, bitrate: s.videoBps, framerate: s.fps, hevc: { format: "hevc" } } as VideoEncoderConfig);
+        if (ok.supported) return codec;
+      } catch { /* the next */ }
+    }
+    return undefined;
+  }
   // High, then Main, then Baseline profile; level 5.1 is enough for 4K at 60.
   for (const codec of ["avc1.640033", "avc1.4d0033", "avc1.42e033"]) {
     try {

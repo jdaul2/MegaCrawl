@@ -1,15 +1,15 @@
-// The smallest MP4 file the video of a replay needs: one H.264 picture track, frames of one length, no sound. ui/mp4.ts fills it
+// The smallest MP4 file the video of a replay needs: one H.264 or H.265 picture track, frames of one length, no sound. ui/mp4.ts fills it
 // with what the browser's encoder (WebCodecs) gives out, when a video is made without sound and so as fast as it can be drawn.
 // Laid out as ftyp, moov, mdat, so a player can begin before it has read it all; 64-bit sizes, so it may pass 4 GB.
 
 export class Mp4Mux {
   private samples: Uint8Array[] = [];
   private keys: number[] = [];
-  /** The encoder's avcC: what a player needs to know about the stream. */
+  /** The encoder's avcC or hvcC: what a player needs to know about the stream. */
   private avcC?: Uint8Array;
 
   /** `fps` frames a second, each sample one frame. */
-  constructor(private width: number, private height: number, private fps: number) {}
+  constructor(private width: number, private height: number, private fps: number, private codec: "avc" | "hevc" = "avc") {}
 
   get frames(): number { return this.samples.length; }
 
@@ -25,7 +25,7 @@ export class Mp4Mux {
   /** The finished file. */
   finish(): Blob {
     if (!this.avcC || !this.samples.length) throw new Error("the encoder gave out no picture");
-    const ftyp = box("ftyp", str("isom"), u32(0x200), str("isom"), str("iso2"), str("avc1"), str("mp41"));
+    const ftyp = box("ftyp", str("isom"), u32(0x200), str("isom"), str("iso2"), str(this.codec === "hevc" ? "hvc1" : "avc1"), str("mp41"));
     // moov's size does not depend on where the samples are, so it can be made once to measure, and again to place them.
     const moov = (at: number) => this.moov(at);
     const mdatHead = 16;
@@ -49,7 +49,8 @@ export class Mp4Mux {
     const hdlr = full("hdlr", 0, 0, u32(0), str("vide"), zeros(12), str("VideoHandler\0"));
     const vmhd = full("vmhd", 0, 1, u16(0), zeros(6));
     const dinf = box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1)));
-    const avc1 = box("avc1", zeros(6), u16(1), u16(0), u16(0), zeros(12), u16(w), u16(h), u32(0x480000), u32(0x480000), u32(0), u16(1), zeros(32), u16(0x18), u16(0xffff), box("avcC", this.avcC!));
+    const [entry, config] = this.codec === "hevc" ? ["hvc1", "hvcC"] : ["avc1", "avcC"];
+    const avc1 = box(entry, zeros(6), u16(1), u16(0), u16(0), zeros(12), u16(w), u16(h), u32(0x480000), u32(0x480000), u32(0), u16(1), zeros(32), u16(0x18), u16(0xffff), box(config, this.avcC!));
     const stsd = full("stsd", 0, 0, u32(1), avc1);
     const stts = full("stts", 0, 0, u32(1), u32(n), u32(1));
     const stss = full("stss", 0, 0, u32(this.keys.length), ...this.keys.map(u32));

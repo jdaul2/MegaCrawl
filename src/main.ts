@@ -25,9 +25,11 @@ import { tileX, tileY } from "./game/actor";
 import { act } from "./game/commands";
 import type { Connection } from "./net/client";
 import { NetGame } from "./net/mirror";
-import { type Replayer, Replayer as Replay, getDemo, readDemo, setPendingReplay, takePendingReplay, timeText } from "./net/demo";
+import { type Replayer, Replayer as Replay, getDemo, listDemos, readDemo, setPendingReplay, takePendingReplay, timeText } from "./net/demo";
 import { Demos } from "./ui/demos";
 import { ReplayBar, SPEEDS } from "./ui/replaybar";
+import type { Mp4Job } from "./ui/mp4";
+import { Mp4Form, Mp4Sign } from "./ui/mp4form";
 import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
 import { arrivedNow, busy, busyFrame, isBusy, unbusy } from "./ui/busy";
@@ -269,8 +271,27 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
       overlays.onShown = (m) => { game.menu = m; };
     }
     // A replay's time track, while it is paused (ui/replaybar.ts).
-    const pauseReplay = (on: boolean) => { if (!replay) return; replay.r.paused = on; replayHint = 0; bar?.show(on); };
+    const pauseReplay = (on: boolean) => {
+      if (!replay) return;
+      if (!on && videoSound?.busy) { bar?.say("The video is recording the game's sound, so the replay waits until it is done (or cancelled)."); return; }
+      replay.r.paused = on;
+      replayHint = 0;
+      bar?.show(on);
+    };
     const bar = replay ? new ReplayBar(replay.r, () => pauseReplay(false)) : undefined;
+    // A clip of the replay made into a video (ui/mp4form.ts). One with the game's sound records what is heard, so meanwhile the
+    // replay stands still and is silent.
+    let videoSound: Mp4Job | undefined;
+    if (replay && bar) bar.onClip = (from, to) => {
+      void listDemos().catch(() => []).then((all) => {
+        const demos = all.filter((d) => d.id === replay.id);
+        const shown = Mp4Form.show({ demos, id: replay.id, from, to, onStart: (j) => {
+          new Mp4Sign(j);
+          if (j.s.audioBps > 0) { pauseReplay(true); audio.stop(); videoSound = j; }
+        } });
+        if (!shown) bar.say("This recording isn't kept in the browser any more, so a video can't be made of it here.");
+      });
+    };
     if (replay) {
       const ng = game as NetGame;
       ng.onMenu = (m) => overlays.mirror(m);
@@ -544,7 +565,8 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
       touch?.frame(dt);
       tutor?.frame(dt);
       actionBar.update(dt);
-      audio.update(net || (active && !overlays.open) ? dt : 0);
+      if (videoSound && !videoSound.busy) { videoSound = undefined; audio.again(); }
+      if (!videoSound) audio.update(net || (active && !overlays.open) ? dt : 0);
       if (game.over === "dead" && !watching && !buried) {
         // The first death of each character carves its stone in the graveyard (ui/graves.ts).
         buried = true;

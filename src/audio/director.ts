@@ -427,6 +427,9 @@ export class AudioDirector {
     this.raging = on;
   }
 
+  /** What goes on sounding by itself starts again, after stop(). */
+  again(): void { this.onLevel(); }
+
   /** The game is over for good: what goes on sounding by itself fades away. */
   stop(): void {
     this.ambience.silence();
