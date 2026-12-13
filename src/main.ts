@@ -28,7 +28,7 @@ import { NetGame } from "./net/mirror";
 import { type Replayer, Replayer as Replay, getDemo, listDemos, readDemo, setPendingReplay, takePendingReplay, timeText } from "./net/demo";
 import { Demos } from "./ui/demos";
 import { ReplayBar, SPEEDS } from "./ui/replaybar";
-import type { Mp4Job } from "./ui/mp4";
+import { type Mp4Job, mp4Job } from "./ui/mp4";
 import { Mp4Form, Mp4Sign } from "./ui/mp4form";
 import { F } from "./dungeon/feature";
 import { loadDungeonTiles, loadTiles } from "./ui/tiles";
@@ -277,7 +277,7 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
     // A replay's time track, while it is paused (ui/replaybar.ts).
     const pauseReplay = (on: boolean) => {
       if (!replay) return;
-      if (!on && videoSound?.busy) { bar?.say("The video is recording the game's sound, so the replay waits until it is done (or cancelled)."); return; }
+      if (!on && videoSound?.needsSound) { bar?.say("The video is recording the game's sound, so the replay waits until it is done (or cancelled)."); return; }
       replay.r.paused = on;
       replayHint = 0;
       bar?.show(on);
@@ -583,13 +583,14 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
       }
       net?.frame(dt);
       if (!autoPaused) checkLowHp();
-      renderer.render(gdt, moving);
+      // While a video is made of a replay that stands still, the screen keeps what it shows, and the computer draws only the video.
+      if (!(replay?.r.paused && mp4Job()?.busy)) renderer.render(gdt, moving);
       chat.frame();
       hud.update(dt);
       touch?.frame(dt);
       tutor?.frame(dt);
       actionBar.update(dt);
-      if (videoSound && !videoSound.busy) { videoSound = undefined; audio.again(); }
+      if (videoSound && !videoSound.needsSound) { videoSound = undefined; audio.again(); }
       if (!videoSound) audio.update(net || (active && !overlays.open) ? dt : 0);
       if (game.over === "dead" && !watching && !buried) {
         // The first death of each character carves its stone in the graveyard (ui/graves.ts).

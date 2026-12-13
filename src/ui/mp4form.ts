@@ -3,7 +3,7 @@
 // everything on the page and keeps its keys to itself. Also the little sign showing how far a video made in a replay has got.
 import { type DemoRecord, sizeText, timeText } from "../net/demo";
 import { esc } from "./charpick";
-import { AUDIO, CANT_MP4, CODECS, type Mp4Job, QUALITIES, RESOLUTIONS, canMp4, hevcOk, mp4Bytes, mp4Job, parseTime, startMp4, videoBps } from "./mp4";
+import { AUDIO, CANT_MP4, CODECS, type Mp4Job, QUALITIES, RESOLUTIONS, aacOk, canMp4, hevcOk, mp4Bytes, mp4Job, parseTime, startMp4, videoBps } from "./mp4";
 
 export interface Mp4FormOpts {
   demos: DemoRecord[];
@@ -20,6 +20,8 @@ export interface Mp4FormOpts {
 /** What was chosen last time, to begin the next with; while the page lasts. */
 const last = { res: 1, fps: 60 as 30 | 60, q: 1, codec: 0, sound: true, audio: 0, hud: false };
 let hevc: boolean | undefined;
+/** Whether a video with sound is made frame by frame (so may be H.265), or as it plays. */
+let aac: boolean | undefined;
 
 /** "1:05", or "1:05.3" when it is not a whole second. */
 export function clipText(t: number): string {
@@ -52,6 +54,7 @@ export class Mp4Form {
     this.root.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (e.target === this.root) this.close(); });
     document.body.appendChild(this.root);
     if (hevc === undefined) void hevcOk().then((ok) => { hevc = ok; if (!ok) this.m.codec = 0; if (this.root.isConnected) this.render(); });
+    if (aac === undefined) void aacOk().then((ok) => { aac = ok; if (this.root.isConnected) this.render(); });
     this.render();
   }
 
@@ -66,7 +69,7 @@ export class Mp4Form {
 
   /** The settings asked for, as numbers. */
   private asked() {
-    const m = this.m, [width, height] = RESOLUTIONS[m.res], codec = m.sound ? "avc" as const : CODECS[m.codec][0];
+    const m = this.m, [width, height] = RESOLUTIONS[m.res], codec = m.sound && !aac ? "avc" as const : CODECS[m.codec][0];
     return { width, height, codec, audioBps: m.sound ? AUDIO[m.audio][0] : 0, videoBps: videoBps(QUALITIES[m.q][0], width, height, m.fps, codec), from: parseTime(m.from), to: parseTime(m.to) };
   }
 
@@ -84,14 +87,16 @@ export class Mp4Form {
       <label><span>Size</span><select id="mp4res">${RESOLUTIONS.map(([, , t], i) => opt(i, t, i === m.res)).join("")}</select></label>
       <label><span>Frames a second</span><select id="mp4fps">${opt(60, "60", m.fps === 60)}${opt(30, "30", m.fps === 30)}</select></label>
       <label><span>Picture quality</span><select id="mp4q">${QUALITIES.map(([, t], i) => opt(i, t, i === m.q)).join("")}</select></label>
-      <label><span>Format</span><select id="mp4codec"${m.sound ? " disabled" : ""}>${CODECS.map(([k, t], i) => k === "hevc" && hevc === false ? "" : opt(i, t, i === (m.sound ? 0 : m.codec))).join("")}</select></label>
+      <label><span>Format</span><select id="mp4codec"${m.sound && !aac ? " disabled" : ""}>${CODECS.map(([k, t], i) => k === "hevc" && hevc === false ? "" : opt(i, t, i === (m.sound && !aac ? 0 : m.codec))).join("")}</select></label>
       <label><span>Show the HUD</span><input type="checkbox" id="mp4hud"${m.hud ? " checked" : ""}></label>
       <label><span>Game sound</span><input type="checkbox" id="mp4sound"${m.sound ? " checked" : ""}></label>
       <label><span>Sound quality</span><select id="mp4audio"${m.sound ? "" : " disabled"}>${AUDIO.map(([, t], i) => opt(i, t, i === m.audio)).join("")}</select></label>
       <label><span>From</span><input id="mp4from" value="${esc(m.from)}" placeholder="0:00" autocomplete="off"></label>
       <label><span>To</span><input id="mp4to" value="${esc(m.to)}" placeholder="1:00" autocomplete="off"></label>
       <div class="mp4size">${this.size()}</div>
-      <div class="dim">Times as minutes:seconds. ${m.sound ? "H.265 can only be made without sound. With sound it takes as long to make as the stretch is long: the sound can only be recorded as it plays." : "Without sound it is made as fast as your computer can draw it, usually much faster than it plays."}</div>
+      <div class="dim">Times as minutes:seconds. ${!m.sound ? "Without sound it is made as fast as your computer can draw it, usually much faster than it plays."
+        : aac ? "With sound it is made in two goes: first the stretch plays through once, as long as it lasts, to record the sound (nothing is heard meanwhile); then the picture is drawn as fast as your computer can, never a frame missed."
+        : "With sound it takes as long to make as the stretch is long: the sound can only be recorded as it plays. In this browser H.265 can only be made without sound, and a frame may be missed when the computer is slow."}</div>
       ${m.why ? `<div class="mp4why">${esc(m.why)}</div>` : ""}
       <div class="mp4buttons"><button id="mp4go">Make MP4</button><button id="mp4close">Cancel</button></div></div>`;
     const el = <T extends HTMLElement>(id: string) => R.querySelector<T>(id)!;
@@ -143,8 +148,7 @@ export class Mp4Sign {
   }
 
   private update(): void {
-    const j = this.j, pct = Math.round(j.progress * 100);
-    const what = { preparing: "Getting ready", recording: `${pct}%`, saving: "Saving", done: `Saved as ${j.note}`, failed: `It couldn't be made: ${j.note}`, cancelled: "Cancelled" }[j.state];
+    const j = this.j, pct = Math.round(j.progress * 100), what = j.what;
     if (j.state === "recording" && this.root.querySelector(".mp4bar")) {
       this.root.querySelector<HTMLElement>(".mp4bar > div")!.style.width = `${pct}%`;
       this.root.querySelector(".mp4what")!.textContent = what;

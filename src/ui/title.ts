@@ -403,7 +403,7 @@ It plays at a quarter of the speed up to four times it: the buttons on the track
     if (!j) return "";
     j.onChange = () => this.mp4Changed();
     const pct = Math.round(j.progress * 100);
-    const what = { preparing: "Getting ready", recording: `${pct}%`, saving: "Saving", done: `Saved as ${esc(j.note)}`, failed: `It couldn't be made: ${esc(j.note)}`, cancelled: "Cancelled" }[j.state];
+    const what = esc(j.what);
     return `<div class="box mp4job"><h3>Video: ${esc(j.title || "...")} <span class="dim">${timeText(j.s.from)} to ${timeText(j.s.to)}, ${j.s.height}p</span></h3>
       <div class="start"><div class="mp4bar"><div style="width:${j.state === "done" ? 100 : pct}%"></div></div><span class="mp4what">${what}</span>${j.busy ? `<button id="mp4cancel">Cancel</button>` : `<button id="mp4clear">OK</button>`}</div></div>`;
   }
@@ -415,7 +415,7 @@ It plays at a quarter of the speed up to four times it: the buttons on the track
     if (!j || !box || j.state !== "recording") { this.render(); return; }
     const pct = Math.round(j.progress * 100);
     box.querySelector<HTMLElement>(".mp4bar > div")!.style.width = `${pct}%`;
-    box.querySelector(".mp4what")!.textContent = `${pct}%`;
+    box.querySelector(".mp4what")!.textContent = j.what;
   }
 
   /** The box for a video of this recording (ui/mp4form.ts), from its start to its end. */

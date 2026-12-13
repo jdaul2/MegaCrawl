@@ -1,8 +1,10 @@
 // A replay made into an MP4 video (/mp4, and the Replays screen of the main menu). It is played again from the start time to the
-// end time, as it was, onto a canvas of the size asked for that nobody sees. With sound, what is drawn there and heard is recorded
-// by the browser (MediaRecorder) as it plays, so it takes as long as the stretch it makes: the game's sound is only had live.
-// Without, each frame is drawn a frame's time after the last and given to the browser's encoder (WebCodecs) as soon as it is,
-// and ui/mp4mux.ts makes the file: as fast as the computer can draw. Either way the main menu stays on the screen meanwhile.
+// end time, as it was, onto a canvas of the size asked for that nobody sees. Each frame is drawn a frame's time after the last and
+// given to the browser's encoder (WebCodecs) as soon as it is, and ui/mp4mux.ts makes the file: as fast as the computer can draw,
+// and never a frame missed however long one takes. The game's sound can only be had live, so with sound the stretch is first
+// played through once in real time with nothing drawn, its sound packed as AAC as it is heard, timed by the sound's own clock;
+// then the picture is drawn as without, and the sound put with it. Where the browser can't pack AAC, what is drawn and heard is
+// recorded as it plays (MediaRecorder), a frame lost when one takes too long. Either way the main menu stays on the screen.
 // The panels around the view (health, the log, the map) are the page's own and not on the canvas: asked for, ui/videohud.ts draws
 // them onto each frame as well.
 import { AudioDirector } from "../audio/director";
@@ -10,7 +12,7 @@ import { SOUND } from "../audio/sound";
 import { type DemoRecord, Replayer, getDemo, readDemo, timeText } from "../net/demo";
 import type { NetGame } from "../net/mirror";
 import { Renderer } from "../render/renderer";
-import { Mp4Mux } from "./mp4mux";
+import { Mp4Mux, Mp4Sound } from "./mp4mux";
 import { VideoHud } from "./videohud";
 
 export interface Mp4Settings {
@@ -61,10 +63,50 @@ export function mp4Type(sound: boolean): string | undefined {
   return kinds.find((k) => MediaRecorder.isTypeSupported(k));
 }
 /** Whether this browser can make the video: without sound by the encoder, or else as with sound. */
-export const canMp4 = (sound: boolean) => sound ? !!mp4Type(true) : typeof VideoEncoder !== "undefined" || !!mp4Type(false);
+export const canMp4 = (sound: boolean) => sound ? (typeof AudioEncoder !== "undefined" && typeof VideoEncoder !== "undefined") || !!mp4Type(true) : typeof VideoEncoder !== "undefined" || !!mp4Type(false);
 export const CANT_MP4 = "This browser can't make MP4 videos. Chrome and Edge can, from version 126, as can the desktop version of the game.";
 
 export type Mp4State = "preparing" | "recording" | "saving" | "done" | "failed" | "cancelled";
+
+let aac: Promise<boolean> | undefined;
+/** Whether the browser packs sound as AAC, and so can make a video with sound frame by frame; asked once. */
+export function aacOk(): Promise<boolean> {
+  aac ??= typeof AudioEncoder === "undefined" || typeof VideoEncoder === "undefined" || typeof AudioWorkletNode === "undefined" ? Promise.resolve(false)
+    : AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate: 192_000 }).then((r) => !!r.supported, () => false);
+  return aac;
+}
+
+/** Takes what reaches it, in pieces of a tenth of a second or so, to the page; silence where nothing does. */
+const TAP = `class Tap extends AudioWorkletProcessor {
+  constructor() { super(); this.l = []; this.r = []; this.n = 0; this.port.onmessage = () => { this.send(); this.port.postMessage("flushed"); }; }
+  send() {
+    if (!this.n) return;
+    const L = new Float32Array(this.n), R = new Float32Array(this.n);
+    let o = 0;
+    for (let k = 0; k < this.l.length; k++) { L.set(this.l[k], o); R.set(this.r[k], o); o += this.l[k].length; }
+    this.port.postMessage([L, R], [L.buffer, R.buffer]);
+    this.l = []; this.r = []; this.n = 0;
+  }
+  process(inputs) {
+    const i = inputs[0], l = i && i[0] ? i[0].slice() : new Float32Array(128);
+    this.l.push(l); this.r.push(i && i[1] ? i[1].slice() : l.slice());
+    this.n += l.length;
+    if (this.n >= 4096) this.send();
+    return true;
+  }
+}
+registerProcessor("megacrawl-tap", Tap);`;
+const tapsLoaded = new WeakMap<BaseAudioContext, Promise<void>>();
+async function tapNode(ctx: AudioContext): Promise<AudioWorkletNode> {
+  let p = tapsLoaded.get(ctx);
+  if (!p) {
+    const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
+    p = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    tapsLoaded.set(ctx, p);
+  }
+  await p;
+  return new AudioWorkletNode(ctx, "megacrawl-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers" });
+}
 
 /** One video being made. Only one at a time. */
 export class Mp4Job {
@@ -74,6 +116,10 @@ export class Mp4Job {
   /** What went wrong, or the name of the file made. */
   note = "";
   title = "";
+  /** What it is doing now, when made in two goes: the sound first, then the picture. */
+  stage: "" | "sound" | "picture" = "";
+  /** The game's sound goes to the video now, not out of the speakers: whatever else is playing should wait. */
+  hearing = false;
   onChange?: () => void;
   private cancelled = false;
   private stopNow?: () => void;
@@ -81,6 +127,15 @@ export class Mp4Job {
   constructor(readonly s: Mp4Settings) {}
 
   get busy(): boolean { return this.state === "preparing" || this.state === "recording" || this.state === "saving"; }
+
+  /** Until its sound has all been heard: the game's own sound should wait. */
+  get needsSound(): boolean { return this.busy && this.s.audioBps > 0 && this.stage !== "picture"; }
+
+  /** How it is going, in words. */
+  get what(): string {
+    const pct = `${Math.round(this.progress * 100)}%`;
+    return { preparing: "Getting ready", recording: this.stage === "sound" ? `Sound: ${pct}` : this.stage === "picture" ? `Picture: ${pct}` : pct, saving: "Saving", done: `Saved as ${this.note}`, failed: `It couldn't be made: ${this.note}`, cancelled: "Cancelled" }[this.state];
+  }
 
   cancel(): void {
     if (!this.busy) return;
@@ -92,11 +147,12 @@ export class Mp4Job {
 
   async run(): Promise<void> {
     const s = this.s;
-    let renderer: Renderer | undefined, audio: AudioDirector | undefined, canvas: HTMLCanvasElement | undefined, framed: HTMLCanvasElement | undefined, raf = 0, capturing = false;
+    let renderer: Renderer | undefined, audio: AudioDirector | undefined, canvas: HTMLCanvasElement | undefined, framed: HTMLCanvasElement | undefined, raf = 0;
     const tidy = () => {
       cancelAnimationFrame(raf);
       audio?.stop();
-      if (capturing) SOUND.capture(false);
+      audio = undefined;
+      if (this.hearing) { SOUND.capture(false); this.hearing = false; }
       renderer?.dispose();
       canvas?.remove();
       framed?.remove();
@@ -133,25 +189,40 @@ export class Mp4Job {
           hud.draw(ctx, s.width, s.height, dt);
         };
       }
-      if (s.audioBps > 0) {
+      const sound = s.audioBps > 0;
+      if (sound) {
         await SOUND.init();
         audio = new AudioDirector(g);
         const rr = renderer;
         audio.ambience.surroundings = () => rr.surroundings;
       }
-      r.seek(from);
       // A moment for the floor to be drawn before anything is recorded.
-      for (let i = 0; i < 20 && !this.cancelled; i++) {
-        renderer.render(0, false);
-        await new Promise((res) => requestAnimationFrame(res));
-      }
+      const ready = async () => {
+        r.seek(from);
+        for (let i = 0; i < 20 && !this.cancelled; i++) {
+          renderer!.render(0, false);
+          await new Promise((res) => requestAnimationFrame(res));
+        }
+      };
+      await ready();
       if (this.cancelled) { this.set("cancelled", ""); return; }
 
       const name = fileName(d, from, to, s.height);
-      const codec = s.audioBps > 0 ? undefined : await fastCodec(s);
-      if (s.codec === "hevc" && !codec?.startsWith("hvc1")) throw new Error("this browser can't make H.265 videos; choose H.264");
-      if (codec) {
-        const blob = await this.fast(codec, r, picture, draw, from, to);
+      const codec = await fastCodec(s);
+      const packs = !sound || await aacOk();
+      if (s.codec === "hevc" && !(codec?.startsWith("hvc1") && packs)) throw new Error(sound && codec ? "this browser can't make H.265 videos with sound; choose H.264" : "this browser can't make H.265 videos; choose H.264");
+      if (codec && packs) {
+        let heard: Mp4Sound | undefined;
+        if (sound) {
+          heard = await this.listen(r, renderer, audio!, from, to);
+          audio = undefined;
+          if (this.cancelled) { this.set("cancelled", ""); return; }
+          await ready();
+          if (this.cancelled) { this.set("cancelled", ""); return; }
+          this.stage = "picture";
+          this.progress = 0;
+        }
+        const blob = await this.fast(codec, r, picture, draw, from, to, heard);
         if (this.cancelled) { this.set("cancelled", ""); return; }
         save(blob, name);
         this.progress = 1;
@@ -160,10 +231,11 @@ export class Mp4Job {
       }
       const type = mp4Type(s.audioBps > 0);
       if (!type) throw new Error(CANT_MP4);
-      const stream = picture.captureStream(s.fps);
-      if (s.audioBps > 0) {
+      // Each frame given to the recorder as soon as it is drawn, rather than whatever is there when it looks.
+      const stream = picture.captureStream(0), track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+      if (sound) {
         const heard = SOUND.capture(true);
-        capturing = true;
+        this.hearing = true;
         heard?.getAudioTracks().forEach((t) => stream.addTrack(t));
       }
       const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: s.videoBps, ...(s.audioBps > 0 ? { audioBitsPerSecond: s.audioBps } : {}) });
@@ -184,6 +256,7 @@ export class Mp4Job {
           r.frame(dt);
           g.update(dt);
           draw(dt);
+          track.requestFrame?.();
           audio?.update(dt);
           const p = Math.max(0, Math.min(1, (r.clock - from) / (to - from)));
           if (Math.floor(p * 200) !== Math.floor(this.progress * 200)) { this.progress = p; this.onChange?.(); }
@@ -195,6 +268,9 @@ export class Mp4Job {
       this.set("saving");
       rec.stop();
       await stopped;
+      audio?.stop();
+      audio = undefined;
+      if (this.hearing) { SOUND.capture(false); this.hearing = false; }
       stream.getTracks().forEach((t) => t.stop());
       if (this.cancelled) { this.set("cancelled", ""); return; }
       save(new Blob(chunks, { type: "video/mp4" }), name);
@@ -207,11 +283,92 @@ export class Mp4Job {
     }
   }
 
+  /** The stretch played through in real time with nothing drawn, timed by the sound's own clock so that what is heard is where it
+   *  was; what is heard packed as AAC as it comes. Stops `audio` when done. */
+  private async listen(r: Replayer, renderer: Renderer, audio: AudioDirector, from: number, to: number): Promise<Mp4Sound> {
+    const ctx = SOUND.ctx;
+    if (!ctx) throw new Error("the game's sound couldn't be started");
+    if (ctx.state !== "running") await ctx.resume().catch(() => undefined);
+    const g = r.g as NetGame, rate = ctx.sampleRate, s = this.s;
+    const config: AudioEncoderConfig = { codec: "mp4a.40.2", sampleRate: rate, numberOfChannels: 2, bitrate: s.audioBps };
+    if (!(await AudioEncoder.isConfigSupported(config).catch(() => ({ supported: false }))).supported) throw new Error(`this browser can't pack sound at ${rate} Hz`);
+    const heard = new Mp4Sound(rate, 2, s.audioBps);
+    let failed: unknown, frames = 0, open = true;
+    const enc = new AudioEncoder({ output: (c, m) => heard.add(c, m), error: (e) => { failed = e; } });
+    enc.configure(config);
+    const tap = await tapNode(ctx), hush = ctx.createGain();
+    hush.gain.value = 0;
+    // Joined to the speakers through silence, so that it is kept going.
+    tap.connect(hush).connect(ctx.destination);
+    tap.port.onmessage = (e: MessageEvent) => {
+      if (e.data === "flushed") { flushed?.(); return; }
+      if (!open || !Array.isArray(e.data)) return;
+      const [L, R] = e.data as [Float32Array, Float32Array], n = L.length, data = new Float32Array(n * 2);
+      data.set(L, 0);
+      data.set(R, n);
+      const a = new AudioData({ format: "f32-planar", sampleRate: rate, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(frames * 1e6 / rate), data });
+      frames += n;
+      enc.encode(a);
+      a.close();
+    };
+    let flushed: (() => void) | undefined;
+    this.stage = "sound";
+    this.progress = 0;
+    this.set("recording");
+    SOUND.capture(true, tap);
+    this.hearing = true;
+    let raf = 0;
+    try {
+      await new Promise<void>((res) => {
+        let last = ctx.currentTime, since = 0;
+        this.stopNow = res;
+        const frame = () => {
+          if (this.cancelled || failed) { res(); return; }
+          // The sound's clock, not the screen's: the replay goes on exactly as far as the sound has.
+          const now = ctx.currentTime, dt = Math.max(0, Math.min(0.25, now - last));
+          last = now;
+          r.frame(dt);
+          g.update(dt);
+          audio.update(dt);
+          // Drawn now and then, only so that the floor's sounds know where they are.
+          if ((since += dt) >= 0.5) { renderer.render(since, g.walks); since = 0; }
+          const p = Math.max(0, Math.min(1, (r.clock - from) / (to - from)));
+          if (Math.floor(p * 200) !== Math.floor(this.progress * 200)) { this.progress = p; this.onChange?.(); }
+          if (r.clock >= to || r.done) { res(); return; }
+          raf = requestAnimationFrame(frame);
+        };
+        raf = requestAnimationFrame(frame);
+      });
+      // What the tap still holds.
+      await new Promise<void>((res) => {
+        const t = setTimeout(res, 300);
+        flushed = () => { clearTimeout(t); res(); };
+        tap.port.postMessage("flush");
+      });
+    } finally {
+      cancelAnimationFrame(raf);
+      open = false;
+      audio.stop();
+      SOUND.capture(false);
+      this.hearing = false;
+      tap.port.onmessage = null;
+      tap.disconnect();
+      hush.disconnect();
+    }
+    try {
+      if (!this.cancelled && !failed) await enc.flush();
+    } finally {
+      if (enc.state !== "closed") enc.close();
+    }
+    if (failed) throw failed;
+    return heard;
+  }
+
   /** Frame after frame, each 1/fps of a second on from the last, as fast as they can be drawn and encoded. */
-  private async fast(codec: string, r: Replayer, canvas: HTMLCanvasElement, draw: (dt: number) => void, from: number, to: number): Promise<Blob> {
+  private async fast(codec: string, r: Replayer, canvas: HTMLCanvasElement, draw: (dt: number) => void, from: number, to: number, heard?: Mp4Sound): Promise<Blob> {
     const s = this.s, g = r.g as NetGame, dt = 1 / s.fps, us = 1e6 / s.fps;
     const hevc = codec.startsWith("hvc1");
-    const mux = new Mp4Mux(s.width, s.height, s.fps, hevc ? "hevc" : "avc");
+    const mux = new Mp4Mux(s.width, s.height, s.fps, hevc ? "hevc" : "avc", heard);
     let failed: unknown;
     const enc = new VideoEncoder({ output: (c, m) => mux.add(c, m), error: (e) => { failed = e; } });
     enc.configure({ codec, width: s.width, height: s.height, bitrate: s.videoBps, framerate: s.fps, latencyMode: "quality", ...(hevc ? { hevc: { format: "hevc" } } : { avc: { format: "avc" } }) } as VideoEncoderConfig);

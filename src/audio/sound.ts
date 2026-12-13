@@ -190,28 +190,34 @@ export class SoundSystem {
   }
 
   private tap?: MediaStreamAudioDestinationNode;
-  /** On: what is heard, as a stream to record (ui/mp4.ts), at full volume, without the menu's clicks, and not out of the
-   *  speakers meanwhile. Off: back as it was. */
-  capture(on: boolean): MediaStream | undefined {
+  private into?: AudioNode;
+  /** On: what is heard, to record (ui/mp4.ts), at full volume, without the menu's clicks, and not out of the speakers
+   *  meanwhile: into `into`, or else as a stream. Off: back as it was. */
+  capture(on: boolean, into?: AudioNode): MediaStream | undefined {
     const ctx = this.ctx;
     if (!ctx) return undefined;
+    this.unhook();
     if (on) {
-      // A new one each time: the video made stops the tracks it was given, and a stopped track stays silent for good.
-      if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } }
-      this.tap = ctx.createMediaStreamDestination();
       try { this.out.disconnect(ctx.destination); } catch { /* not joined */ }
-      this.out.connect(this.tap);
+      // A new stream each time: the video made stops the tracks it was given, and a stopped track stays silent for good.
+      if (into) this.out.connect(this.into = into);
+      else this.out.connect(this.tap = ctx.createMediaStreamDestination());
       this.master.gain.cancelScheduledValues(ctx.currentTime);
       this.master.gain.setValueAtTime(1, ctx.currentTime);
       this.buses.ui.gain.setValueAtTime(0, ctx.currentTime);
-      return this.tap.stream;
+      return this.tap?.stream;
     }
-    if (this.tap) { try { this.out.disconnect(this.tap); } catch { /* not joined */ } this.tap = undefined; }
     try { this.out.disconnect(ctx.destination); } catch { /* not joined */ }
     this.out.connect(ctx.destination);
     this.buses.ui.gain.setValueAtTime(0.55, ctx.currentTime);
     this.applyVolume();
     return undefined;
+  }
+
+  /** What is heard no longer goes to what recorded it. */
+  private unhook(): void {
+    for (const n of [this.tap, this.into]) if (n) { try { this.out.disconnect(n); } catch { /* not joined */ } }
+    this.tap = this.into = undefined;
   }
 
   applyVolume(): void {
