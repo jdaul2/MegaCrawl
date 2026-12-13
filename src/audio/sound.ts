@@ -130,7 +130,7 @@ export class SoundSystem {
     lean.type = "highpass";
     lean.frequency.value = 110;
     this.theme.filter.connect(lean).connect(this.theme.gain).connect(this.buses.amb);
-    ctx.listener.positionY.value = 1.6;
+    this.hear(0, 0, 1, 0, true);
     this.noise = this.noiseBuffer(4);
     this.applyVolume();
     try {
@@ -315,13 +315,25 @@ export class SoundSystem {
     this.listener = l;
     const ctx = this.ctx;
     if (!ctx) return;
-    const L = ctx.listener;
-    const t = ctx.currentTime;
-    L.positionX.setTargetAtTime(l.x, t, 0.02);
-    L.positionZ.setTargetAtTime(l.y, t, 0.02);
-    L.forwardX.setTargetAtTime(l.dirX, t, 0.02);
-    L.forwardY.setTargetAtTime(0, t, 0.02);
-    L.forwardZ.setTargetAtTime(l.dirY, t, 0.02);
+    this.hear(l.x, l.y, l.dirX, l.dirY);
+  }
+
+  /** Put the ears at x, y (1.6 m up), facing dirX, dirY. Firefox's listener has no AudioParams, only the old setters. */
+  private hear(x: number, y: number, dirX: number, dirY: number, now = false): void {
+    const L = this.ctx!.listener;
+    if (!L.positionX) {
+      L.setPosition(x, 1.6, y);
+      L.setOrientation(dirX, 0, dirY, 0, 1, 0);
+      return;
+    }
+    const t = this.ctx!.currentTime;
+    const to = (p: AudioParam, v: number) => { if (now) p.value = v; else p.setTargetAtTime(v, t, 0.02); };
+    to(L.positionX, x);
+    to(L.positionY, 1.6);
+    to(L.positionZ, y);
+    to(L.forwardX, dirX);
+    to(L.forwardY, 0);
+    to(L.forwardZ, dirY);
   }
 
   /** Play a random clip for an event. */

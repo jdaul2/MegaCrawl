@@ -317,6 +317,10 @@ body.outside #loottag { display: none !important; }
 #title .foot { margin: 14px 0 8px; color: #999; font-size: 13px; }
 #title .foot a, #title .box a { color: #9fd0ff; cursor: pointer; text-decoration: none; }
 #title .foot a:hover, #title .box a:hover { text-decoration: underline; }
+#title .foot a.discord { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border: 1px solid #5865f2; border-radius: 6px; color: #c9cdfb; font-size: 15px; background: rgba(88, 101, 242, 0.12); }
+#title .foot a.discord svg { width: 24px; height: 24px; color: #5865f2; }
+#title .foot a.discord:hover { text-decoration: none; background: rgba(88, 101, 242, 0.3); color: #fff; }
+#title .foot a.discord:hover svg { color: #fff; }
 #title .foot .dim, #title .changes .dim { color: #777; }
 #title .changes .change { padding: 6px 0; border-bottom: 1px solid #2a2a3a; font-size: 13px; }
 #title .changes .change:last-child { border-bottom: none; }
