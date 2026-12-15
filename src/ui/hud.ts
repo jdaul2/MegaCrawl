@@ -19,7 +19,7 @@ import { act } from "../game/commands";
 import type { Game, MenuShown } from "../game/game";
 import { ID, type Item, itemDescription, itemGlyph, itemName, skillName } from "../game/items";
 import { acquirementOffer } from "../game/acquire";
-import { type ReadResult, equipSlotsFor, isUsable } from "../game/itemuse";
+import { type ReadResult, canEnchantArmour, equipSlotsFor, isUsable } from "../game/itemuse";
 import { monsterDescription } from "../game/monster";
 import { EQUIP_SLOTS, expNeeded } from "../game/player";
 import { type InventoryHost, bindInventory, renderInventory } from "./inventory";
@@ -1063,7 +1063,7 @@ export class Overlays {
       opts = p.inventory.filter((i) => i.cls === "weapon").map((i) => ({ key: letters(i), label: itemName(i), value: i }));
     } else if (kind === "enchant_armour") {
       title = "Enchant which armour?";
-      opts = p.inventory.filter((i) => i.cls === "armour").map((i) => ({ key: letters(i), label: itemName(i), value: i }));
+      opts = p.inventory.filter((i) => canEnchantArmour(p, i)).map((i) => ({ key: letters(i), label: itemName(i), value: i }));
     } else if (kind === "amnesia") {
       title = "Forget which spell?";
       opts = p.spells.map((s, i) => ({ key: String(i + 1), label: DATA.spells[s]?.name ?? s, value: s }));
@@ -1331,8 +1331,9 @@ ${this.game.world.rules?.pvp ? "PvP: from level 2 on players can kill each other
       : `The game goes on while you are here. ${mode === "coop" ? "If you go to the main menu, the room is kept, and you can come back to it. In a fight you stay for another 10 seconds."
         : mode === "pve" ? "If you go to the main menu, your character is kept, and you can come back with it. In a fight you stay for another 10 seconds."
         : "If you go to the main menu, your character is kept, but stays in the dungeon for another 30 seconds and can be killed."}`;
-    return `<h2>Options</h2>${optionsHtml()}<div class="muted">${about}</div>
-      <div class="actions"><button data-act="resume">Back to the game (Esc)</button>${mode && !looks ? `<button data-act="party">Party</button>` : ""}<button data-act="help">Help</button><button data-act="main">Main menu</button></div>`;
+    return `<h2>Options</h2>
+      <div class="actions top"><button data-act="resume">Back to the game (Esc)</button>${mode && !looks ? `<button data-act="party">Party</button>` : ""}<button data-act="help">Help</button><button data-act="main">Main menu</button></div>
+      <div class="muted">${about}</div>${optionsHtml()}`;
   }
 
   private renderWaypoints(): string {

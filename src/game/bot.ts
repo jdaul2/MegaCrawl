@@ -16,7 +16,7 @@ import { AutoExplore, type Leader } from "./explore";
 import type { Game } from "./game";
 import { isFragile } from "./gear";
 import { type Item, itemName } from "./items";
-import { applyReadTarget } from "./itemuse";
+import { applyReadTarget, canEnchantArmour } from "./itemuse";
 import type { Monster } from "./monster";
 import { mutCanDrink, mutCanRead, mutLevel } from "./mutations";
 import { type Player, slotForArmour, weaponChoices } from "./player";
@@ -108,7 +108,7 @@ function improvesFor(p: Player, it: Item): boolean {
   switch (it.sub) {
     case "SCR_ENCHANT_WEAPON": return weapon?.cls === "weapon" && plain(weapon) && weapon.plus < 9;
     case "SCR_BRAND_WEAPON": return weapon?.cls === "weapon" && plain(weapon) && (!weapon.brand || weapon.brand === "SPWPN_NORMAL");
-    case "SCR_ENCHANT_ARMOUR": return plain(body);
+    case "SCR_ENCHANT_ARMOUR": return !!body && plain(body) && canEnchantArmour(p, body);
     default: return IMPROVE.includes(it.sub);
   }
 }

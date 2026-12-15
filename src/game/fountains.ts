@@ -8,6 +8,7 @@ import { addStatus, tileX, tileY } from "./actor";
 import { TURN_SECONDS } from "../constants";
 import type { Game } from "./game";
 import { type Item, artefactFrom, itemName } from "./items";
+import { armourMaxEnchant } from "./itemuse";
 import { deleteMutation, removableMutation } from "./mutations";
 
 /** How long a drink keeps you Hydrated, in seconds, and how much faster you mend meanwhile. */
@@ -78,7 +79,7 @@ export function drinkFountain(g: Game, x: number, y: number): void {
 export function dipInFountain(g: Game, item: Item, x: number, y: number): boolean {
   const p = g.player;
   const weapon = item.cls === "weapon", armour = item.cls === "armour";
-  const enchantable = (weapon && item.plus < 9 || armour && item.plus < 8) && !item.art;
+  const enchantable = (weapon && item.plus < 9 || armour && item.plus < armourMaxEnchant(item.sub)) && !item.art;
   const demonic = weapon && !!item.brand && DEMONIC.includes(item.brand) && !item.art?.unrand;
   if (!enchantable && !demonic) {
     g.msg(`The blessed fountain has nothing to give ${itemName(item, { article: true })}.`, "darkgrey");

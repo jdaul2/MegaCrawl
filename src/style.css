@@ -22,7 +22,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #statuses { position: absolute; top: 10px; left: 320px; display: flex; flex-wrap: wrap; gap: 4px; max-width: 40vw; }
 #statuses span { background: var(--panel); border: 1px solid var(--border); padding: 1px 6px; }
 /* Buffs and debuffs: an icon per status with a clockwise shade sweeping over it as it runs out, and the time left. */
-/* Outside #hud and above #overlay (like the action bar), so they stay visible and hoverable with menus open. */
+/* Outside #hud and under #overlay (like the action bar): menus cover them, but where none does they can still be hovered. */
 #buffs { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 46vw; z-index: 11; font-size: 13px; }
 #buffs:empty { display: none; }
 #bufftip { position: fixed; z-index: 12; max-width: 300px; background: rgba(8, 8, 14, 0.95); border: 1px solid #666; padding: 6px 10px; font-size: 12px; line-height: 1.35; pointer-events: none; box-shadow: 0 2px 8px #000; }
@@ -56,7 +56,12 @@ body.outside #crosshair { visibility: hidden; }
 #quickbar .qb .k { color: var(--accent); margin-right: 4px; }
 
 #paused { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); z-index: 5; pointer-events: none; background: var(--panel); border: 1px solid var(--accent); color: var(--accent); padding: 10px 18px; font-size: 16px; }
-#overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: flex; align-items: center; justify-content: center; z-index: 13; pointer-events: none; }
+/* Menus are over everything in the game. Around them the mouse still reaches the action bar and the buffs, but not the game itself. */
+#overlay > * { pointer-events: auto; }
+body:has(#overlay:not(.hidden)) :is(#view, #minimap) { pointer-events: none !important; }
+/* While something that goes on the action bar is dragged, the bar comes up over the menu to take it. */
+body.bar-drag #actionbar { z-index: 14; }
 .panel { background: rgba(10, 10, 16, 0.96); border: 1px solid #555; padding: 16px 20px; min-width: 560px; max-width: 92vw; max-height: 88vh; overflow: auto; }
 .panel h2 { margin: 0 0 10px; color: var(--accent); font-size: 18px; }
 .panel h3 { margin: 12px 0 4px; color: #9fd0ff; font-size: 14px; }
@@ -69,6 +74,8 @@ body.outside #crosshair { visibility: hidden; }
 .panel .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .panel button, #title button { background: #22223a; color: #eee; border: 1px solid #555; padding: 5px 12px; font: inherit; cursor: pointer; }
 .panel button:hover, #title button:hover { background: #34345a; }
+/* The Esc menu's buttons: at the top, and there however far down you scroll. */
+.panel .actions.top { position: sticky; top: -16px; z-index: 1; margin: 0 0 6px; padding: 8px 0; background: rgb(10, 10, 16); }
 .panel table { border-collapse: collapse; }
 .panel td { padding: 1px 10px 1px 0; }
 .keys td:first-child { color: var(--accent); white-space: nowrap; }
@@ -364,7 +371,7 @@ body.outside #loottag { display: none !important; }
 #tip .tip-foot { color: #8a7a5a; font-size: 11px; margin-top: 5px; }
 body.outside #tip { opacity: 0; }
 /* Over the pack: the equip tip, at the bottom right, above the dimmed game. */
-#tip.over { z-index: 11; top: auto; bottom: 16px; right: 16px; }
+#tip.over { z-index: 14; top: auto; bottom: 16px; right: 16px; }
 #overlay .bag .cell.want { outline: 2px solid #ffd77a; outline-offset: -2px; animation: tip-want 1.6s ease-in-out infinite; }
 @keyframes tip-want { 0%, 100% { box-shadow: 0 0 4px rgba(255, 215, 122, 0.35); } 50% { box-shadow: 0 0 14px rgba(255, 215, 122, 0.9); } }
 @keyframes intro-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
@@ -456,7 +463,7 @@ body.touch #title .col { max-height: calc(70vh / var(--ui-zoom, 1)); }
 
 #touch.menu > :not(.tclose) { display: none; }
 #touch .tclose { position: fixed; top: calc(6px + env(safe-area-inset-top)); right: calc(6px + env(safe-area-inset-right)); z-index: 12; width: 44px; height: 44px; border-radius: 50%; font-size: 20px; background: rgba(40, 10, 10, 0.85); border-color: #a05050; }
-body.touch #touch.menu { z-index: 12; }
+body.touch #touch.menu { z-index: 14; }
 body.touch #tip { pointer-events: auto; }
 body.touch #tip .tip-foot { display: none; }
 

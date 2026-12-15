@@ -101,5 +101,8 @@ check(a.plus === 3 || !!a.art, "armour is enchanted too");
 const top = makeWeapon(3, "WPN_DAGGER"); top.art = undefined; top.plus = 9; top.brand = undefined;
 dip(top);
 check(l.get(wx, wy) === F.BLESSED_FOUNTAIN && top.plus === 9, "a +9 dagger can't be helped, and the blessing stays");
+const boots = makeArmour(3, "ARM_BOOTS"); boots.art = undefined; boots.plus = 2;
+dip(boots);
+check(l.get(wx, wy) === F.BLESSED_FOUNTAIN && boots.plus === 2 && !boots.art, "nor can +2 boots");
 console.log(fails ? `${fails} failed` : "all good");
 process.exit(fails ? 1 : 0);

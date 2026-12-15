@@ -46,6 +46,9 @@ export class ActionBar {
       this.bindSlot(s, i);
     }
     this.el.addEventListener("mousedown", (e) => e.stopPropagation());
+    // Menus cover the bar, except while something that can go on it is dragged.
+    window.addEventListener("dragstart", () => document.body.classList.toggle("bar-drag", this.accept(DRAG.payload)));
+    for (const k of ["drop", "dragend"]) window.addEventListener(k, () => document.body.classList.remove("bar-drag"), true);
   }
 
   attach(game: Game): void {

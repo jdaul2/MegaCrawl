@@ -321,6 +321,24 @@ export function quaff(g: Game, item: Item): void {
   if (!wasKnown) g.identifyMessage(item);
 }
 
+/** Armour that no enchantment takes to. */
+const UNENCHANTABLE = new Set(["ARM_QUICKSILVER_DRAGON_ARMOUR", "ARM_SCARF", "ARM_ORB"]);
+
+/** How far a kind of armour can be enchanted, as in Crawl (armour_max_enchant). */
+export function armourMaxEnchant(sub: string): number {
+  const a = DATA.items.armour[sub];
+  if (!a || UNENCHANTABLE.has(sub)) return 0;
+  if (a.slot === "SLOT_BODY_ARMOUR" || sub === "ARM_BARDING") return a.ac;
+  // 3 / 5 / 8 for bucklers, kite shields and tower shields.
+  if (a.slot === "SLOT_OFFHAND") return Math.trunc((a.ac - 3) / 2) + 3;
+  return 2;
+}
+
+/** Whether a scroll of enchant armour would do anything for this. */
+export function canEnchantArmour(p: Player, i: Item): boolean {
+  return i.cls === "armour" && i.plus < armourMaxEnchant(i.sub) && !(i.art && (i.art.unrand || !mutLevel(p, "MUT_ARTEFACT_ENCHANTING")));
+}
+
 export interface ReadResult {
   /** The scroll, if it is only used up once you've chosen. */
   scroll?: Item;
@@ -359,6 +377,11 @@ export function read(g: Game, item: Item): ReadResult {
   // A known scroll of identify with nothing left to learn stays in the pack (as in Crawl); an unknown one is spent learning what it is.
   if (wasKnown && item.sub === "SCR_IDENTIFY" && !p.inventory.some((i) => i !== item && !ID.isKnown(i))) {
     g.msg("You have nothing to identify.", "darkgrey");
+    return {};
+  }
+  // Nor is a known scroll of enchant armour wasted when nothing you have can take it.
+  if (wasKnown && item.sub === "SCR_ENCHANT_ARMOUR" && !p.inventory.some((i) => canEnchantArmour(p, i))) {
+    g.msg("You have no armour that can be enchanted further.", "darkgrey");
     return {};
   }
   mutOnRead(g);
@@ -473,9 +496,10 @@ export function applyReadTarget(g: Game, kind: Exclude<NonNullable<ReadResult["n
       break;
     }
     case "enchant_armour": {
-      const a = (typeof target !== "string" && target) || p.equip.body || Object.values(p.equip).find((i) => i?.cls === "armour");
+      const a = (typeof target !== "string" && target) || [p.equip.body, ...Object.values(p.equip)].find((i) => i && canEnchantArmour(p, i)) || p.equip.body;
       if (!a || a.cls !== "armour") { g.msg("Your skin glows momentarily.", "lightgrey"); break; }
       if (a.art && (a.art.unrand || !mutLevel(p, "MUT_ARTEFACT_ENCHANTING"))) { g.msg(`${cap(itemName(a))}'s magic resists the enchantment.`, "lightgrey"); break; }
+      if (!canEnchantArmour(p, a)) { g.msg(`${cap(itemName(a))} can't be enchanted further.`, "lightgrey"); break; }
       a.plus++;
       g.vfx("enchant:armour", p.px, p.py, 0xe0e8ff);
       g.msg(`${cap(itemName(a))} glows silver for a moment.`, "white");
