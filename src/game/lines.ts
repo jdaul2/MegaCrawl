@@ -8,6 +8,10 @@ export type Situation =
   | "notice" | "again" | "taunt" | "gloat" | "hurt" | "dying" | "flee" | "beg" | "lastwords" | "avenge" | "shaken" | "search" | "lost" | "triumph" | "missed"
   /** They come upon somebody dead, or something broken. */
   | "body" | "wreck"
+  /** On patrol: somebody by the fire gets the others up, and they come back to one. */
+  | "rise" | "settle"
+  /** After words have come to blows: whoever gives in, whoever doesn't, and somebody who looks on. Or they let it be. */
+  | "yield" | "crow" | "onlook" | "drop"
   /** Trumpets out of nowhere; and from somebody they see. */
   | "noise" | "racket"
   /** The Orb of Zot is taken before their eyes, by an enemy or a friend; the dungeon shakes after it. */
@@ -472,6 +476,35 @@ export const RULES: Rule[] = [
   { on: "weather", who: "rough", is: (c) => c.weather === "storm", say: ["Storm's coming in. Stay off the ledges."] },
   { on: "weather", is: (c) => c.weather === "snow", say: ["Snow, blowing in from outside. Feel how cold it's got.", "Snow. It's quiet when it snows."] },
   { on: "weather", who: "high", is: (c) => c.weather === "snow", say: ["Snow. How it hushes everything."] },
+  // ------------------------------------------------------------------ walking the rounds
+  { on: "mutter", who: "plain", is: (c) => c.rounds, say: ["Once more round, and then I sit down."] },
+  { on: "mutter", who: "rough", is: (c) => c.rounds, say: ["Walk here, walk there. Never a word of thanks."] },
+  { on: "mutter", who: "high", is: (c) => c.rounds, say: ["Nothing stirs. Nothing ever stirs."] },
+  { on: "mutter", who: "brute", is: (c) => c.rounds, say: ["Left foot. Other foot. Left foot."] },
+  { on: "rise", who: "plain", say: ["Come on. Time to walk the rounds.", "That's enough sitting about."] },
+  { on: "rise", who: "rough", say: ["Right. On your feet. Our turn.", "Up, you lot. Boss wants us walking."] },
+  { on: "rise", who: "high", say: ["Rise. The halls want watching."] },
+  { on: "rise", who: "brute", say: ["Up. We walk now."] },
+  { on: "settle", who: "plain", say: ["A fire. At last. Five minutes."] },
+  { on: "settle", who: "rough", say: ["Budge up. My toes are ice."] },
+  { on: "settle", who: "high", say: ["A moment's warmth. No more."] },
+  { on: "settle", who: "brute", say: ["Fire! Warm bottom."] },
+  // ------------------------------------------------------------------ when words come to blows
+  { on: "yield", who: "plain", mood: "sad", say: ["Enough! Enough. You win.", "Stop! I take it back."] },
+  { on: "yield", who: "rough", mood: "scared", say: ["All right! All right. Have it.", "Ow! Not the face!"] },
+  { on: "yield", who: "high", say: ["Very well. You have made your point."] },
+  { on: "yield", who: "brute", mood: "sad", say: ["Ow. Me stop. You win."] },
+  { on: "crow", who: "plain", say: ["Right. Let's not do that again."] },
+  { on: "crow", who: "rough", say: ["That's what I thought."] },
+  { on: "crow", who: "high", say: ["Let that be the end of it."] },
+  { on: "crow", who: "brute", say: ["Me win. Now we friends again."] },
+  { on: "onlook", who: "plain", mood: "angry", say: ["Stop it, both of you!"] },
+  { on: "onlook", who: "rough", mood: "happy", say: ["Ooh, a fight! A fight!"] },
+  { on: "onlook", who: "high", mood: "disgusted", say: ["Children. Please."] },
+  { on: "onlook", who: "brute", mood: "happy", say: ["Fight! Fight! Me watch."] },
+  { on: "drop", who: "plain rough", say: ["Fine. Forget it. It's not worth it."] },
+  { on: "drop", who: "high", say: ["This is beneath us both."] },
+  { on: "drop", who: "brute", say: ["Me forget why me angry."] },
   { on: "weather", is: (c) => c.weather === "fog", say: ["Mist is coming in from outside. Stay close.", "Can't see a thing in this fog."] },
   { on: "weather", say: ["The weather's turned, out there."] },
   { on: "moon", say: ["Don't look at the moon too long. I swear it looks back.", "That moon has a face tonight. I don't like it.", "Is it me, or did the moon just move?", "I've never seen the moon look like that.", "Keep away from the windows. The moon's watching."], mood: "scared" },
@@ -490,7 +523,7 @@ export const RULES: Rule[] = [
 ];
 
 /** What two of them talk about while they think they are alone. They take turns; `is` and `who` are about the first. */
-export interface Topic { who?: string; is?: (a: Ctx, b: Ctx) => boolean; turns: string[][] }
+export interface Topic { who?: string; is?: (a: Ctx, b: Ctx) => boolean; turns: string[][]; /** How each turn is said, if the words alone don't tell. */ moods?: Mood[] }
 
 export const TOPICS: Topic[] = [
   { turns: [["Quiet today.", "Nothing. All day, nothing."], ["Don't say that. Whenever somebody says that...", "Quiet is good. I like quiet."], ["You worry too much, {you}.", "I'd give a tooth for something to happen."], ["One of us has to.", "Careful what you wish for."]] },
@@ -526,9 +559,87 @@ export const TOPICS: Topic[] = [
   { is: (a) => a.place === "BRANCH_ORC", turns: [["Hit gold yet?", "My pick's blunt again."], ["Only bones.", "Then use your hands. The priest wants gold by nightfall."], ["Ours?", "The priest can dig it himself."], ["Too big to be ours.", "Quiet! You want him to hear that?"]] },
   { is: (a) => a.place === "BRANCH_SHOALS", turns: [["Tide's turning.", "There's sand in my food again."], ["Tide's always turning. That's what it does.", "Be glad that there's food."], ["One day it won't come back.", "We should have stayed in the swamp."], ["Then we'll see what lies at the bottom.", "Nobody who stayed in the swamp is alive."]] },
   { is: (a) => a.depth <= 4, turns: [["They always come in through the front door.", "Another one at the entrance this morning."], ["There's only the one door.", "How far did it get?"], ["And none of them ever goes out by it.", "As far as the jellies."], ["What do they want here? What's worth that?", "They never look down, do they?"]] },
+  // Walking the rounds
+  { is: (a) => a.rounds, turns: [["How many times round is that?", "Check that corner."], ["I stopped counting at forty.", "I checked it last time round."], ["Do you ever see anything?", "Things move."], ["Only you. Walking ahead of me.", "Not that corner. That corner's my friend."]] },
+  { who: "rough", is: (a) => a.rounds, turns: [["My feet are killing me.", "Who put us on patrol?"], ["Something's got to.", "I did. You were snoring."], ["When do we get to sit down?", "I'd rather snore."], ["When you find us a fire.", "I know. The whole floor knows."]] },
+  { who: "high", is: (a) => a.rounds, turns: [["The same halls. The same dust."], ["Yet the footprints are new."], ["Yours, perhaps."], ["I do not drag my feet."]] },
+  { who: "brute", is: (a) => a.rounds, turns: [["Where we going?"], ["Round."], ["Then where?"], ["Round again."]] },
   // Mixed company
   { is: (a, b) => a.hp < 0.6 && b.hp > 0.8, turns: [["Ow. Is it bad? Tell me it isn't bad.", "Hold this while I tie it off."], ["It isn't bad.", "Is that meant to be on the outside?"], ["You didn't look!", "Just hold it, {you}."], ["I don't need to. Keep pressing on it.", "You'll live. Look at me. You'll live."]] },
   { is: (a) => a.trait === "craven", turns: [["What was that?", "{You}? Did you hear something?"], ["Your own teeth.", "It's the wind."], ["There! Again!", "There is no wind. We're underground."], ["Quiet. I heard it too.", "Then stand still and don't breathe."]] },
+];
+
+/** Rarely two of them fall out over something. It ends in blows, or one lets it be (talk.ts). */
+export const QUARRELS: Topic[] = [
+  { who: "rough", moods: ["angry", "neutral", "angry", "angry"], turns: [
+    ["That's my bread.", "You were asleep on watch!", "Give it back.", "Your turn to carry the sack."],
+    ["Was your bread.", "I was resting my eyes.", "Give what back?", "I carried it yesterday."],
+    ["Say that again.", "With your mouth open?", "My lucky tooth. I can see it on your string.", "You dropped it yesterday!"],
+    ["Was. Your. Bread.", "Shut yours, then!", "Finders keepers!", "On your foot. And I'd do it again."]] },
+  { who: "plain", moods: ["angry", "neutral", "angry", "angry"], turns: [
+    ["You said left. Left was a dead end.", "You've had your share."],
+    ["I said right. You never listen.", "That was a small share."],
+    ["I've followed you for an hour!", "It was the same as mine."],
+    ["Then lead, if you're so clever!", "Then yours was small too. Give it here!"]] },
+  { who: "high", moods: ["angry", "neutral", "angry", "disgusted"], turns: [
+    ["You moved my books.", "That victory was mine."],
+    ["I put them in order.", "You arrived when it was over."],
+    ["They were in order.", "I struck the final blow."],
+    ["They were in a heap. As is your mind.", "You struck a corpse."]] },
+  { who: "brute", moods: ["angry", "neutral", "angry", "angry"], turns: [
+    ["You eat my sheep.", "You stand in my spot."],
+    ["Sheep was walking. Sheep was free.", "Floor is everybody's."],
+    ["Sheep had name!", "This floor mine!"],
+    ["Sheep had good taste.", "Make me move!"]] },
+];
+
+/** As rarely, they laugh together, */
+export const JOKES: Topic[] = [
+  { who: "rough", moods: ["happy", "neutral", "happy", "laugh"], turns: [
+    ["What do you call an adventurer with no legs?", "I told the new one to go and feed the hydra."],
+    ["What?", "You didn't."],
+    ["Dinner.", "Asked me which end."],
+    ["Ha ha! Dinner! That's good, that is!", "Ha ha ha! Oh, stop. It hurts!"]] },
+  { who: "plain", moods: ["happy", "happy", "happy", "laugh"], turns: [
+    ["Remember when the captain sat on that mimic?", "I knocked on a door today. Something knocked back."],
+    ["He named it before it bit him.", "What did you do?"],
+    ["He wanted to keep the chair!", "I said sorry, wrong door."],
+    ["Ha ha! Oh, he still walks funny.", "Ha ha! And then you ran."]] },
+  { who: "high", moods: ["neutral", "neutral", "happy", "laugh"], turns: [
+    ["My apprentice asked me how to live forever.", "An adventurer asked me the way out."],
+    ["And what did you say?", "Did you tell him?"],
+    ["To start with today, and keep quiet.", "I said, up."],
+    ["Ha! You are getting soft.", "Ha ha! Cruel. And quite correct."]] },
+  { who: "brute", moods: ["happy", "neutral", "happy", "laugh"], turns: [
+    ["Me tell joke. Goblin walk into wall.", "Me hide behind tree. Nobody find me."],
+    ["Then what?", "Where tree?"],
+    ["Then me laugh.", "Me holding tree."],
+    ["Ha ha ha! Good joke! Tell again!", "Ha ha! You so clever!"]] },
+];
+
+const kind = (a: Ctx) => a.trait !== "cruel";
+/** or one thanks or admires the other. The cruel never do, nor do demons and the dead. */
+export const PRAISE: Topic[] = [
+  { who: "rough", is: kind, moods: ["thoughtful", "neutral", "happy", "happy"], turns: [
+    ["You pulled me out of that pit. I haven't forgotten.", "Nobody swings a blade like you do."],
+    ["You'd have done the same.", "You trying to borrow money?"],
+    ["I'd have thought about it first.", "No. I mean it."],
+    ["Ha! That's why I like you.", "Huh. Well. Thanks."]] },
+  { who: "plain", is: kind, moods: ["thoughtful", "neutral", "happy", "happy"], turns: [
+    ["You stayed with me when the others ran. Thank you.", "I watched you fight today. You're good."],
+    ["My legs wouldn't move.", "I had a good teacher."],
+    ["All the same. You stayed.", "Who?"],
+    ["I'd stay again. Don't tell my legs.", "You. Didn't you know?"]] },
+  { who: "elf naga", is: kind, moods: ["thoughtful", "neutral", "neutral", "happy"], turns: [
+    ["Your spellwork last night was flawless.", "I owe you my life. It is an awkward debt."],
+    ["You noticed?", "Consider it paid."],
+    ["I notice everything. I praise very little.", "I would rather not. It suits me to owe you."],
+    ["Then I shall treasure it.", "Then we are friends, I suppose."]] },
+  { who: "brute", is: kind, moods: ["happy", "happy", "thoughtful", "happy"], turns: [
+    ["You strong.", "You give me your meat. Why?"],
+    ["You strong too.", "You look hungry."],
+    ["Me like you.", "Nobody ever give me meat."],
+    ["Me like you too. Not tell others.", "Now somebody do."]] },
 ];
 
 /** What companions talk about while they rest together. With one of few words, both talk that way. */

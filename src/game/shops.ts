@@ -261,6 +261,12 @@ export function itemPrice(it: Item, shop: Shop): number {
   return Math.max(1, r);
 }
 
+/** Whether a shop sells something without saying what it is: in antique shops, gear, and kinds of things you don't know yet. */
+export function soldUnidentified(it: Item, shop: Shop): boolean {
+  if (shopIdentifies(shop.type) || it.art?.unrand) return false;
+  return it.cls === "weapon" || it.cls === "armour" || !ID.isKnown(it);
+}
+
 /** Name as shown in the shop: identifying shops reveal the item type; antique shops hide enchantments and brands. */
 export function shopItemName(it: Item, shop: Shop): string {
   if (shopIdentifies(shop.type)) return itemName(it, { known: true });

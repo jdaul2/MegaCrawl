@@ -102,7 +102,7 @@ const TIPS_LIST: Tip[] = [
   { id: "altar", by: ["god"], after: ["move"], when: (t) => near(t.game, 3, (f) => f === F.ALTAR), title: "An altar", always: true,
     text: () => `Stand on it and press ${k("E")} to learn about its god, and to join if you wish. ${k("^")} shows your own god and their powers.` },
   { id: "explore", by: ["explore"], after: ["attack"], played: 25, title: "Exploring",
-    text: () => `Tap ${k("Shift")} to explore by yourself. It stops for monsters, items and stairs, and any key stops it.` },
+    text: () => `Tap ${k("Shift")} to explore by yourself. It stops for items and stairs and when an enemy notices you, and any key stops it.` },
   { id: "map", by: ["map"], after: ["explore"], played: 60, title: "The map",
     text: () => `${k("Alt")} shows the big map, and puts it away again.` },
   { id: "stairs", by: ["stairs"], after: ["move"], title: "Stairs",
@@ -158,7 +158,7 @@ const TOUCH_TEXT: Record<string, ((t: Tutor) => string) | null> = {
   shop: () => `Face it: a button comes up on the right. Tap it to see what is for sale.`,
   fountain: () => `Stand by it: a button comes up on the right. Tap it to drink.`,
   altar: () => `Stand on it and tap the button that comes up, to learn about its god and to join if you wish. Your own god is under ${b("&#8943;")}.`,
-  explore: () => `${b("Explore")} walks you through the level by yourself. It stops for monsters, items and stairs; tap it again to stop.`,
+  explore: () => `${b("Explore")} walks you through the level by yourself. It stops for items and stairs and when an enemy notices you; tap it again to stop.`,
   map: () => `Tap the small map for the big one, and tap anywhere to put it away.`,
   stairs: () => `Stand on the stairs and tap the button that comes up to go down. Anywhere else, ${b("&#9660;")} walks you to the nearest stairs down that you know of.`,
   rest: (t) => t.net ? `${b("&#8943;")} then ${b("Rest")} sits you down: you recover ten times as fast, but are helpless if something comes.`

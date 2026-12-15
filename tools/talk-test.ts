@@ -7,12 +7,12 @@ import { planDungeon } from "../src/dungeon/population";
 import { addStatus } from "../src/game/actor";
 import { Game, type SfxEvent } from "../src/game/game";
 import { newItem, resetIdentification } from "../src/game/items";
-import { RULES, type Situation, TOPICS } from "../src/game/lines";
+import { JOKES, PRAISE, QUARRELS, RULES, type Situation, TOPICS } from "../src/game/lines";
 import type { Monster } from "../src/game/monster";
 import { read } from "../src/game/itemuse";
 import { Player } from "../src/game/player";
 import { clipKey, clipOf } from "../src/game/voiced";
-import { converse, kindOf, lineFor, ownName, speaks, talkTo, voiceSpec } from "../src/game/talk";
+import { converse, fallIn, kindOf, lineFor, ownName, rivalOf, speaks, talkTo, voiceSpec } from "../src/game/talk";
 
 const dir = new URL("../public/data/", import.meta.url);
 await loadData(undefined, async (n) => JSON.parse(readFileSync(new URL(`${n}.json`, dir), "utf8")));
@@ -41,6 +41,37 @@ function put(g: Game, id: string, x: number, y: number, state: Monster["state"] 
 }
 const run = (g: Game, secs: number, each?: () => void) => { for (let t = 0; t < secs && !g.over; t += 0.05) { each?.(); g.update(0.05); } };
 const bad = (s: string) => !s || /[{}[\]|@_]|undefined|  |^\s|\bnull\b/.test(s) || /Zebulon/.test(s);
+
+// ------------------------------------------------------------------ falling out, and making up
+{
+  let fights = 0, words = 0, dead = 0, low = 1, left = 0, unseen = 0, laughs = 0, kind = 0;
+  const kinds = new Set<string>(), id = (n: string) => DATA.monsterByName.get(n)!.id;
+  for (const who of ["orc", "goblin", "ogre", "gnoll", "naga"]) for (let n = 0; n < 6; n++) {
+    const { g, p, said } = hall(), a = put(g, id(who), 9, 9), b = put(g, id(who), 10 + (n % 3), 9);
+    let blows = 0, squared = false;
+    p.px = 9.5; p.py = 30.5;
+    p.status.set("invisible", 999);
+    g.hooks.sfx = (e) => { if (e.k === "talk") said.push(e); if (e.k === "monAttack") blows++; };
+    if (!fallIn(g, a, b, "quarrel")) continue;
+    kinds.add(who);
+    run(g, 45, () => { squared ||= rivalOf(a) === b.uid && rivalOf(b) === a.uid; low = Math.min(low, a.hp / a.maxHp, b.hp / b.maxHp); });
+    if (blows) { fights++; if (!squared && a.state === "wander" && b.state === "wander") unseen++; } else words++;
+    if (!a.alive() || !b.alive()) dead++;
+    if (rivalOf(a) || rivalOf(b)) left++;
+  }
+  console.log("     fights", fights, "only words", words, "lowest", low.toFixed(2), "left", left, "unseen", unseen, "dead", dead, "among", [...kinds].join());
+  check(fights > 4 && words > 1, "quarrels come to blows, and sometimes don't");
+  check(dead === 0 && low >= 0.5 && left === 0 && unseen === 0, "nobody is badly hurt, and it ends");
+  for (let n = 0; n < 30; n++) {
+    const { g, said } = hall(), who = id(["orc", "goblin", "ogre"][n % 3]), a = put(g, who, 9, 9), b = put(g, who, 10, 9);
+    g.player.status.set("invisible", 999);
+    if (!fallIn(g, a, b, n % 2 ? "joke" : "praise")) continue;
+    run(g, 14);
+    if (n % 2 && said.some((e) => e.mood === "laugh")) laughs++;
+    if (n % 2 === 0 && said.length) kind++;
+  }
+  check(laughs > 3 && kind > 3, `they joke and laugh, and thank each other (${laughs}, ${kind})`);
+}
 
 // ------------------------------------------------------------------ who speaks
 {
@@ -83,7 +114,7 @@ const bad = (s: string) => !s || /[{}[\]|@_]|undefined|  |^\s|\bnull\b/.test(s) 
   check(!wrong.length, `every line is whole ${wrong.slice(0, 5).join(" ~ ")}`);
   check(!mute.length, `nobody is ever at a loss for words ${[...new Set(mute)].slice(0, 12).join(", ")}`);
   check(!unheard.size, `everything has been recorded (${unheard.size} missing) ${[...unheard].slice(0, 6).join(" ~ ")}`);
-  check(TOPICS.every((t) => t.turns.every((x) => x.length === t.turns[0].length)), "each conversation has all its parts");
+  check([...TOPICS, ...QUARRELS, ...JOKES, ...PRAISE].every((t) => t.turns.every((x) => x.length === t.turns[0].length) && (!t.moods || t.moods.length === t.turns.length)), "each conversation has all its parts");
 }
 
 // ------------------------------------------------------------------ among themselves

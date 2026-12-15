@@ -1,10 +1,10 @@
 // Autoexplore ('o'), following DCSS travel.cc rules in real time:
-//  - refuses to start with monsters in view; doesn't rest first
+//  - refuses to start while an enemy in view has noticed you; doesn't rest first
 //  - greedily walks to items autopickup would take, otherwise to the nearest frontier
 //    (an explored, reachable cell next to unexplored ones)
 //  - paths only through known cells, avoiding traps, deep water and lava; opens doors but
 //    not runed doors
-//  - stops when a monster comes into view, when you take damage, and when it first sees
+//  - stops when an enemy notices you (not when you only see one), when you take damage, and when it first sees
 //    stairs, branch entrances, shops, altars, runed doors or items it won't pick up
 //    (Crawl's default explore_stop); "Done exploring." when nothing is left.
 // With other players time can't be sped up: you walk at your own pace, and sit down to rest. There you can also follow
@@ -15,6 +15,7 @@ import { chestAt, chestName } from "./chests";
 import { hasKey } from "./keys";
 import { act } from "./commands";
 import type { Game } from "./game";
+import { busyWith } from "./habits";
 import { itemName } from "./items";
 import { COMBAT_SECS } from "./social";
 
@@ -41,7 +42,7 @@ export class AutoExplore {
   private waypoint: [number, number] | null = null;
   private stuckT = 0;
   private lastPos: [number, number] = [0, 0];
-  /** Called whenever exploring ends; reason is "monster" when a hostile came into view. */
+  /** Called whenever exploring ends; reason is "monster" when an enemy noticed you. */
   onStop?: (reason?: "monster") => void;
   /** Set when travelling to the nearest known stairs ('>' / '<') instead of exploring. */
   goal: TravelGoal | null = null;
@@ -82,7 +83,7 @@ export class AutoExplore {
   start(goal: TravelGoal | null = null): void {
     const g = this.g;
     if (g.over) return;
-    if (g.visibleHostiles().length) { g.msg("There are monsters nearby!", "lightred"); return; }
+    if (g.noticedBy().length) { g.msg("There are monsters nearby!", "lightred"); return; }
     this.goal = goal;
     if (goal) {
       const r = this.plan();
@@ -172,10 +173,10 @@ export class AutoExplore {
     return !g.playerBlockedBy(f);
   }
 
-  /** Plants fill their tile, so the way leads around them; only if there is none, up to them. */
+  /** Plants fill their tile, so the way leads around them, as around whoever sleeps or sits there unaware of you; only if there is none, up to them. */
   private plan(): { step: [number, number] | null; done: boolean } {
     const g = this.g, l = g.level, plants = new Set<number>();
-    for (const m of l.monsters) if (m.alive() && m.rooted() && !friendly(g.player, m)) plants.add(l.idx(m.tx, m.ty));
+    for (const m of l.monsters) if (m.alive() && (m.rooted() || g.seen.has(m.uid) && (m.state === "asleep" || m.state === "wander" && busyWith(m))) && !friendly(g.player, m)) plants.add(l.idx(m.tx, m.ty));
     const r = this.search(plants);
     return r.done && plants.size ? this.search(new Set()) : r;
   }
@@ -232,7 +233,7 @@ export class AutoExplore {
     if (!this.active || g.paused || g.over) return;
     if (this.following) { this.updateFollow(dt); return; }
     if (this.fetching) { this.updateFetch(dt); return; }
-    if (g.visibleHostiles().length) { this.stop(undefined, undefined, "monster"); return; }
+    if (g.noticedBy().length) { this.stop(undefined, undefined, "monster"); return; }
     // Travel ignores new sights (they're still noted so exploring won't stop for them later).
     const news = this.scanNew(!!this.goal);
     if (news && this.leading) g.msg(news, "yellow");

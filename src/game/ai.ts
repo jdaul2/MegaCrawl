@@ -14,9 +14,10 @@ import { innards } from "./innards";
 import { isGun, shotName } from "./items";
 import { drip } from "./marks";
 import type { Monster } from "./monster";
+import { STROLL, patrol } from "./patrols";
 import type { Player } from "./player";
 import { keepsShop } from "./keepers";
-import { talkOn } from "./talk";
+import { rivalOf, talkOn } from "./talk";
 import { fireGeneric, monsterSpellPower } from "./spells";
 import { castSpellEffect as castEffect } from "./spellbook";
 import { monsterSpecial } from "./magic";
@@ -98,6 +99,9 @@ export function facing(g: Game, m: Monster): { x: number; y: number } | undefine
   if (isMerc(m) && m.state !== "hunt" && g.seen.has(m.uid) && Math.hypot(g.player.px - m.px, g.player.py - m.py) < 5.5) return { x: g.player.px, y: g.player.py };
   const busy = m.state === "wander" && busyWith(m);
   if (busy) return { x: busy.x + 0.5, y: busy.y + 0.5 };
+  // Squaring up to one of their own.
+  const rival = m.state === "wander" && rivalOf(m);
+  if (rival) { const o = g.level.monsters.find((x) => x.uid === rival); if (o) return { x: o.px, y: o.py }; }
   if (hasStatus(m, "paralysed") || hasStatus(m, "petrified") || (m.state !== "hunt" && m.attackAnim <= 0)) return undefined;
   if (m.foeUid !== undefined) {
     const t: Actor | undefined = m.foeUid === g.player.uid ? g.player : g.level.monsters.find((o) => o.uid === m.foeUid);
@@ -499,10 +503,25 @@ function randomStep(g: Game, m: Monster): number {
   return doStep(g, m, m.tx + dx, m.ty + dy);
 }
 
+/** At a walk, not a run: the step takes longer. */
+function stroll(m: Monster, cost: number): number {
+  if (cost > 0 && m.moveT === 0) m.moveDur *= STROLL;
+  return cost * STROLL;
+}
+
 function wander(g: Game, m: Monster): number {
   if (m.stationary()) return 0;
+  // Words have been said: they walk up to each other.
+  const foe = rivalOf(m), rival = foe ? g.level.monsters.find((o) => o.uid === foe) : undefined;
+  if (rival && Math.hypot(rival.px - m.px, rival.py - m.py) > 1.6) return stepToward(g, m, rival.tx, rival.ty, false) || m.cost("move");
   // Whoever talks stands still for it.
   if (g.time < (m.marks.get("chat_until") ?? 0)) return m.cost("move");
+  const round = patrol(g, m, {
+    can: (x, y) => canEnter(g, m, x, y),
+    go: (x, y) => stroll(m, doStep(g, m, x, y)),
+    toward: (x, y) => stroll(m, stepToward(g, m, x, y, false)),
+  });
+  if (round !== undefined) return round;
   if (m.def.flags.includes("no_wander") || busyWith(m) || oneChanceIn(4)) return m.cost("move");
   findsSomething(g, m);
   if (m.wanderX < 0 || (m.wanderX === m.tx && m.wanderY === m.ty) || oneChanceIn(40)) {

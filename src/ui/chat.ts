@@ -213,7 +213,7 @@ export class Chat {
   /** A creature says something. */
   creature(e: Extract<SfxEvent, { k: "talk" }>): void {
     if (!e.m || OPTIONS.npcVoice === "off") return;
-    this.renderer.monsterViews.get(e.m.uid)?.speak(e.secs, e.to ?? undefined);
+    this.renderer.monsterViews.get(e.m.uid)?.speak(e.secs, e.to ?? undefined, e.mood === "laugh");
     this.above(e.m.uid, e.text, false);
     const b = this.bubbles.get(e.m.uid)!;
     b.el.classList.add(e.m.team === "player" ? "ally" : "creature");

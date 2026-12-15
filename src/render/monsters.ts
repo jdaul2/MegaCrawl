@@ -507,6 +507,8 @@ export class MonsterView {
   private sit = 0;
   /** How high its hips are: how far down it goes to sit or kneel. */
   private hips?: number;
+  /** How far down it is now for that. */
+  private sunk = 0;
   private readonly bed: Bed;
   /** Whether there is room at a place (world x, z) to lie there. */
   free = (_x: number, _z: number): boolean => true;
@@ -514,7 +516,7 @@ export class MonsterView {
   readonly shadow?: Shadow;
   private fallen = 0;
   /** Says something, to somebody: seconds it takes, and how long ago it began. */
-  private talk?: { to?: { px: number; py: number }; secs: number; t: number };
+  private talk?: { to?: { px: number; py: number }; secs: number; t: number; laughs?: boolean };
 
   constructor(public m: Monster) {
     this.weapon = m.inv.weapon;
@@ -591,7 +593,7 @@ export class MonsterView {
     if (s > 0 && !this.lies && !this.m.rooted()) this.reel = { x, z, s: this.m.stationary() ? s * 0.4 : s, t: REEL };
   }
 
-  speak(secs: number, to?: { px: number; py: number }): void { this.talk = { secs, to, t: 0 }; }
+  speak(secs: number, to?: { px: number; py: number }, laughs = false): void { this.talk = { secs, to, t: 0, laughs }; }
 
   /** A blow is caught with the shield. */
   block(): void { this.fighter?.block(); }
@@ -749,7 +751,7 @@ export class MonsterView {
       if (two) P.legs.forEach((l) => { l.rotation.x += (1.45 - l.rotation.x) * this.sit; });
       // Whoever has no legs for that crouches.
       else P.body.scale.y = 1 - this.sit * 0.25;
-      if (this.dying === 0) P.root.position.y = this.lift - (two ? this.sit * 0.68 * this.size0 : 0);
+      this.sunk = two ? this.sit * 0.68 * this.size0 : 0;
       if (!this.own) {
         this.label ??= this.nameTag(m);
         this.label.visible = this.dying === 0;
@@ -765,10 +767,16 @@ export class MonsterView {
       const k = Math.min(1, said.t * 4, (said.secs - said.t) * 4) * (m.attackAnim > 0 ? 0.2 : 1), a = P.arms[0], beat = said.t * 5.5 + m.uid;
       P.body.rotation.x -= k * (0.03 + 0.045 * Math.sin(beat * 1.6));
       P.body.rotation.y += k * 0.08 * Math.sin(beat * 0.55);
+      // Laughing shakes them, with the head thrown back.
+      if (said.laughs) P.body.rotation.x += k * (0.16 + 0.05 * Math.sin(said.t * 24));
       if (a) { a.rotation.x += k * (0.65 + 0.3 * Math.sin(beat)); a.rotation.z -= k * 0.15 * Math.sin(beat * 0.7); }
     }
 
-    if (this.dying === 0) this.bed.update(dt, time, asleep, this.free);
+    if (this.dying === 0) {
+      this.bed.update(dt, time, asleep, this.free);
+      // Lying down sets how high it is too, so sitting comes after that.
+      P.root.position.y = this.lift * (1 - this.bed.ease) - this.sunk;
+    }
     const top = this.heights.top;
 
     // Hit flash / status tint
@@ -847,11 +855,13 @@ export class MonsterView {
   private rest(busy: Habit | undefined, dt: number): void {
     const P = this.parts, legs = P.legs, down = busy === "pray" || (busy === "fire" && this.m.uid % 3 !== 0);
     if (legs.length !== 2 || P.floats) return;
+    // Its hips are measured while it stands, not as it gets up from sleep.
+    if (this.hips === undefined && this.bed.k > 0) return;
     if (this.hips === undefined) { legs[0].updateWorldMatrix(true, false); this.hips = Math.max(0, new THREE.Vector3().setFromMatrixPosition(legs[0].matrixWorld).y - new THREE.Vector3().setFromMatrixPosition(this.root.matrixWorld).y - this.lift); }
     if (down) this.kneels = busy === "pray";
     this.sit += ((down ? 1 : 0) - this.sit) * Math.min(1, dt * 5);
-    for (const l of legs) l.rotation.x += ((this.kneels ? -1.4 : 1.4) - l.rotation.x) * this.sit;
-    P.root.position.y = this.lift - this.sit * Math.max(0, this.hips - 0.13 * this.size0);
+    for (const l of legs) l.rotation.x += ((this.kneels ? -1.4 : 1.5) - l.rotation.x) * this.sit;
+    this.sunk = this.sit * Math.max(0, this.hips - 0.2 * this.size0);
   }
   private kneels = false;
 

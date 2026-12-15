@@ -6,6 +6,8 @@ Records what creatures say, with two voice models that take turns on the graphic
   CHATTER_PYTHON record.py match WORK                 given the one voice of their actor by Chatterbox (tools/voices/refs)
   QWEN_PYTHON record.py pack WORK public              the creature's throat, then one file for each actor: public/voices, public/data/voices.json
 
+With other programs on the card, SHARE=0.56 BATCH=3 keeps act within what they leave.
+
 No real person's voice is in any of it: the voices in refs were made up by the same model from a description.
 """
 import concurrent.futures, json, os, re, subprocess, sys, time, zlib
@@ -35,6 +37,10 @@ ON = {
     "allySeeRead": "To a companion who just read a magic scroll: curious and a little wary.", "allySeeDrink": "To a companion who just drank a potion: concerned, quiet.",
     "rumor": "Passing on a rumour to a fellow traveller, in a low, confiding voice, as if telling a story by a fire. Intrigued, a little uneasy.",
     "body": "Coming upon a fresh body in a dark corridor: shocked, hushed, looking around for whoever did it.", "wreck": "Finding something smashed that was whole a while ago: puzzled, suspicious, muttering.",
+    "rise": "Getting up from a campfire with a groan and calling the others to their feet: brisk, weary, half joking.", "settle": "Coming to a campfire after a long cold walk and sitting down: a sigh of relief.",
+    "quarrel": "Quarrelling with a comrade over something petty: heated, getting louder, squaring up to them.", "yield": "Giving in after a short scuffle with a comrade: winded, hurt pride, hands up.",
+    "crow": "Having just won a short scuffle with a comrade: out of breath, smug, then letting it go.", "onlook": "Watching two comrades come to blows: calling out to them.", "drop": "Breaking off a quarrel: a huff of breath, letting it be.",
+    "joke": "Sharing a joke with a comrade on watch: playful, good timing, barely holding back laughter.", "praise": "Telling a comrade something kind that is hard to say: gruff, sincere, a little shy.",
     "weather": "Noticing weather blowing in from outside, deep in a dungeon: wondering, quiet, a little homesick.",
     "moon": "Glancing out at a moon that has a face and seems to stare back: hushed, uneasy, creeped out, half to themselves.",
     "vista": "Stepping out onto a high balcony after days underground, breathing fresh air and taking in a vast view: awed, relieved, quietly glad.",
@@ -88,12 +94,12 @@ def fits(x, text):
 def act(work):
     import librosa, soundfile as sf, torch
     from qwen_tts import Qwen3TTSModel
-    torch.cuda.set_per_process_memory_fraction(0.8)      # beyond the card's own memory everything becomes very slow
+    torch.cuda.set_per_process_memory_fraction(float(os.environ.get("SHARE", 0.8)))      # beyond the card's own memory everything becomes very slow
     m = Qwen3TTSModel.from_pretrained(os.path.join(work, "model"), device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa")
     todo = [t for t in script(work) if not os.path.exists(path(work, "acted", t))]
     # Alike in length, so that nobody waits for the longest; the common lines before those of single characters.
     todo.sort(key=lambda t: (bool(t["who"]), len(t["text"]) // 12, t["actor"]))
-    print(len(todo), "to act", flush=True); began = time.time(); done = odd = 0; size = 12; queue = [(t, 0) for t in todo]; kept = {}
+    print(len(todo), "to act", flush=True); began = time.time(); done = odd = 0; size = int(os.environ.get("BATCH", 12)); queue = [(t, 0) for t in todo]; kept = {}
     while queue:
         now, queue = queue[:size], queue[size:]
         how = [" ".join(x for x in (WHO[t["actor"]], ON.get(t["on"], REST), MOOD[t["mood"]]) if x) for t, _ in now]
@@ -110,7 +116,7 @@ def act(work):
                 odd += 1; print("odd:", t["actor"], t["key"], round(len(y) / SR, 1), t["text"], flush=True)
                 if not np.isfinite(y).all() or np.abs(y).max() <= 0.02: continue
             sf.write(path(work, "acted", t), y, SR); done += 1
-        if torch.cuda.memory_reserved() > 5.2e9: torch.cuda.empty_cache()
+        if torch.cuda.memory_reserved() > min(5.2e9, float(os.environ.get("SHARE", 0.8)) * 7.2e9): torch.cuda.empty_cache()
         print(f"{done}/{len(todo)}  {(time.time() - began) / max(1, done):.2f} s each, {odd} odd", flush=True)
     print("acted", done, flush=True)
 

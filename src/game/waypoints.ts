@@ -100,7 +100,7 @@ export function touchWaypoint(g: Game, x: number, y: number): void {
   if (!p.marks.has(mark)) {
     p.marks.set(mark, 1);
     g.effectBurst(x + 0.5, y + 0.5, 0x60d0ff, 1.2, "teleport");
-    g.sfx({ k: "use", what: "zap" });
+    g.sfx({ k: "waypoint", x: x + 0.5, y: y + 0.5, wakes: true });
     g.msg(`The waypoint hums and lights up under your hand. You can return to ${g.placeName()} from any other waypoint you have woken.`, "lightcyan");
   }
   if (g.hooks.openWaypoints) g.hooks.openWaypoints();
@@ -127,6 +127,7 @@ export function startWaypoint(g: Game, key: string): void {
   const no = waypointBlocked(g);
   if (no) { g.msg(no, "lightred"); return; }
   g.waypointCast = { key, t: WAYPOINT_SECS, dur: WAYPOINT_SECS, from: still(g) };
+  g.sfx({ k: "waypoint", x: g.player.px, y: g.player.py, wakes: false });
   g.msg(`The waypoint begins to carry you to ${waypointName(key)}. Keep still.`, "lightcyan");
 }
 

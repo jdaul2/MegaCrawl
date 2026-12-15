@@ -166,10 +166,11 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
     explore.onStop = (reason) => {
       net?.stopped();
       if (reason !== "monster") return;
-      const m = game.visibleHostiles()[0];
+      const m = game.noticedBy()[0];
       const who = m ? m.name(false) : "A monster";
-      if (net) { game.msg(`${who[0].toUpperCase()}${who.slice(1)} comes into view.`, "yellow"); return; }
-      autoPause(`${who[0].toUpperCase()}${who.slice(1)} comes into view.`);
+      const text = `${who[0].toUpperCase()}${who.slice(1)} has noticed you.`;
+      if (net) { game.msg(text, "yellow"); return; }
+      autoPause(text);
     };
     // Dropping into the low-HP state (same 25% threshold as the warning banner) pauses once; re-arms after healing.
     let wasLow = false;

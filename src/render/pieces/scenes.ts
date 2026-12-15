@@ -69,6 +69,49 @@ function scrawl(c: CanvasRenderingContext2D, x0: number, y0: number, x1: number,
     c.stroke();
   }
 }
+/** What people write with a lump of chalk, where they have a font for it. */
+const HAND = '"Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive';
+/**
+ * Lines scrawled by hand into a box, each broken where it must be, as large as they fit: every letter a little crooked, the
+ * lines running uphill, and the chalk skipping over the grain of the wood.
+ */
+function chalked(c: CanvasRenderingContext2D, lines: string[], x: number, y: number, w: number, h: number, seed: number): void {
+  let size = h / 2, rows: string[] = [];
+  c.textAlign = "left";
+  c.textBaseline = "middle";
+  for (; size > 10; size *= 0.94) {
+    c.font = `700 ${size}px ${HAND}`;
+    rows = [];
+    for (const l of lines) {
+      let row = "";
+      for (const word of l.split(" ")) {
+        if (row && c.measureText(`${row} ${word}`).width > w * 0.94) { rows.push(row); row = word; } else row = row ? `${row} ${word}` : word;
+      }
+      if (row) rows.push(row);
+    }
+    if (rows.length * size * 1.25 <= h && rows.every((r) => c.measureText(r).width <= w * 0.94)) break;
+  }
+  const step = Math.min(size * 1.5, h / rows.length);
+  rows.forEach((r, i) => {
+    const wide = c.measureText(r).width, left = x + (w - wide) * (0.3 + 0.4 * hash(seed + i)), mid = y + (h - step * rows.length) / 2 + step * (i + 0.5), tilt = -0.02 + (hash(seed + i * 3) - 0.5) * 0.03;
+    [...r].forEach((ch, n) => {
+      const at = c.measureText(r.slice(0, n)).width, j = (k: number) => hash(seed + i * 31 + n * 7 + k) - 0.5;
+      c.save();
+      c.translate(left + at, mid + (at - wide / 2) * tilt + j(1) * size * 0.1);
+      c.rotate(j(2) * 0.14);
+      c.globalAlpha = 0.82 + j(3) * 0.3;
+      c.fillStyle = "#ece4d0";
+      c.fillText(ch, 0, 0);
+      c.restore();
+    });
+  });
+  // Where the chalk has skipped.
+  c.save();
+  c.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 260; i++) { c.globalAlpha = 0.35 + 0.4 * hash(seed + i * 2.3); c.fillRect(x + hash(seed + i) * w, y + hash(seed + i * 1.7) * h, 2 + hash(i) * 9, 1.2); }
+  c.restore();
+}
+
 /** An outline of a torn sheet: the rectangle's edges, ragged. */
 function torn(c: CanvasRenderingContext2D, W: number, H: number, m: number, seed: number): void {
   const pts: [number, number][] = [], n = 7, j = (k: number) => (hash(seed + k) - 0.5) * m * 1.6;
@@ -308,7 +351,7 @@ export const MODELS: Partial<Record<Piece["kind"], Build>> = {
     g.add(fire);
     // The pot: little feet, the belly, a lip, two lugs and the bail it hangs by.
     const iron = mat(0x34343a, { metal: true });
-    g.add(mesh(lathe("cauldron", [[0, 0.3], [0.2, 0.31], [0.38, 0.4], [0.5, 0.55], [0.52, 0.66], [0.47, 0.78], [0.44, 0.82], [0.5, 0.85], [0.5, 0.88], [0.42, 0.88], [0.4, 0.82], [0.4, 0.72]], 12), iron));
+    g.add(mesh(lathe("cauldron", [[0, 0.3], [0.2, 0.31], [0.38, 0.4], [0.5, 0.55], [0.52, 0.66], [0.47, 0.78], [0.44, 0.82], [0.5, 0.85], [0.5, 0.88], [0.42, 0.88], [0.4, 0.82], [0.44, 0.74], [0.47, 0.65], [0.45, 0.55], [0.34, 0.43], [0.18, 0.36], [0, 0.35]], 12), iron));
     for (let i = 0; i < 3; i++) g.add(mesh(cyl(0.04, 0.02, 0.1, 5), iron, Math.sin(i * 2.1) * 0.22, 0.27, Math.cos(i * 2.1) * 0.22));
     for (const s of [-1, 1]) g.add(mesh(torus(0.05, 0.015), iron, s * 0.53, 0.84, 0));
     g.add(mesh(torus(0.53, 0.016, Math.PI), iron, 0, 0.84, 0));
@@ -323,8 +366,9 @@ export const MODELS: Partial<Record<Piece["kind"], Build>> = {
     // The stew: its surface, bubbles that swell and burst, a bone and a ladle handle out over the rim, and steam.
     const soup = mesh(cyl(0.42, 0.42, 0.02, 12), mat(0x7aa04a, { emissive: 0x203010 }), 0, 0.77, 0);
     g.add(soup);
-    longBone(g, V(0.12, 0.72, 0.1), V(0.28, 1.0, 0.2), 0.025, mat(OLD_BONE));
-    g.add(along(mesh(cyl(0.015, 0.015, 0.55, 5), iron), V(-0.15, 0.7, -0.08), V(-0.5, 1.12, -0.24)), mesh(torus(0.025, 0.008), iron, -0.52, 1.15, -0.25, 0, 0.5, 0));
+    // Both lean on the rim from the bottom of the pot, so that they stay when it is empty.
+    longBone(g, V(0.04, 0.46, 0.02), V(0.36, 1.02, 0.24), 0.025, mat(OLD_BONE));
+    g.add(along(mesh(cyl(0.015, 0.015, 0.74, 5), iron), V(-0.1, 0.46, -0.05), V(-0.5, 1.12, -0.24)), mesh(torus(0.025, 0.008), iron, -0.52, 1.15, -0.25, 0, 0.5, 0));
     const bubbles: THREE.Mesh[] = [], bubbleM = mat(0x9ac05a, { emissive: 0x304818 });
     for (let i = 0; i < 6; i++) {
       const b = mesh(ball(0.045, 6), bubbleM, Math.sin(i * 2.6) * (0.08 + i * 0.045), 0.78, Math.cos(i * 2.6) * (0.08 + i * 0.045));
@@ -335,7 +379,7 @@ export const MODELS: Partial<Record<Piece["kind"], Build>> = {
     steam.position.y = 1.1;
     g.add(steam);
     // Drunk dry: a crust burnt on at the bottom, and nothing else.
-    const crust = mesh(cyl(0.34, 0.34, 0.02, 12), mat(0x3a3a1c), 0, 0.5, 0);
+    const crust = mesh(cyl(0.36, 0.3, 0.02, 12), mat(0x3a3a1c), 0, 0.445, 0);
     crust.visible = false;
     g.add(crust);
     return (t) => {
@@ -523,7 +567,7 @@ export const MODELS: Partial<Record<Piece["kind"], Build>> = {
     for (const x of [-0.45, 0.45]) chain(s, V(x, -0.02, 0), V(x, -0.2, 0), 0.025, iron);
     const crest = [[-0.66, -0.3], [0.66, -0.3], [0.66, 0.2], [0.34, 0.2], [0.24, 0.26], [0.12, 0.3], [0, 0.31], [-0.12, 0.3], [-0.24, 0.26], [-0.34, 0.2], [-0.66, 0.2]];
     const board = mesh(slab("signboard", crest, 0.05, 0.012), mat(0x4a3020), 0, -0.5, -0.03);
-    const p = drawing(ctx, 1.2, 0.46, 256, (c, W, H) => { c.fillStyle = "#6b4a2e"; c.fillRect(0, 0, W, H); c.strokeStyle = "#3a2a1a"; c.lineWidth = 8; c.strokeRect(4, 4, W - 8, H - 8); c.fillStyle = "#f6c050"; c.font = "bold 30px serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(pc.s.name), W / 2, H / 2); });
+    const p = drawing(ctx, 1.2, 0.46, 256, (c, W, H) => { c.fillStyle = "#6b4a2e"; c.fillRect(0, 0, W, H); c.strokeStyle = "#3a2a1a"; c.lineWidth = 8; c.strokeRect(4, 4, W - 8, H - 8); c.fillStyle = "#f6c050"; c.textAlign = "center"; c.textBaseline = "middle"; for (let s = 30; s > 12; s--) { c.font = `bold ${s}px serif`; if (c.measureText(String(pc.s.name)).width < W - 34) break; } c.fillText(String(pc.s.name), W / 2, H / 2); });
     p.position.set(0, -0.54, 0.01);
     s.add(board, p);
     for (const x of [-0.45, 0.45]) s.add(mesh(torus(0.03, 0.008), iron, x, -0.21, -0.03));
@@ -541,10 +585,8 @@ export const MODELS: Partial<Record<Piece["kind"], Build>> = {
     for (const s of [-1, 1]) g.add(mesh(box(1.46, 0.08, 0.06), frame, 0, 1.7 + s * 0.5, 0.05), mesh(box(0.08, 1.08, 0.06), frame, s * 0.69, 1.7, 0.05));
     for (const s of [-1, 1]) g.add(mesh(box(0.84, 0.04, 0.2), frame, s * 0.38, 2.3, 0.1, 0, 0, s * -0.22));
     for (const [x, y] of [[-0.69, 2.2], [0.69, 2.2], [-0.69, 1.2], [0.69, 1.2]]) g.add(mesh(cyl(0.015, 0.015, 0.01, 5), mat(IRON, { metal: true }), x, y, 0.085, Math.PI / 2, 0, 0));
-    const b = drawing(ctx, 1.3, 0.9, 256, (c, W) => {
-      c.fillStyle = "#e6dcc4"; c.font = "bold 26px sans-serif"; c.textAlign = "center";
-      const words = (pc.text ?? "").replace(/.*“|”.*/g, "").split(/(?<=\.) /);
-      words.forEach((w, i) => c.fillText(w.slice(0, 22), W / 2, 50 + i * 40));
+    const b = drawing(ctx, 1.3, 0.9, 512, (c, W) => {
+      chalked(c, (pc.text ?? "").replace(/.*“|”.*/g, "").split(/(?<=\.) /), W * 0.07, W * 0.13, W * 0.86, W * 0.4, pc.x * 7 + pc.y * 13);
     });
     b.position.set(0, 1.7, 0.052);
     g.add(b);

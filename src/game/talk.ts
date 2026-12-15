@@ -12,9 +12,10 @@ import { incantation, powersOf } from "./incant";
 import { wordsHeard } from "./setpieces";
 import { mysteryWords } from "./mysteries";
 import { giveOrders } from "./orders";
+import { busyWith } from "./habits";
 import { isKeeper, shopOf } from "./keepers";
 import { itemPrice, shopItemName } from "./shops";
-import { EPITHETS, MATE_TOPICS, RULES, type Register, type Rule, SYLLABLES, type Situation, TOPICS, type Topic } from "./lines";
+import { EPITHETS, JOKES, MATE_TOPICS, PRAISE, QUARRELS, RULES, type Register, type Rule, SYLLABLES, type Situation, TOPICS, type Topic } from "./lines";
 import type { Monster } from "./monster";
 import type { Player } from "./player";
 import { rand, random2, randomRange } from "../rng";
@@ -48,6 +49,8 @@ export interface Ctx {
   /** They ran from the player before; they have just been woken. */
   fled: boolean; woken: boolean;
   enemies: number;
+  /** They are walking their rounds (patrols.ts). */
+  rounds: boolean;
   /** Their own shop is of this sort. */
   sells: string;
   /** What there is on this floor to have heard of: unsolved puzzles, scenes, pieces of mysteries. */
@@ -66,7 +69,9 @@ interface Stage {
   /** When a bot last said something. */
   mates: number;
   later: { at: number; g: Game; f: () => void }[];
-  talk?: { a: Monster; b: Monster; lines: Words[]; i: number; ok?: (m: Monster) => boolean };
+  talk?: { a: Monster; b: Monster; lines: Words[]; i: number; ok?: (m: Monster) => boolean; moods?: Mood[]; cross?: boolean };
+  /** Two who have come to blows: who gives in after so many, and when the next one lands. */
+  brawl?: { a: Monster; b: Monster; loser: Monster; blows: number; at: number; till: number };
   /** When to look again whether bots rest together. */
   rest: number;
   used: string[];
@@ -175,7 +180,7 @@ function context(g: Game, m: Monster): Ctx {
     dead: gone[gone.length - 1]?.name, fallen: gone.length,
     much: p.xl >= m.def.hd + 6, kin: KIN[p.species.id] === kind, bare: !p.equip.weapon, caster: p.spells.length >= 4, weapon: weaponName(p.equip.weapon), mine: weaponName(m.inv.weapon),
     god: p.god ?? "", runes: p.runes.length, place: l.branch, depth: g.depthLevel(), fled: memoryOf(m).fled, woken: g.time - (m.marks.get("woke_t") ?? -99) < 3,
-    enemies: g.visibleHostiles().length, sells: shopOf(l, m)?.type ?? "", has: (s) => hasStatus(m, s), foeHas: (s) => hasStatus(p, s),
+    enemies: g.visibleHostiles().length, rounds: m.marks.has("patrol") && !busyWith(m), sells: shopOf(l, m)?.type ?? "", has: (s) => hasStatus(m, s), foeHas: (s) => hasStatus(p, s),
     here: hereOf(l), weather: l.weather && l.weather.until > g.time ? l.weather.kind : "",
   };
 }
@@ -378,6 +383,7 @@ export function talkDeath(g: Game, m: Monster, killer: Actor | null): void {
   const p = g.player, l = g.level, st = stageOf(l), known = speaks(m) && m.summonedFor <= 0;
   if (known) { st.dead.push({ name: ownName(m), kind: kindOf(m), team: m.team }); if (st.dead.length > 40) st.dead.shift(); }
   if (st.talk && (st.talk.a === m || st.talk.b === m)) st.talk = undefined;
+  if (st.brawl && (st.brawl.a === m || st.brawl.b === m)) endBrawl(st);
   // They are cut off, so others may speak.
   if (st.by === m) { st.busy = Math.min(st.busy, st.t); st.rank = 0; st.by = undefined; }
   if (m.isFirewood() || g.timeScale > 1 || apart(p, m) > EARSHOT) return;
@@ -462,11 +468,87 @@ export function talkWound(g: Game, dmg: number, from: Actor | undefined): void {
 // ------------------------------------------------------------------ as time goes by
 
 /** Two of them find something to talk about. */
-export function converse(g: Game, a: Monster, b: Monster): boolean { return discuss(g, a, b, TOPICS, "#", stageOf(g.level).used); }
+export function converse(g: Game, a: Monster, b: Monster): boolean {
+  const used = stageOf(g.level).used, r = rand(), of = (m: Monster) => TRAITS[Math.floor(seed(m, 7) * TRAITS.length)], ta = of(a);
+  // Once in a while they fall out, or laugh, or say something kind; as it is in them.
+  const cross = ta === "bold" || ta === "cruel" ? 0.09 : ta === "craven" ? 0.02 : 0.05, fun = cross + (ta === "jolly" ? 0.16 : 0.07), warm = fun + (ta === "cruel" ? 0 : 0.06);
+  if (r < warm && fallIn(g, a, b, r < cross ? "quarrel" : r < fun ? "joke" : "praise")) return true;
+  return discuss(g, a, b, TOPICS, "#", used);
+}
+
+/** Two of them quarrel, joke, or thank each other. */
+export function fallIn(g: Game, a: Monster, b: Monster, how: "quarrel" | "joke" | "praise"): boolean {
+  const st = stageOf(g.level);
+  if (!discuss(g, a, b, how === "quarrel" ? QUARRELS : how === "joke" ? JOKES : PRAISE, how, st.used)) return false;
+  if (st.talk && how === "quarrel") st.talk.cross = true;
+  return true;
+}
+
+const RIVAL = "rival:";
+/** Whom of their own they are squaring up to: a status, so that everybody sees it. */
+export function rivalOf(m: Monster): number | undefined {
+  for (const k of m.status.keys()) if (k.startsWith(RIVAL)) return Number(k.slice(RIVAL.length));
+  return undefined;
+}
+
+/** Nobody is hurt worse than this by their own. */
+const BRUISED = 0.6;
+
+/** Words have been said. Mostly it comes to a few blows, until one of them gives in. */
+function fallOut(g: Game, st: Stage, a: Monster, b: Monster): void {
+  const ca = context(g, a), cb = context(g, b);
+  if (a.hp < a.maxHp * 0.7 || b.hp < b.maxHp * 0.7 || rand() > (ca.reg === "high" ? 0.45 : 0.8)) {
+    st.later.push({ g, at: st.busy + 0.3, f: () => { if (calm(a)) talkOn(g, a, "drop"); } });
+    return;
+  }
+  const might = (m: Monster, c: Ctx) => m.hp * (c.trait === "craven" ? 0.5 : c.trait === "bold" ? 1.4 : 1) * (0.5 + rand());
+  st.brawl = { a, b, loser: might(a, ca) < might(b, cb) ? a : b, blows: 4 + random2(4), at: st.busy + 0.2, till: st.busy + 6 };
+  for (const v of g.floor?.games ?? [g]) if (v.seen.has(a.uid) && v.seen.has(b.uid)) v.msg(`${cap(a.name(true))} and ${b.name(true)} come to blows!`, "yellow");
+}
+
+function endBrawl(st: Stage): void {
+  for (const m of [st.brawl!.a, st.brawl!.b]) for (const k of [...m.status.keys()]) if (k.startsWith(RIVAL)) m.status.delete(k);
+  st.brawl = undefined;
+}
+
+function brawlOn(g: Game, st: Stage): void {
+  const w = st.brawl!, { a, b, loser } = w, winner = loser === a ? b : a;
+  // Somebody has come: it is forgotten at once.
+  if (!calm(a) || !calm(b) || apart(a, b) > 6) { endBrawl(st); return; }
+  for (const [m, o] of [[a, b], [b, a]]) {
+    m.marks.set("chat_until", g.time + 1.2);
+    m.status.set(RIVAL + o.uid, 1.5);
+  }
+  if (st.t < w.at) return;
+  if (apart(a, b) > 1.9) {
+    // They can't get at each other: then it isn't worth it.
+    if (st.t > w.till) { endBrawl(st); talkOn(g, a, "drop"); }
+    return;
+  }
+  if (w.blows-- > 0) {
+    const by = w.blows === 0 || rand() < 0.55 ? winner : loser, on = by === a ? b : a;
+    by.attackAnim = 0.4;
+    by.attackHow = undefined;
+    g.sfx({ k: "monAttack", m: by, type: "punch" });
+    const dmg = Math.min(1 + random2(3), Math.max(0, Math.floor(on.hp - on.maxHp * BRUISED)));
+    on.hp -= dmg;
+    g.sfx(rand() < 0.75 ? { k: "wound", m: on, dmg: Math.max(1, dmg), src: by, kind: "melee" } : { k: "dodge", m: on, dx: by.py - on.py, dy: on.px - by.px, moved: false });
+    w.at = st.t + 0.65 + rand() * 0.5;
+    if (w.blows === 2 && rand() < 0.6) {
+      const o = g.level.monsters.find((x) => x !== a && x !== b && calm(x) && apart(x, a) < 7 && g.level.los(x.tx, x.ty, a.tx, a.ty));
+      if (o) talkOn(g, o, "onlook", a);
+    }
+    return;
+  }
+  endBrawl(st);
+  const at = Math.max(st.t, st.busy) + 0.3, say = (m: Monster, on: Situation, to: Monster) => { const l = calm(m) && st.t >= st.busy ? lineFor(g, m, on) : undefined; if (l) utter(g, m, l, l.mood, 1, to); };
+  for (const m of [a, b]) m.marks.set("chat_until", g.time + at - st.t + 4);
+  st.later.push({ g, at, f: () => { say(loser, "yield", winner); st.later.push({ g, at: st.busy + 0.4, f: () => say(winner, "crow", loser) }); } });
+}
 
 /** `used`: the topics and ways of them talked about, the oldest first. Companions talk while `ok`. */
 function discuss(g: Game, a: Monster, b: Monster, topics: Topic[], tag: string, used: string[], ok?: (m: Monster) => boolean): boolean {
-  const st = stageOf(g.level), ca = context(g, a), cb = context(g, b), mine = new Set<string>([ca.reg, ca.kind, ca.trait]), theirs = new Set<string>([cb.reg, cb.kind, ca.trait]), all: { w: number; id: string; lines: Words[] }[] = [];
+  const st = stageOf(g.level), ca = context(g, a), cb = context(g, b), mine = new Set<string>([ca.reg, ca.kind, ca.trait]), theirs = new Set<string>([cb.reg, cb.kind, ca.trait]), all: { w: number; id: string; lines: Words[]; moods?: Mood[] }[] = [];
   const brute = ca.reg === "brute" || cb.reg === "brute";
   topics.forEach((t, n) => {
     if (!t.who && brute) return;
@@ -476,7 +558,7 @@ function discuss(g: Game, a: Monster, b: Monster, topics: Topic[], tag: string, 
     for (let v = 0; v < t.turns[0].length; v++) {
       const id = `${tag}${n}.${v}`, lines = t.turns.map((turn, i) => (i % 2 ? fill(turn[v], g, b, cb, a) : fill(turn[v], g, a, ca, b)));
       // What has been said isn't said again for a long time.
-      if (!used.includes(id) && lines.every((x): x is Words => !!x)) all.push({ w: (t.who ? 2 : 1) * (t.is ? 2.5 : 1), id, lines });
+      if (!used.includes(id) && lines.every((x): x is Words => !!x)) all.push({ w: (t.who ? 2 : 1) * (t.is ? 2.5 : 1), id, lines, moods: t.moods });
     }
   });
   // Companions who have said it all start again.
@@ -484,7 +566,7 @@ function discuss(g: Game, a: Monster, b: Monster, topics: Topic[], tag: string, 
   const o = pick(all);
   used.push(o.id);
   if (used.length > 90) used.splice(0, 30);
-  st.talk = { a, b, lines: o.lines, i: 0, ok };
+  st.talk = { a, b, lines: o.lines, i: 0, ok, moods: o.moods };
   goOn(g, st);
   return true;
 }
@@ -531,11 +613,11 @@ function goOn(g: Game, st: Stage): void {
   const t = st.talk!, who = t.i % 2 ? t.b : t.a, to = t.i % 2 ? t.a : t.b;
   const ok = t.ok ?? calm;
   if (!ok(t.a) || !ok(t.b) || apart(t.a, t.b) > 5.5) { st.talk = undefined; return; }
-  const said = t.lines[t.i++];
-  utter(g, who, said, feelingOf(said.text).mood, 0, to);
-  // They stand still for it.
-  for (const m of [t.a, t.b]) m.marks.set("chat_until", g.time + st.busy - st.t + 1);
-  if (t.i >= t.lines.length) { st.talk = undefined; st.next = st.busy + randomRange(14, 30); }
+  const mood = t.moods?.[t.i], said = t.lines[t.i++];
+  utter(g, who, said, mood ?? feelingOf(said.text).mood, 0, to);
+  // They stand still for it; but a patrol talks as it goes, unless they quarrel.
+  for (const m of [t.a, t.b]) if (t.cross || !m.marks.has("patrol") || busyWith(m)) m.marks.set("chat_until", g.time + st.busy - st.t + 1);
+  if (t.i >= t.lines.length) { st.talk = undefined; st.next = st.busy + randomRange(14, 30); if (t.cross) fallOut(g, st, t.a, t.b); }
 }
 
 /** Run once a step for each level with players on it. */
@@ -548,9 +630,10 @@ export function talkTick(g: Game, dt: number): void {
   }
   if ((st.check -= dt) > 0) return;
   st.check = 0.3;
-  if (g.timeScale > 1) { st.talk = undefined; return; }
+  if (g.timeScale > 1) { st.talk = undefined; if (st.brawl) endBrawl(st); return; }
   // On the tower top at the end, nobody makes small talk: they cry out at the moon (finale.ts), and that is all.
   if (isRoof(g.level)) { st.talk = undefined; return; }
+  if (st.brawl) { brawlOn(g, st); return; }
   if (st.talk) { if (st.t > st.busy + 0.25) goOn(g, st); return; }
   if (st.t >= st.busy && (st.rest -= 0.3) <= 0) { st.rest = 2; if (restTalk(g, st)) return; }
   if (st.t < Math.max(st.busy, st.next)) return;

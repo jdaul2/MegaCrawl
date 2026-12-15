@@ -2,7 +2,7 @@
 // usage: npx tsx tools/voice-script.ts script.json
 import { readFileSync, writeFileSync } from "node:fs";
 import { DATA, loadData } from "../src/data";
-import { MATE_TOPICS, type Register, RULES, TOPICS } from "../src/game/lines";
+import { JOKES, MATE_TOPICS, PRAISE, QUARRELS, type Register, RULES, TOPICS } from "../src/game/lines";
 import { Monster } from "../src/game/monster";
 import { speaks, voiceSpec } from "../src/game/talk";
 import { type Actor, SPOKEN, clipKey, dialect, ways } from "../src/game/voiced";
@@ -39,6 +39,7 @@ for (const [actor, [reg, kinds]] of Object.entries(KINDS) as [Actor, [Register, 
     for (const t of r.say) for (const v of variants(t)) add(actor, dialect(v, reg), r.mood, r.on);
   }
   for (const t of TOPICS) if (t.who ? t.who.split(" ").some((x) => fits.has(x)) : reg !== "brute") for (const x of t.turns.flat()) for (const v of variants(x)) add(actor, dialect(v, reg), undefined, "topic");
+  for (const [on, topics] of [["quarrel", QUARRELS], ["joke", JOKES], ["praise", PRAISE]] as const) for (const t of topics) if (t.who!.split(" ").some((x) => fits.has(x))) t.turns.forEach((turn, i) => { for (const x of turn) for (const v of variants(x)) add(actor, dialect(v, reg), t.moods?.[i], on); });
   // Companions at rest: with one of few words, both talk that way.
   for (const t of MATE_TOPICS) if (t.who === "brute" || reg !== "brute") for (const x of t.turns.flat()) for (const v of variants(x)) add(actor, dialect(v, reg), undefined, "rest");
 }

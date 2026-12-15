@@ -96,7 +96,7 @@ export class Bed {
 
   /** Falls over backwards or forwards. */
   private get over(): boolean { return this.how === "back" || this.how === "front"; }
-  private get ease(): number { return this.k * this.k * (3 - 2 * this.k); }
+  get ease(): number { return this.k * this.k * (3 - 2 * this.k); }
   /** How high the top of it is above the floor. */
   get top(): number { const k = this.ease; return (this.tall + this.lift) * (1 - k) + this.flat * k; }
 

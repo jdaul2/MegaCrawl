@@ -12,6 +12,7 @@ import { Game } from "../src/game/game";
 import { busyWith, disturb, findsSomething, wrecked } from "../src/game/habits";
 import { lineFor } from "../src/game/talk";
 import { addRemains } from "../src/game/marks";
+import { muster, onPatrol, patrolsOn } from "../src/game/patrols";
 import { Player } from "../src/game/player";
 import { decodeGraph, encodeGraph } from "../src/game/save";
 
@@ -28,7 +29,7 @@ function joined(g: Game): boolean {
 }
 
 const folk = new Map<string, number>(), habits = new Map<string, number>(), seen = new Map<string, number>();
-let camps = 0, cut = 0, floors = 0, near = 0, inWall = 0, big = 0;
+let rounds = 0, alone = 0, camps = 0, cut = 0, floors = 0, near = 0, inWall = 0, big = 0;
 for (let n = 0; n < 8; n++) {
   const g = fresh();
   let had = 0;
@@ -41,6 +42,8 @@ for (let n = 0; n < 8; n++) {
     if (l.folk) folk.set(l.folk, (folk.get(l.folk) ?? 0) + 1);
     if (l.scenes?.includes("expedition")) { camps++; had++; }
     if (l.pieces?.some((p) => p.kind === "landmark")) big++;
+    if (patrolsOn(l)) rounds++;
+    for (const m of l.monsters) if (m.marks.get("patrol") === m.uid && !l.monsters.some((o) => o !== m && o.marks.get("patrol") === m.uid)) alone++;
     for (const m of l.monsters) {
       const w = busyWith(m);
       if (!w) continue;
@@ -57,6 +60,8 @@ check(cut === 0, `every staircase can be reached (${cut} of ${floors} can't)`);
 check(folk.size === 5, "all five kinds of floor turn up");
 check(habits.size === 6, "every habit turns up");
 check(near === 0 && inWall === 0, "whoever is busy stands beside what it is busy with, on open floor");
+console.log("     patrols on", rounds, "floors,", alone, "alone");
+check(rounds > floors * 0.15 && rounds < floors * 0.7 && alone > 2, "some floors have a patrol, now and then of one");
 check(camps >= 8 * 3, "the company's camps are found");
 
 // ---- each landmark and camp by itself
@@ -67,7 +72,7 @@ for (let n = 0; n < 5; n++) { let ok = false; for (let i = 0; i < 12 && !ok; i++
 {
   const g = fresh();
   let m = undefined;
-  for (let d = 1; d <= 15 && !m; d++) { g.enterLevel("BRANCH_DUNGEON", d, { kind: "start" }); m = g.level.monsters.find((o) => busyWith(o) && Math.hypot(o.px - g.player.px, o.py - g.player.py) > 16); }
+  for (let d = 1; d <= 15 && !m; d++) { g.enterLevel("BRANCH_DUNGEON", d, { kind: "start" }); m = g.level.monsters.find((o) => busyWith(o) && busyWith(o)!.what !== "fire" && Math.hypot(o.px - g.player.px, o.py - g.player.py) > 16); }
   if (m) {
     const at = [m.tx, m.ty], b = busyWith(m)!;
     g.player.hp = g.player.maxHp = 9999;
@@ -99,6 +104,58 @@ for (let n = 0; n < 5; n++) { let ok = false; for (let i = 0; i < 12 && !ok; i++
   for (const on of ["body", "wreck"] as const) for (const who of ["orc", "goblin", "ogre", "deep elf knight", "human"]) { const d = DATA.monsterByName.get(who); if (!d) continue; const o = spawnMonster(l, d, ...(l.randomFloor(() => true)!), 3); if (o) check(!!lineFor(g, o, on), `${who} has words for a ${on}`); }
   for (let i = 0; i < 9; i++) wrecked(g, i, i);
   check(l.wrecks?.length === 6, "only the last few broken things are remembered");
+}
+// ---- patrols: they walk, slowly and together, rest at a fire and set off again
+{
+  let walked = 0, strayed = 0, rested = 0, again = 0, rose = 0, bands = 0, moved = 0, apartMost = 0;
+  for (let n = 0; n < 6; n++) {
+    const g = fresh();
+    g.enterLevel("BRANCH_DUNGEON", 4 + n, { kind: "start" });
+    const l = g.level, p = g.player;
+    for (const m of [...l.monsters]) l.removeMonster(m);
+    for (const s of l.pieces ?? []) if (s.kind === "campfire" || s.kind === "pot") s.kind = "rubble";
+    const at = l.randomFloor((x, y) => Math.hypot(x - p.px, y - p.py) > 12 && [[1, 0], [0, 1], [2, 0], [2, 1], [1, 1]].every(([a, b]) => l.get(x + a, y + b) === F.FLOOR));
+    if (!at) continue;
+    (l.pieces ??= []).push({ kind: "campfire", x: at[0] + 1, y: at[1] + 1, dx: 0, dy: 0, s: { on: 1 } } as never);
+    const orc = DATA.monsterByName.get("orc")!, band = [[0, 0], [1, 0], [2, 0]].map(([a, b]) => spawnMonster(l, orc, at[0] + a, at[1] + b, 3)!);
+    muster(g, band);
+    bands++;
+    const start = [band[0].px, band[0].py];
+    let far = 0, sat = false, up = false, gap = 0, ticks = 0;
+    for (const m of band) m.marks.set("pat_rest", g.time + 40);
+    // The player isn't there to be seen.
+    p.status.set("invisible", 9999);
+    for (let i = 0; i < 20 * 170; i++) {
+      p.hp = p.maxHp = 99999;
+      g.update(0.05);
+      if (band.some((m) => m.state !== "wander" || !m.alive())) break;
+      far = Math.max(far, Math.hypot(band[0].px - start[0], band[0].py - start[1]));
+      ticks++;
+      gap += Math.max(...band.map((m) => Math.hypot(m.px - band[0].px, m.py - band[0].py)));
+      if (band.filter((m) => busyWith(m)?.what === "fire").length >= 2) sat = true;
+      if (sat && band.every((m) => !busyWith(m))) up = true;
+    }
+    if (far > 6) walked++;
+    if (gap / ticks > 5) strayed++;
+    apartMost = Math.max(apartMost, gap / ticks);
+    if (sat) rested++;
+    if (up) again++;
+    moved += far;
+    if (n === 0) check((decodeGraph(encodeGraph(l)) as typeof l).monsters.some((m) => m.marks.has("pat_rest")), "a patrol is saved with the floor");
+  }
+  console.log("     of", bands, "walked", walked, "rested", rested, "got up again", again, "strayed", strayed, "furthest mean", (moved / bands).toFixed(1), "gap", apartMost.toFixed(1));
+  check(walked >= bands - 1 && strayed <= 1, "a patrol walks, and keeps together");
+  check(rested >= bands / 2 && again > 0, "it rests at a fire, and goes on");
+  for (let n = 0; n < 8 && !rose; n++) {
+    const g = fresh();
+    g.enterLevel("BRANCH_DUNGEON", 5 + n, { kind: "start" });
+    g.player.status.set("invisible", 9999);
+    const sit = g.level.monsters.filter((m) => busyWith(m)?.what === "fire");
+    if (!sit.length) continue;
+    for (const m of g.level.monsters) if (onPatrol(m)) m.marks.delete("patrol");
+    for (let i = 0; i < 20 * 400 && !rose; i++) { g.player.hp = g.player.maxHp = 99999; g.update(0.05); if (sit.some((m) => onPatrol(m) && m.state === "wander")) rose = 1; }
+  }
+  check(!!rose, "those by a fire get up and walk their rounds");
 }
 console.log(fails ? `${fails} FAILED` : "all ok");
 process.exit(fails ? 1 : 0);

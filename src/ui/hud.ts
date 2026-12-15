@@ -29,7 +29,7 @@ import { itemColour } from "./itemcolour";
 import { abilityInfo, spellInfo } from "./info";
 import { playerAbilities } from "../game/abilities";
 import { syncActionBar } from "../game/actionbar";
-import { type Shop, itemPrice, shopIdentifies, shopItemName } from "../game/shops";
+import { type Shop, itemPrice, shopIdentifies, shopItemName, soldUnidentified } from "../game/shops";
 import { spellFailure, spellPower } from "../game/spells";
 import { ABILITIES } from "../game/abilities";
 import { GOD_BY_NAME, altarGod, cantJoin, godDef, pietyDescription, pietyStars, xomMood } from "../game/religion";
@@ -1113,26 +1113,31 @@ export class Overlays {
   private renderShop(): string {
     const g = this.game, p = g.player, s = this.shop!;
     const ident = shopIdentifies(s.type);
+    // What can be told of it before it is bought.
+    const unknown = (it: Item) => soldUnidentified(it, s), gear = (it: Item) => it.cls === "weapon" || it.cls === "armour";
+    const seen = (it: Item): Item => (unknown(it) && gear(it) ? { ...it, brand: undefined, plus: 0, art: undefined } : it);
+    const tag = (it: Item) => (unknown(it) ? ` <span class="unid">unidentified</span>` : "");
     const icon = (it: Item) => {
-      const layers = itemIcon(it, ident);
-      return layers.length ? `<span class="shop-ic">${layers.map((src) => `<img src="${src}" alt="">`).join("")}</span>` : `<span class="shop-ic glyph">${esc(itemGlyph(it))}</span>`;
+      const layers = itemIcon(it, ident), q = unknown(it) ? `<b class="unid-q">?</b>` : "";
+      return layers.length ? `<span class="shop-ic">${layers.map((src) => `<img src="${src}" alt="">`).join("")}${q}</span>` : `<span class="shop-ic glyph">${esc(itemGlyph(it))}${q}</span>`;
     };
     let html = `<h2>${esc(s.name)} <span class="muted">— you have <span style="color:#ffd700">${p.gold} gold</span></span></h2>`;
-    html += `<div class="muted">${esc(s.keeper)} ${ident ? "greets you." : "eyes you warily. (Antique stock is sold unidentified.)"} Click or press a letter to inspect; double-click, Enter or Buy to purchase. Esc to leave.</div>`;
+    html += `<div class="muted">${esc(s.keeper)} ${ident ? "greets you." : "eyes you warily."} Click or press a letter to inspect; double-click, Enter or Buy to purchase. Esc to leave.</div>`;
+    if (s.stock.some(unknown)) html += `<div class="unid-note"><b>?</b> Antiques are sold unidentified: what is marked like this may be better or worse than it looks.</div>`;
     if (!s.stock.length) html += `<div class="desc">"I'm afraid I'm all sold out," says ${esc(s.keeper)}.</div>`;
     html += `<div class="shop-list">`;
     s.stock.forEach((it, i) => {
       const price = itemPrice(it, s);
       const afford = price <= p.gold;
       html += `<div class="shop-row${i === this.shopSel ? " sel" : ""}" data-shop="${i}"><span class="letter">${String.fromCharCode(97 + i)}</span>${icon(it)}`
-        + `<span class="shop-name" style="color:${itemColour(it, p, { inPack: false })}">${esc(shopItemName(it, s))}</span><span class="shop-price" style="color:${afford ? "#ffd700" : "#ff6060"}">${price} gp</span></div>`;
+        + `<span class="shop-name" style="color:${itemColour(seen(it), p, { inPack: false })}">${esc(shopItemName(it, s))}${tag(it)}</span><span class="shop-price" style="color:${afford ? "#ffd700" : "#ff6060"}">${price} gp</span></div>`;
     });
     html += `</div>`;
     const it = s.stock[this.shopSel];
     if (it) {
       const price = itemPrice(it, s);
-      const descItem = !ident && (it.cls === "weapon" || it.cls === "armour") && !it.art?.unrand ? { ...it, brand: undefined, plus: 0, art: undefined } : it;
-      html += `<div class="desc-head">${icon(it)}<b>${esc(shopItemName(it, s))}</b></div><div class="desc">${esc(itemDescription(descItem, ident))}</div>`
+      const odd = /^(runed|glowing) /.test(shopItemName(it, s)), hint = unknown(it) && gear(it) ? `${odd ? "Something about it is out of the ordinary. " : ""}You find out what enchantment it has, if any, once it is yours.` : "";
+      html += `<div class="desc-head">${icon(it)}<b>${esc(shopItemName(it, s))}</b>${tag(it)}</div>${hint ? `<div class="unid-note">${hint}</div>` : ""}<div class="desc">${esc(itemDescription(seen(it), ident))}</div>`
         + `<div class="actions"><button data-act="buy" ${price > p.gold ? "disabled" : ""}>Buy for ${price} gold</button><button data-act="close">Leave (Esc)</button></div>`;
     } else html += `<div class="actions"><button data-act="close">Leave (Esc)</button></div>`;
     return html;
@@ -1312,7 +1317,7 @@ export class Overlays {
       ["F", "Fire / throw quivered missile"], ["E", "Interact: stairs, doors, drink from a fountain; the item whose name shows, go and pick up just that one"], ["G or ,", "Pick up items"], ["> / <", "Take the stairs you're on, or travel to the nearest known down / up stairs (not into side branches)"],
       ["Tab / I", "Inventory paper doll: drag items onto the doll / slots to equip, to the floor to drop; double-click to use"], ["Q / U", "Quick quaff / evoke"], ["Hold X", "See yourself from outside: the mouse turns the camera around you, the wheel zooms"], ["Z", "Spells & abilities (cast, use, memorise; drag rows onto the action bar)"],
       ["M", "Skills (training)"], ["C", "Character sheet"], ["^", "Your god: piety, powers and invocations (kneel at an altar with E to join a god)"], ["Alt", "Toggle large map"], net ? ["R", "Sit down to rest: you recover ten times as fast, but are helpless if attacked. Not within 5 seconds of a fight"] : ["R", "Rest (fast-forward time while no enemies are in view)"],
-      ["Shift", coop ? "Autoexplore together (tap): it starts once everybody has agreed, and all follow whoever asked first until somebody moves" : "Autoexplore (tap; stops for monsters, damage, stairs, shops, altars and items)"], ["O", "Close nearest open door"], ...(net ? [["Enter or T", "Write to everybody in the room. The name of a spell or ability you have casts it: \"Mephitic Cloud!\""], ["V (hold)", "Speak to your group, or in public to whoever is near, or say a spell's name to cast it (see the options)"], ["P", "Party: follow or teleport to others, invitations, muting, the room's code, and leaving; and the mercenaries you have hired"]] as [string, string][] : [["P", "Party: the mercenaries you have hired"], ["Enter or T", "Type the name of a spell or ability you have to cast it: \"Mephitic Cloud!\""], ["V (hold)", "Say its name aloud instead, if your browser can recognise speech (see the options)"], ["Ctrl+S", "Save (the game also autosaves on every level change, every 30 s out of combat, and when you leave the page)"]] as [string, string][]), ["N", "Mute / unmute sound"], ["- / =", "Volume down / up"],
+      ["Shift", coop ? "Autoexplore together (tap): it starts once everybody has agreed, and all follow whoever asked first until somebody moves" : "Autoexplore (tap; stops when an enemy notices you, for damage, stairs, shops, altars and items)"], ["O", "Close nearest open door"], ...(net ? [["Enter or T", "Write to everybody in the room. The name of a spell or ability you have casts it: \"Mephitic Cloud!\""], ["V (hold)", "Speak to your group, or in public to whoever is near, or say a spell's name to cast it (see the options)"], ["P", "Party: follow or teleport to others, invitations, muting, the room's code, and leaving; and the mercenaries you have hired"]] as [string, string][] : [["P", "Party: the mercenaries you have hired"], ["Enter or T", "Type the name of a spell or ability you have to cast it: \"Mephitic Cloud!\""], ["V (hold)", "Say its name aloud instead, if your browser can recognise speech (see the options)"], ["Ctrl+S", "Save (the game also autosaves on every level change, every 30 s out of combat, and when you leave the page)"]] as [string, string][]), ["N", "Mute / unmute sound"], ["- / =", "Volume down / up"],
       ["Backspace", "Hide the tip shown on the right (tips about the controls can be turned off, or started again, in the options)"],
       ["Esc", "Close a menu; otherwise the options, from where you can go to the main menu"], ["F1 / H", "This help"],
     ];

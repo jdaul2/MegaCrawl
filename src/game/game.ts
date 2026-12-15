@@ -145,6 +145,8 @@ export type SfxEvent = { by?: number } & (
   /** A bell rung: its pitch, 0 (lowest) to 4, or below 0 for the great bells (see mysteries.ts). */
   | { k: "bell"; x: number; y: number; pitch: number }
   | { k: "use"; what: "quaff" | "read" | "wield" | "wear" | "zap" | "slurp" | "heal"; sub?: string }
+  /** A waypoint wakes for the one who touches it, or begins to carry somebody. */
+  | { k: "waypoint"; x: number; y: number; wakes: boolean }
   | { k: "stairs" }
   | { k: "chest"; chest: Chest }
   /** Scenery is struck by something moving along (dx, dy). */
@@ -829,6 +831,11 @@ export class Game {
 
   visibleHostiles(): Monster[] {
     return this.level.monsters.filter((m) => this.seen.has(m.uid) && hostileTo(this.player, m) && (m.state !== "asleep" || !!m.avatarOf) && !m.isFirewood());
+  }
+
+  /** Enemies in view who know that you are there; another player always counts. */
+  noticedBy(): Monster[] {
+    return this.visibleHostiles().filter((m) => m.state !== "wander" || !!m.avatarOf);
   }
 
   // ---------------------------------------------------------------------

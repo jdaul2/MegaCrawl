@@ -8,9 +8,18 @@ import type { Vfx } from "./vfx";
 import { R, V, pickc, rr } from "./vfxcore";
 
 const W = 0.92, D = 0.5, H = 0.36, HINGE = 0.05;
-/** How far back the lid leans when open. */
-const OPEN = 1.25;
+/** How far back the lid leans when open; a grand one's is deeper, and leans less. */
+const OPEN = 1.25, GRAND_OPEN = 1.1;
+/** How far from the wall each stands, so that its open lid doesn't go into it. */
+const CLEAR = { plain: 0.13, enchanted: 0.19, grand: 0.27 };
 const RUNES = [0xff70ff, 0x70c8ff, 0xffd860];
+
+/** The inside of a chest, from its bottom up to just below the rim: lined all round, so that no light shows between the planks. */
+function hollow(k: Kit, from: number, to: number, side: number, floor: number): void {
+  const mid = HINGE + D / 2, h = to - from, y = (from + to) / 2, w = W - 0.08, d = D - 0.08, t = 0.006;
+  for (const s of [-1, 1]) k.box(w, h, t, side, [0, y, mid + s * (d / 2 - t / 2)]).box(t, h, d - 2 * t, side, [s * (w / 2 - t / 2), y, mid]);
+  k.box(w, 0.01, d, floor, [0, from + 0.03, mid]);
+}
 
 function build(enchanted: boolean): { base: Proto; lid: Proto } {
   const wood = enchanted ? 0x3a2468 : 0x7a4a24, dark = enchanted ? 0x241444 : 0x5a3418, band = enchanted ? 0xe0b040 : 0x50545c, lock = 0xe8b830;
@@ -23,20 +32,19 @@ function build(enchanted: boolean): { base: Proto; lid: Proto } {
   }
   k.box(W, 0.05, D, dark, [0, 0.025, mid]);
   for (const x of [-1, 1]) for (const z of [HINGE + 0.03, front - 0.03]) k.box(0.1, 0.06, 0.1, band, [x * (W / 2 - 0.03), 0.03, z]);
-  for (const x of [-0.33, 0.33]) k.box(0.08, H + 0.01, D + 0.025, band, [x, H / 2, mid]);
-  // Covers the bands where they'd show inside.
-  k.box(W - 0.09, 0.02, D - 0.09, 0x140c08, [0, H - 0.012, mid]);
-  k.box(W + 0.02, 0.045, 0.05, band, [0, H - 0.02, front - 0.015]);
+  for (const x of [-0.33, 0.33]) for (const z of [HINGE, front]) k.box(0.08, H - 0.004, 0.025, band, [x, H / 2 - 0.002, z]);
+  hollow(k, 0.05, H - 0.006, 0x1c110a, 0x140c08);
+  k.box(W + 0.02, 0.045, 0.05, band, [0, H - 0.0225, front - 0.015]);
   k.box(0.16, 0.16, 0.035, lock, [0, H - 0.08, front + 0.015]).box(0.03, 0.06, 0.01, 0x201810, [0, H - 0.09, front + 0.035]);
   for (const x of [-1, 1]) k.box(0.03, 0.04, 0.18, band, [x * (W / 2 + 0.02), H * 0.65, mid]);
   const l = new Kit(), r = D / 2;
   const half = (w: number, rad: number, c: number, x: number) => l.add(new THREE.CylinderGeometry(rad, rad, w, 12, 1, false, 0, Math.PI), c, [x, 0.01, r], [0, 0, Math.PI / 2], [0.85, 1, 1]);
   half(W, r, wood, 0);
   // The inside of the lid, seen once it is open.
-  l.box(W - 0.02, 0.02, D - 0.02, enchanted ? 0x5a2c90 : 0x4a2c16, [0, 0.005, r]).box(W - 0.14, 0.012, D - 0.14, enchanted ? 0x8a50d0 : 0x6a1c20, [0, -0.008, r]);
+  l.box(W - 0.02, 0.02, D - 0.05, enchanted ? 0x5a2c90 : 0x4a2c16, [0, 0.013, r - 0.012]).box(W - 0.14, 0.012, D - 0.16, enchanted ? 0x8a50d0 : 0x6a1c20, [0, 0.001, r - 0.012]);
   for (const x of [-0.33, 0.33]) half(0.08, r + 0.015, band, x);
   for (const x of [-1, 1]) half(0.05, r + 0.012, band, x * (W / 2 - 0.02));
-  l.box(W + 0.02, 0.05, 0.04, band, [0, 0.02, D - 0.005]).box(0.12, 0.1, 0.04, lock, [0, 0.01, D + 0.02]);
+  l.box(W + 0.02, 0.05, 0.04, band, [0, 0.026, D - 0.005]).box(0.12, 0.1, 0.04, lock, [0, 0.012, D + 0.024]);
   if (enchanted) {
     // Runes along the front and gems on the lid.
     [-0.2, -0.11, 0.2, 0.11].forEach((x, i) => {
@@ -72,42 +80,41 @@ function buildGrand(): { base: Proto; lid: Proto } {
   }
   // Broad gilt bands over the front, top and back, studded down the front.
   for (const x of [-0.3, 0.3]) {
-    k.box(0.085, GH + 0.01, D + 0.03, gold, [x, FOOT + GH / 2, mid]);
-    k.box(0.12, 0.02, D + 0.035, deep, [x, FOOT + 0.09, mid]);
+    for (const z of [back, front]) {
+      k.box(0.085, GH - 0.05, 0.03, gold, [x, FOOT + GH / 2 - 0.02, z]);
+      k.box(0.12, 0.024, 0.038, deep, [x, FOOT + 0.082, z]);
+    }
     for (let i = 0; i < 4; i++) stud([x, FOOT + 0.13 + i * 0.075, front + 0.017], "z");
   }
   // Gilt corner pieces, an angle up each corner with a cap top and bottom, and studs.
   for (const x of [-1, 1]) for (const z of [back, front]) {
     const sz = z === front ? 1 : -1, cx = x * (W / 2 + 0.004), cz = z + sz * 0.004;
-    k.box(0.08, GH - 0.02, 0.016, gold, [x * (W / 2 - 0.035), FOOT + GH / 2 + 0.01, cz]);
-    k.box(0.016, GH - 0.02, 0.08, gold, [cx, FOOT + GH / 2 + 0.01, z - sz * 0.035]);
-    for (const y of [FOOT + 0.1, FOOT + GH - 0.06]) {
-      k.box(0.11, 0.05, 0.02, deep, [x * (W / 2 - 0.05), y, cz + sz * 0.004]);
+    k.box(0.086, GH - 0.06, 0.016, gold, [x * (W / 2 - 0.032), FOOT + GH / 2 - 0.015, cz]);
+    k.box(0.016, GH - 0.06, 0.08, gold, [cx, FOOT + GH / 2 - 0.015, z - sz * 0.035]);
+    for (const y of [FOOT + 0.1, FOOT + GH - 0.076]) {
+      k.box(0.122, 0.05, 0.02, deep, [x * (W / 2 - 0.044), y, cz + sz * 0.004]);
       k.box(0.02, 0.05, 0.11, deep, [cx + x * 0.004, y, z - sz * 0.05]);
     }
     for (let i = 0; i < 3; i++) { const y = FOOT + 0.16 + i * 0.07; stud([x * (W / 2 - 0.035), y, cz + sz * 0.01], "z"); stud([cx + x * 0.01, y, z - sz * 0.035], "x"); }
   }
   // The rim, gilt all round.
-  k.box(W + 0.03, 0.045, 0.05, gold, [0, GTOP - 0.02, front - 0.012]).box(W + 0.03, 0.045, 0.05, gold, [0, GTOP - 0.02, back + 0.012]);
-  for (const x of [-1, 1]) k.box(0.05, 0.045, D + 0.03, gold, [x * (W / 2 - 0.012), GTOP - 0.02, mid]);
-  // Covers the bands where they'd show inside.
-  k.box(W - 0.09, 0.02, D - 0.09, 0x140c08, [0, GTOP - 0.012, mid]);
+  k.box(W + 0.04, 0.045, 0.05, gold, [0, GTOP - 0.0225, front - 0.007]).box(W + 0.04, 0.045, 0.05, gold, [0, GTOP - 0.0225, back + 0.007]);
+  for (const x of [-1, 1]) k.box(0.05, 0.045, D - 0.06, gold, [x * (W / 2 - 0.005), GTOP - 0.0225, mid]);
+  hollow(k, FOOT + 0.07, GTOP - 0.05, 0x4a0e18, 0x22120a);
   // The lock plate: a gilt shield with an arched top, a raised edge, studs, and a great keyhole.
-  const ly = FOOT + 0.18, lz = front + 0.02;
-  k.box(0.26, 0.24, 0.03, deep, [0, ly, lz]);
-  k.box(0.23, 0.21, 0.036, gold, [0, ly, lz + 0.004]);
-  k.add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12, 1, false, 0, Math.PI), deep, [0, ly + 0.12, lz], [-Math.PI / 2, -Math.PI / 2, 0]);
-  k.add(new THREE.CylinderGeometry(0.115, 0.115, 0.036, 12, 1, false, 0, Math.PI), gold, [0, ly + 0.105, lz + 0.004], [-Math.PI / 2, -Math.PI / 2, 0]);
-  for (const [x, y] of [[-0.09, -0.08], [0.09, -0.08], [-0.09, 0.08], [0.09, 0.08]]) stud([x, ly + y, lz + 0.024], "z", 1.1);
-  k.cyl(0.03, 0.03, 0.01, hole, [0, ly + 0.03, lz + 0.022], [Math.PI / 2, 0, 0], 10);
-  k.add(new THREE.CylinderGeometry(0.012, 0.024, 0.07, 4), hole, [0, ly - 0.02, lz + 0.022], [0, 0, 0], [1, 1, 0.3]);
-  k.add(new THREE.TorusGeometry(0.04, 0.008, 4, 12), deep, [0, ly + 0.03, lz + 0.022]);
-  k.add(new THREE.OctahedronGeometry(0.022), ruby, [0, ly - 0.09, lz + 0.03], [0, 0, 0], [1, 1, 0.6], true);
-  // A staple above the plate for the hasp to drop over.
-  k.add(new THREE.TorusGeometry(0.03, 0.009, 4, 10, Math.PI), deep, [0, GTOP - 0.08, front + 0.04], [Math.PI / 2, 0, 0]);
+  const ly = FOOT + 0.17, lz = front + 0.02, top = ly + 0.08;
+  k.box(0.26, 0.17, 0.03, deep, [0, ly - 0.005, lz]);
+  k.box(0.23, 0.15, 0.036, gold, [0, ly + 0.005, lz + 0.004]);
+  k.add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12, 1, false, 0, Math.PI), deep, [0, top, lz], [-Math.PI / 2, -Math.PI / 2, 0], [0.75, 1, 1]);
+  k.add(new THREE.CylinderGeometry(0.115, 0.115, 0.036, 12, 1, false, 0, Math.PI), gold, [0, top - 0.0005, lz + 0.004], [-Math.PI / 2, -Math.PI / 2, 0], [0.73, 1, 1]);
+  for (const [x, y] of [[-0.09, -0.045], [0.09, -0.045], [-0.085, 0.07], [0.085, 0.07]]) stud([x, ly + y, lz + 0.024], "z", 1.1);
+  k.cyl(0.03, 0.03, 0.01, hole, [0, ly + 0.045, lz + 0.019], [Math.PI / 2, 0, 0], 10);
+  k.add(new THREE.CylinderGeometry(0.012, 0.024, 0.05, 4), hole, [0, ly + 0.006, lz + 0.021], [0, Math.PI / 4, 0], [1, 1, 1]);
+  k.add(new THREE.TorusGeometry(0.037, 0.007, 4, 14), deep, [0, ly + 0.045, lz + 0.024]);
+  k.add(new THREE.OctahedronGeometry(0.022), ruby, [0, ly - 0.043, lz + 0.026], [0, 0, 0], [1, 1, 0.6], true);
   // Heavy ring handles at the ends.
   for (const x of [-1, 1]) {
-    k.box(0.03, 0.07, 0.09, gold, [x * (W / 2 + 0.02), FOOT + GH * 0.68, mid]);
+    k.box(0.03, 0.075, 0.11, gold, [x * (W / 2 + 0.015), FOOT + GH * 0.6 + 0.062, mid]);
     k.add(new THREE.TorusGeometry(0.07, 0.013, 5, 14), deep, [x * (W / 2 + 0.035), FOOT + GH * 0.6, mid], [0, Math.PI / 2, 0], [1, 1, 1]);
   }
   // The lid: a full round dome under gilt bands, studded along them, a jewelled boss on top and a hasp hanging over the plate.
@@ -115,20 +122,19 @@ function buildGrand(): { base: Proto; lid: Proto } {
   const half = (w: number, rad: number, c: number, x: number) => l.add(new THREE.CylinderGeometry(rad, rad, w, 14, 1, false, 0, Math.PI), c, [x, 0.01, r], [0, 0, Math.PI / 2]);
   half(W, r, wood, 0);
   half(W - 0.16, r + 0.004, dark, 0);
-  l.box(W - 0.02, 0.02, D - 0.02, 0x3a1c10, [0, 0.005, r]).box(W - 0.14, 0.012, D - 0.14, 0x701420, [0, -0.008, r]);
+  l.box(W - 0.03, 0.02, D - 0.06, 0x3a1c10, [0, 0.015, r]).box(W - 0.14, 0.012, D - 0.16, 0x701420, [0, 0.003, r]);
   for (const x of [-0.3, 0.3]) {
     half(0.1, r + 0.016, gold, x);
     half(0.12, r + 0.006, deep, x);
     for (let i = 1; i < 6; i++) { const t = (i / 6) * Math.PI, rr = r + 0.022; l.add(new THREE.SphereGeometry(0.017, 6, 4), gold, [x, 0.01 + Math.sin(t) * rr, r + Math.cos(t) * rr]); }
   }
-  for (const x of [-1, 1]) { half(0.06, r + 0.014, gold, x * (W / 2 - 0.025)); half(0.02, r + 0.02, deep, x * (W / 2 - 0.005)); }
-  l.box(W + 0.03, 0.05, 0.045, gold, [0, 0.02, D - 0.005]).box(W + 0.03, 0.05, 0.045, gold, [0, 0.02, 0.005]);
+  for (const x of [-1, 1]) { half(0.06, r + 0.012, gold, x * (W / 2 - 0.024)); half(0.022, r + 0.02, deep, x * (W / 2 + 0.004)); }
+  l.box(W + 0.044, 0.046, 0.05, gold, [0, 0.026, D - 0.003]).box(W + 0.044, 0.046, 0.05, gold, [0, 0.026, 0.003]);
   // The boss and its stone.
   l.cyl(0.07, 0.085, 0.03, deep, [0, r + 0.02, r], undefined, 8).cyl(0.05, 0.065, 0.03, gold, [0, r + 0.045, r], undefined, 8);
   l.add(new THREE.OctahedronGeometry(0.04), ruby, [0, r + 0.075, r], [0, Math.PI / 4, 0], [1, 0.7, 1], true);
   // The hasp.
-  l.box(0.08, 0.15, 0.022, gold, [0, -0.045, D + 0.05]).box(0.1, 0.03, 0.05, deep, [0, 0.02, D + 0.035]);
-  l.add(new THREE.ConeGeometry(0.04, 0.05, 4), gold, [0, -0.135, D + 0.05], [Math.PI, 0, 0], [1, 1, 0.3]);
+  l.box(0.1, 0.034, 0.05, deep, [0, 0.026, D + 0.044]).box(0.075, 0.12, 0.016, gold, [0, -0.036, D + 0.06]).box(0.05, 0.02, 0.02, deep, [0, -0.085, D + 0.062]);
   return { base: k.done(), lid: l.done() };
 }
 
@@ -161,7 +167,7 @@ export class ChestView {
     this.lid.position.set(0, chest.grand ? GTOP : H, HINGE);
     this.root.add(this.lid);
     const x = (chest.x + 0.5 + chest.dx * 0.5) * TILE, z = (chest.y + 0.5 + chest.dy * 0.5) * TILE;
-    this.root.position.set(x - chest.dx * 0.04, floor(x - chest.dx * 0.3, z - chest.dy * 0.3), z - chest.dy * 0.04);
+    this.root.position.set(x - chest.dx * CLEAR[look], floor(x - chest.dx * 0.3, z - chest.dy * 0.3), z - chest.dy * CLEAR[look]);
     // A grand one is a good deal bigger.
     this.root.scale.setScalar(chest.grand ? 1.2 * 1.3 : 1.2);
     this.root.rotation.y = Math.atan2(-chest.dx, -chest.dy);
@@ -212,7 +218,7 @@ export class ChestView {
       this.t += dt;
       const t = this.t - (magic ? 0.45 : 0), k = Math.min(1, Math.max(0, t / 0.38));
       // Thrown open, and it bounces off the wall once.
-      this.lid.rotation.x = -OPEN * (k < 1 ? k * k * (3 - 2 * k) : 1 - Math.max(0, Math.sin((t - 0.38) * 16)) * 0.09 * Math.exp(-(t - 0.38) * 5));
+      this.lid.rotation.x = -(this.chest.grand ? GRAND_OPEN : OPEN) * (k < 1 ? k * k * (3 - 2 * k) : 1 - Math.max(0, Math.sin((t - 0.38) * 16)) * 0.09 * Math.exp(-(t - 0.38) * 5));
       if (magic && t < 0) this.lid.rotation.x = -0.05 * R();
     }
     if (!magic) return;

@@ -10,7 +10,7 @@ import { runCommand } from "../src/game/commands";
 import { Game } from "../src/game/game";
 import { Monster } from "../src/game/monster";
 import { Player } from "../src/game/player";
-import { WAYPOINT_SECS, hasWaypoint, waypointMark, waypointOf, wokenWaypoints } from "../src/game/waypoints";
+import { WAYPOINT_SECS, hasWaypoint, startWaypoint, touchWaypoint, waypointMark, waypointOf, wokenWaypoints } from "../src/game/waypoints";
 
 const dir = new URL("../public/data/", import.meta.url);
 await loadData(undefined, async (n) => JSON.parse(readFileSync(new URL(`${n}.json`, dir), "utf8")));
@@ -18,6 +18,20 @@ let fails = 0;
 const check = (ok: boolean, what: string) => { if (!ok) { fails++; console.log("FAIL", what); } else console.log("ok  ", what); };
 
 check([1, 4, 7, 10, 13].every((d) => hasWaypoint("BRANCH_DUNGEON", d)) && ![2, 3, 5, 6, 15].some((d) => hasWaypoint("BRANCH_DUNGEON", d)), "on D:1 and every third floor after");
+
+// It can be heard when it wakes, once, and when it begins to carry you.
+{
+  const g = new Game(new Player("Listener", DATA.species.SP_HUMAN, DATA.jobs.JOB_FIGHTER), planDungeon());
+  g.enterLevel("BRANCH_DUNGEON", 1, { kind: "start" });
+  for (const m of [...g.level.monsters]) g.level.removeMonster(m);
+  const [x, y] = waypointOf(g.level)!, heard: string[] = [];
+  g.hooks.sfx = (e) => { if (e.k === "waypoint") heard.push(e.wakes ? "wakes" : "carries"); };
+  g.player.px = x + 0.5; g.player.py = y + 0.5;
+  touchWaypoint(g, x, y); touchWaypoint(g, x, y);
+  g.player.marks.set(waypointMark("BRANCH_DUNGEON:4"), 1);
+  startWaypoint(g, "BRANCH_DUNGEON:4");
+  check(heard.join() === "wakes,carries", `a waypoint is heard as it wakes and as it carries you (${heard.join()})`);
+}
 
 // Where they turn up.
 {

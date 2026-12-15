@@ -4,12 +4,12 @@ import { DATA, loadData } from "../src/data";
 import { F } from "../src/dungeon/feature";
 import { planDungeon } from "../src/dungeon/population";
 import { Game } from "../src/game/game";
-import { resetIdentification } from "../src/game/items";
+import { ID, newItem, resetIdentification } from "../src/game/items";
 import { blocksWay, isKeeper, onDisplay, shopInReach, staffShops } from "../src/game/keepers";
 import type { Monster } from "../src/game/monster";
 import { Player } from "../src/game/player";
 import { deserializeGame, serializeGame } from "../src/game/save";
-import type { Shop } from "../src/game/shops";
+import { type Shop, soldUnidentified } from "../src/game/shops";
 import { speaks, talkTo } from "../src/game/talk";
 
 const dir = new URL("../public/data/", import.meta.url);
@@ -129,5 +129,16 @@ const closed = (g: Game) => g.level.get(22, 20) === F.ABANDONED_SHOP;
   check(shops > 10 && !bad, `every shop has its keeper (${shops} shops)`);
   check(!cut, "no stall stands in the way");
 }
+// What is marked as unidentified: gear and unknown kinds in antique shops, nothing elsewhere.
+{
+  const at = (type: Shop["type"]) => ({ type }) as Shop;
+  const sword = newItem("weapon", "WPN_LONG_SWORD"), potion = newItem("potion", "POT_HASTE");
+  resetIdentification();
+  check(soldUnidentified(sword, at("antique weapon")) && soldUnidentified(potion, at("antiques")), "antique shops mark gear and unknown potions as unidentified");
+  check(!soldUnidentified(sword, at("weapon")) && !soldUnidentified(potion, at("distillery")), "other shops mark nothing");
+  ID.identify(potion);
+  check(!soldUnidentified(potion, at("antiques")), "nor is a potion you know marked");
+}
+
 console.log(fails ? `${fails} failed` : "all ok");
 process.exit(fails ? 1 : 0);

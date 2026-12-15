@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { loadData, DATA } from "../src/data";
 import { planDungeon } from "../src/dungeon/population";
+import { spawnMonster } from "../src/dungeon/builder";
+import { F } from "../src/dungeon/feature";
 import { Game } from "../src/game/game";
 import { resetIdentification } from "../src/game/items";
 import { Player } from "../src/game/player";
@@ -41,4 +43,33 @@ for (let run = 0; run < 4; run++) {
   }
   console.log(`run ${run}: travel${travel}`);
   console.log(`run ${run}: ${t.toFixed(0)}s game time, ${starts} starts, stops=[${[...new Set(stops)].slice(0, 6).join(" | ")}] last="${stops.at(-1)}", explored ${(100 * seen / reachable).toFixed(1)}% of reachable, items left autopickable: ${l.items.filter(fi => g.wouldAutoPickup(fi.item)).length}, gold=${g.player.gold}`);
+}
+
+// An enemy in view doesn't end it; one that notices you does.
+{
+  let fails = 0;
+  const check = (ok: boolean, what: string) => { if (!ok) fails++; console.log(ok ? "ok  " : "FAIL", what); };
+  const g = new Game(new Player("T", DATA.species.SP_HUMAN, DATA.jobs.JOB_FIGHTER), planDungeon()), l = g.level, p = g.player;
+  for (const m of [...l.monsters]) l.removeMonster(m);
+  l.items.length = 0;
+  for (let y = 5; y < 35; y++) for (let x = 5; x < 45; x++) l.set(x, y, F.FLOOR);
+  p.px = 10.5; p.py = 20.5;
+  const m = spawnMonster(l, DATA.monsterByName.get("orc")!, 15, 20, 1)!, ex = new AutoExplore(g);
+  m.state = "wander";
+  g.updateVisibility();
+  check(g.visibleHostiles().length === 1 && g.noticedBy().length === 0, "an orc is in view, and unaware");
+  ex.start();
+  check(ex.active, "exploring starts all the same");
+  const at = [p.px, p.py];
+  for (let i = 0; i < 20; i++) { m.state = "wander"; ex.update(1 / 30); }
+  check(ex.active && Math.hypot(p.px - at[0], p.py - at[1]) > 0.5, "and goes on");
+  let why: string | undefined;
+  ex.onStop = (r) => { why = r; };
+  m.state = "hunt";
+  g.updateVisibility();
+  ex.update(1 / 30);
+  check(!ex.active && why === "monster", "it stops once the orc has noticed you");
+  ex.start();
+  check(!ex.active, "and doesn't start again while it is after you");
+  process.exit(fails ? 1 : 0);
 }

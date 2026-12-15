@@ -11,6 +11,7 @@ import type { Game } from "./game";
 import { keepsShop } from "./keepers";
 import { addRemains, addStain } from "./marks";
 import type { Monster } from "./monster";
+import { settlePatrols } from "./patrols";
 import { type Piece, type PieceKind, touch } from "./setpieces";
 import { talkOn } from "./talk";
 
@@ -25,7 +26,7 @@ export function busyWith(m: Monster): Busy | undefined {
   return undefined;
 }
 
-function occupy(m: Monster, what: Habit, x: number, y: number): void {
+export function occupy(m: Monster, what: Habit, x: number, y: number): void {
   m.status.set(`${PREFIX}${what}:${x}:${y}`, FOREVER);
   m.state = "wander";
 }
@@ -149,6 +150,8 @@ export function settleHabits(g: Game): void {
     addRemains(l, { def: prey.id, x: meal[0] + 0.5, y: meal[1] + 0.5, a: rand() * 6.28, size: 0.8, t: g.time - 40 });
     addStain(l, g.time - 40, "blood", meal[0] + 0.5, meal[1] + 0.5, 0.95, 0x7a0c08);
   }
+  // Whoever is left over may be walking their rounds.
+  settlePatrols(g, open((m) => people(m) && !m.flies()), (m, x, y) => free(l, x, y) && put(g, m, x, y));
 }
 
 // ------------------------------------------------------------------ what is this?

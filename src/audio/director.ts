@@ -386,6 +386,16 @@ export class AudioDirector {
         }
         break;
       }
+      case "waypoint": {
+        const at = { x: e.x, y: e.y };
+        SOUND.play("ward", { ...at, volume: e.wakes ? 0.8 : 0.7, rate: e.wakes ? 0.8 : 0.65 });
+        // Old stone stirs, and the crystal over it rings up a chord.
+        if (e.wakes) {
+          SOUND.play("hit_stone", { ...at, volume: 0.6, rate: 0.5 });
+          [0.85, 1.275, 1.7].forEach((rate, i) => setTimeout(() => SOUND.play("bell", { ...at, volume: 0.6 - i * 0.12, rate }), 180 + i * 190));
+        } else SOUND.play("bell", { ...at, volume: 0.35, rate: 0.64 });
+        break;
+      }
       case "stairs": SOUND.play("stairs", { volume: 0.8 }); break;
       case "levelUp": SOUND.play("level_up", { volume: 0.7 }, "ui"); break;
       case "orbTaken": SOUND.orbTaken(); break;

@@ -198,6 +198,9 @@ tr.dragrow:hover { background: rgba(255, 255, 255, 0.05); }
 .shop-row:hover { background: rgba(255, 255, 255, 0.05); }
 .shop-row.sel { border-color: var(--accent); background: rgba(255, 208, 96, 0.08); }
 .shop-ic { position: relative; width: 32px; height: 32px; display: inline-block; flex: none; }
+.unid { font-size: 11px; font-weight: normal; color: #ffb35c; border: 1px solid #8a5a24; border-radius: 3px; padding: 0 4px; margin-left: 4px; white-space: nowrap; }
+.unid-q { position: absolute; right: -3px; bottom: -4px; color: #ffb35c; font-size: 16px; line-height: 1; text-shadow: 0 0 2px #000, 0 0 3px #000, 1px 1px 0 #000; }
+.unid-note { color: #ffb35c; margin-top: 4px; }
 .shop-ic img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 .shop-ic.glyph { text-align: center; line-height: 32px; font-size: 18px; }
 .altar-ic { width: 48px; height: 48px; image-rendering: pixelated; vertical-align: middle; }

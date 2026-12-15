@@ -9,6 +9,7 @@ import { GXM, GYM, TILE, WALL_HEIGHT } from "../constants";
 import { AIR_OUT, AIR_SIDE, balconyCell, facesOut } from "../dungeon/balcony";
 import { F } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
+import { WALLED } from "../game/setpieces";
 import { skyPortalMaterial, sunDirection } from "./sky";
 import { AIR_DOWN, AIR_UP, type Terrain, hash2 } from "./terrain";
 import { type Sky, outlooks, skyOver } from "./themes";
@@ -233,6 +234,8 @@ export class Outlook {
 
   private eligible(x: number, y: number, dx: number, dy: number): boolean {
     const l = this.level, T = this.terrain;
+    // Boards, signs, dials and the like hang on a wall, not across a window.
+    if (l.pieces?.some((p) => p.x === x + dx && p.y === y + dy && WALLED.has(p.kind))) return false;
     if (!l.inBounds(x, y) || l.get(x, y) !== F.FLOOR || T.deck(x, y) || !facesOut(l, x, y, dx, dy)) return false;
     const f = l.get(x + dx, y + dy);
     if (f === F.CLEAR_ROCK || f === F.CLEAR_STONE || f === F.CLEAR_PERMAROCK) return false;
