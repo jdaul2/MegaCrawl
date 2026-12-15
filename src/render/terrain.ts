@@ -10,7 +10,7 @@ import { GXM, GYM, TILE, WALL_HEIGHT } from "../constants";
 import { AIR_OUT, AIR_SIDE, balconyCell } from "../dungeon/balcony";
 import { F, isWallLike } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
-import { type Theme, themeOf } from "./themes";
+import { type Theme, themeFor } from "./themes";
 
 const CW = GXM + 1, CH = GYM + 1;
 /** Rooms larger than this are landscapes: they roll instead of having one level. */
@@ -55,7 +55,7 @@ export class Terrain {
   readonly sky: boolean;
 
   constructor(private readonly level: Level) {
-    this.theme = themeOf(level.branch);
+    this.theme = themeFor(level);
     this.sky = !!this.theme.sky;
     const seed = [...level.key].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7);
     for (const b of level.balconies ?? []) for (let row = 1; row <= AIR_OUT; row++) for (let i = -AIR_SIDE; i <= AIR_SIDE; i++) {

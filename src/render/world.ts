@@ -31,6 +31,7 @@ import { type Lever, pulled } from "../game/secrets";
 import { godDef } from "../game/religion";
 import { gateColour } from "../dungeon/special";
 import { dungeonTile } from "../ui/tiles";
+import { UNREST } from "./themes";
 
 const FLOOR_PX = 32;
 /** Self-illumination for Crawl's (dark, 2D-lit) level tiles. */
@@ -211,6 +212,7 @@ export class LevelView {
     const old = this.retire();
     this.doors = [];
     this.animated = [];
+    this.statues = [];
     this.lanterns = [];
     this.waterMats = [];
     this.waypoints = [];
@@ -323,6 +325,9 @@ export class LevelView {
     this.disposables = v.disposables; this.stalls = v.stalls; this.decor = v.decor; this.outlook = v.outlook; this.weatherFx = v.weatherFx; this.skyDome = v.skyDome; this.terrain = v.terrain;
     this.doors = v.doors; this.animated = v.animated; this.lanterns = v.lanterns; this.waterMats = v.waterMats; this.floorTex = v.floorTex; this.floorCtx = v.floorCtx;
     this.trapViews = v.trapViews;
+    // Statues that have turned stay so.
+    if (UNREST.on) for (const s of v.statues) { const was = this.statues.find((o) => o.position.distanceToSquared(s.position) < 0.01); if (was) s.rotation.y = was.rotation.y; }
+    this.statues = v.statues;
     this.waypoints = v.waypoints;
     this.rockShade = v.rockShade;
     // A lever that was swinging goes on from where it was.
@@ -866,7 +871,7 @@ export class LevelView {
   }
 
   private addStatue(x: number, y: number): void {
-    if (this.level.pieces?.some((p) => p.x === x && p.y === y && OWN_STATUE.has(p.kind))) return;
+    if (this.level.pieces?.some((p) => p.x === x && p.y === y && OWN_STATUE.has(p.kind) || p.kind === "landmark" && Math.abs(p.x - x) <= 1 && Math.abs(p.y - y) <= 1)) return;
     const g = new THREE.Group(), base = new THREE.Mesh(this.track(altarBlock()), this.track(stuff("stone", 0x84868c, { flatShading: true })));
     base.scale.set(0.82, 0.75, 1.15);
     base.position.y = 0.3;
@@ -876,7 +881,24 @@ export class LevelView {
     g.rotation.y = Math.floor(hash2(x, y) * 4) * (Math.PI / 2);
     g.position.set((x + 0.5) * TILE, this.gy(x, y), (y + 0.5) * TILE);
     this.group.add(g);
+    this.statues.push(g);
   }
+  private statues: THREE.Group[] = [];
+
+  /** With the Orb on its way out, they turn to face whoever carries it, whenever they aren't looked at. */
+  private watch(dt: number, cam: THREE.Vector3): void {
+    for (const s of this.statues) {
+      const dx = cam.x - s.position.x, dz = cam.z - s.position.z, d = Math.hypot(dx, dz);
+      if (d > 14 * TILE || d < 0.5 || (-dx * this.gaze.x - dz * this.gaze.z) / d > 0.45) continue;
+      const off = Math.atan2(-dx, -dz) - s.rotation.y;
+      s.rotation.y += Math.atan2(Math.sin(off), Math.cos(off)) * Math.min(1, dt * 6);
+    }
+  }
+  /** Which way the player looks. */
+  readonly gaze = new THREE.Vector3(0, 0, -1);
+
+  /** The light is no longer what it was: all of it is made again, beside this one (see stage()). */
+  restage(): void { if (!this.next) this.stage(); }
 
   private addFountain(x: number, y: number, wet: boolean, blessed = false): void {
     const stone = this.track(stuff("stone", 0x8a8c98, { flatShading: true }, 1.3));
@@ -1094,6 +1116,7 @@ export class LevelView {
     // The ears hear rain at the openings while it rains.
     if (this.heardWeather !== (this.weather ?? "")) { this.heardWeather = this.weather ?? ""; this.heard = undefined; }
     this.decor?.update(dt, time, cam, viewScale);
+    if (UNREST.on) this.watch(dt, cam);
     for (const d of this.doors) {
       const target = d.cells.some(([x, y]) => this.level.get(x, y) === F.OPEN_DOOR) ? 1 : 0;
       d.open += Math.sign(target - d.open) * Math.min(Math.abs(target - d.open), dt * 4);

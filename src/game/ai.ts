@@ -9,7 +9,10 @@ import { hiredAct, mercIdle, mercMend, orbGreed } from "./mercs";
 import { acReduce, applyAttackFlavour, applyBrand, attackVerb, cap, monAttackDamage, monToHit, testHit } from "./combat";
 import type { Game } from "./game";
 import { afterBlock } from "./gear";
+import { busyWith, disturb, findsSomething } from "./habits";
+import { innards } from "./innards";
 import { isGun, shotName } from "./items";
+import { drip } from "./marks";
 import type { Monster } from "./monster";
 import type { Player } from "./player";
 import { keepsShop } from "./keepers";
@@ -93,6 +96,8 @@ export function facing(g: Game, m: Monster): { x: number; y: number } | undefine
   if (m.yaw !== undefined) return { x: m.px - Math.sin(m.yaw) * 2, y: m.py - Math.cos(m.yaw) * 2 };
   // Those for hire look at whoever comes by.
   if (isMerc(m) && m.state !== "hunt" && g.seen.has(m.uid) && Math.hypot(g.player.px - m.px, g.player.py - m.py) < 5.5) return { x: g.player.px, y: g.player.py };
+  const busy = m.state === "wander" && busyWith(m);
+  if (busy) return { x: busy.x + 0.5, y: busy.y + 0.5 };
   if (hasStatus(m, "paralysed") || hasStatus(m, "petrified") || (m.state !== "hunt" && m.attackAnim <= 0)) return undefined;
   if (m.foeUid !== undefined) {
     const t: Actor | undefined = m.foeUid === g.player.uid ? g.player : g.level.monsters.find((o) => o.uid === m.foeUid);
@@ -158,11 +163,13 @@ function act(g: Game, m: Monster, grace: boolean): number {
   if (m.isFirewood()) { m.foeUid = undefined; return 0; }
   if (hasStatus(m, "dazed") && oneChanceIn(2)) return 10;
 
+  const busy = busyWith(m);
   if (foe && m.team === "hostile" && foe === p && m.state === "wander") {
-    // Noticing check for wandering monsters
-    if (rand() > Math.min(0.9, (3 * (m.def.hd * 3 + 11)) / p.stealth())) return wander(g, m);
+    // Noticing check for wandering monsters; those busy with something look up less often.
+    if (rand() > Math.min(0.9, (3 * (m.def.hd * 3 + 11)) / p.stealth()) * (busy ? 0.35 : 1)) return wander(g, m);
     m.state = "hunt";
   }
+  if (busy && m.state !== "wander") disturb(g, m);
 
   // Fleeing
   if (m.state !== "flee" && m.hp < m.maxHp * 0.2 && m.def.intelligence !== "brainless" && !m.def.flags.includes("no_flee") && !m.def.unique && oneChanceIn(8)) {
@@ -427,6 +434,7 @@ function doStep(g: Game, m: Monster, x: number, y: number): number {
     if (g.seen.has(m.uid)) g.msg(`${cap(m.name(true))} opens a door.`, "darkgrey");
     return m.cost("move");
   }
+  if (m.hp < m.maxHp / 3 && !m.flies()) { const i = innards(m); if (i.wet) drip(g, m, i.cols); }
   m.moveFromX = m.px;
   m.moveFromY = m.py;
   l.moveMonster(m, x, y);
@@ -495,7 +503,8 @@ function wander(g: Game, m: Monster): number {
   if (m.stationary()) return 0;
   // Whoever talks stands still for it.
   if (g.time < (m.marks.get("chat_until") ?? 0)) return m.cost("move");
-  if (m.def.flags.includes("no_wander") || oneChanceIn(4)) return m.cost("move");
+  if (m.def.flags.includes("no_wander") || busyWith(m) || oneChanceIn(4)) return m.cost("move");
+  findsSomething(g, m);
   if (m.wanderX < 0 || (m.wanderX === m.tx && m.wanderY === m.ty) || oneChanceIn(40)) {
     const spot = g.level.randomFloor((x, y) => Math.abs(x - m.tx) + Math.abs(y - m.ty) < 20);
     if (spot) { m.wanderX = spot[0]; m.wanderY = spot[1]; }

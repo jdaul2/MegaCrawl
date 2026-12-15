@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { TILE } from "../constants";
 import type { Prop } from "../game/props";
-import type { Innards, Shape } from "./gore";
+import type { Innards, Shape } from "../game/innards";
 import type { VfxCombat } from "./vfxcombat";
 import { elementOf } from "./vfxpresets";
 import { R, V, pickc, randUnit, rr } from "./vfxcore";

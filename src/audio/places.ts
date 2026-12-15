@@ -84,6 +84,7 @@ export function audible(l: Level, around: Surroundings | undefined, px: number, 
     if (kind === "leaves" && (!around || around.roofed(x, y))) continue;
     if (kind) add({ kind, x: x + 0.5, y: y + 0.5, h: HEIGHT[kind] ?? 0, cx: x, cy: y });
   }
+  for (const p of l.pieces ?? []) if (p.kind === "campfire") add({ kind: "fire", x: p.x + 0.5, y: p.y + 0.5, h: 0.2, cx: p.x, cy: p.y, loud: 1.6 });
   for (const [i, c] of l.clouds) if (c.type === "fire") { const x = i % l.w, y = Math.floor(i / l.w); add({ kind: "fire", x: x + 0.5, y: y + 0.5, h: 0.4, cx: x, cy: y, loud: 2.5 }); }
   for (const s of around?.spots ?? []) if (s.prop === undefined || !l.broken?.has(s.prop)) add(s);
   const out: Spot[] = [];

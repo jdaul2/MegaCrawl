@@ -389,6 +389,7 @@ export class AudioDirector {
       case "stairs": SOUND.play("stairs", { volume: 0.8 }); break;
       case "levelUp": SOUND.play("level_up", { volume: 0.7 }, "ui"); break;
       case "orbTaken": SOUND.orbTaken(); break;
+      case "arrive": if (e.who === this.game.player.uid) this.ambience.arrive(e.branch, e.x, e.y); break;
       case "quake": SOUND.quake(e.power); break;
       case "finale":
         switch (e.s) {

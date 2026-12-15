@@ -4,15 +4,20 @@ import { TILE } from "../constants";
 import { DATA } from "../data";
 import type { Actor } from "../game/actor";
 import type { SfxEvent } from "../game/game";
+import { type Fate, bursts as burstsOf, fateOf } from "../game/fate";
+import { type Innards, innards } from "../game/innards";
 import type { Item } from "../game/items";
 import type { Monster } from "../game/monster";
 import { smash } from "./breakage";
-import { type Fate, fateOf, playFate } from "./fates";
-import { Gore, innards, splatCanvas } from "./gore";
+import { playFate } from "./fates";
+import { Gore, splatCanvas } from "./gore";
 import type { Design } from "./legends";
 import { SPIN } from "./swing";
 import { R, V, pickc, randUnit, rr } from "./vfxcore";
 import { COLS, type Element, VfxPresets, elementOf } from "./vfxpresets";
+
+/** What blood is drawn as by those who would rather not see any. */
+const DRY = { cols: [0x8a8278, 0x6a645a, 0xa09888], wet: false, chunks: [] };
 
 export type Heights = (a: Actor) => { top: number; mid: number };
 type Touch = "blade" | "blunt" | "pierce" | "fist";
@@ -56,6 +61,8 @@ export class VfxCombat extends VfxPresets {
   readonly fate = new WeakMap<Monster, { fate: Fate; delay: number; dir: THREE.Vector3 }>();
   /** Told when a blow is felt, so the renderer can move the camera, weapon and victim. */
   onBlow?: (what: "land" | "clang" | "wall" | "kill", strength: number) => void;
+  /** Blood is shown (an option). */
+  bloody = true;
   onHurt?: (from: Actor | undefined, strength: number) => void;
   onBlock?: () => void;
   /** Somebody else's shield. */
@@ -223,7 +230,7 @@ export class VfxCombat extends VfxPresets {
       }
       case "hit": if (!e.target.isPlayer && (e.by === undefined || this.near(e.target))) this.strikeMonster(e.target as Monster, e.dmg, e.weapon, !!e.stab, h, e.by !== undefined); break;
       case "wound": if (this.near(e.m)) this.wound(e.m, e.dmg, e.src, e.kind, h, e.by !== undefined); break;
-      case "monDie": if (this.near(e.m)) this.death(e.m, e.dmg ?? 0, e.src ?? null, e.kind ?? "", h); break;
+      case "monDie": if (this.near(e.m)) this.death(e.m, e.dmg ?? 0, e.src ?? null, e.kind ?? "", h, e); break;
       case "block": {
         const c = e.who.isPlayer ? this.anchor(0.6, 0.2) : V(e.who.px * TILE, h(e.who).mid, e.who.py * TILE);
         const out = e.who.isPlayer ? this.fwd() : randUnit();
@@ -297,7 +304,7 @@ export class VfxCombat extends VfxPresets {
   /** The player's weapon meets a monster. */
   private strikeMonster(m: Monster, dmg: number, w: Item | undefined, stab: boolean, h: Heights, theirs = false): void {
     if (!theirs) this.struck = true;
-    const c = theirs ? V(m.px * TILE, h(m).mid, m.py * TILE) : this.gap(m, h), dir = theirs ? randUnit().setY(-0.3).normalize() : this.blow.dir.clone(), touch = touchOf(w), stuff = innards(m);
+    const c = theirs ? V(m.px * TILE, h(m).mid, m.py * TILE) : this.gap(m, h), dir = theirs ? randUnit().setY(-0.3).normalize() : this.blow.dir.clone(), touch = touchOf(w), stuff = this.stuffOf(m);
     const frac = dmg / Math.max(1, m.maxHp), big = stab || frac > 0.35 || dmg >= 20, strength = Math.min(1, 0.3 + frac * 0.8 + dmg / 60);
     const brand = brandCols(w);
     const size = Math.min(1.3, 0.5 + m.sizeScale() * 0.25) * (big ? 1.25 : 1);
@@ -353,7 +360,7 @@ export class VfxCombat extends VfxPresets {
     // Fire, poison and the like only make it flash.
     if (!phys) { this.onWound?.(m, V(), 0); return; }
     const mine = kind !== "missile" && kind !== "frag" && !!src?.isPlayer;
-    const stuff = innards(m), c = mine ? this.gap(m, h) : V(m.px * TILE, h(m).mid, m.py * TILE);
+    const stuff = this.stuffOf(m), c = mine ? this.gap(m, h) : V(m.px * TILE, h(m).mid, m.py * TILE);
     const away = src && src !== m ? V(m.px - src.px, 0, m.py - src.py).normalize() : randUnit().setY(0);
     // Blades carry the spray along with them; everything else knocks it out of the back.
     const dir = mine ? away.clone().multiplyScalar(0.7).add(this.blow.dir) : away.clone();
@@ -394,14 +401,26 @@ export class VfxCombat extends VfxPresets {
     }
   }
 
-  private death(m: Monster, dmg: number, src: Actor | null, kind: string, h: Heights): void {
+  private stuffOf(m: Monster): Innards {
+    const s = innards(m);
+    return this.bloody || !s.wet ? s : { ...s, ...DRY };
+  }
+
+  /** A pool where something died, unless the floor keeps one itself (game/marks.ts). */
+  pool(m: Monster, x: number, z: number, size: number, colour: number, grow?: number): void {
+    if (!this.marked.has(m)) this.gore.stain(x, z, size, colour, grow);
+  }
+  private marked = new WeakSet<Monster>();
+
+  private death(m: Monster, dmg: number, src: Actor | null, kind: string, h: Heights, told: { fate?: Fate | ""; burst?: boolean; marked?: boolean }): void {
     if (/banish|slimify|dismiss/.test(kind)) return;
-    const stuff = innards(m), hh = h(m), size = m.sizeScale(), mine = kind === "melee" && !!src?.isPlayer;
+    if (told.marked) this.marked.add(m);
+    const stuff = this.stuffOf(m), hh = h(m), size = m.sizeScale(), mine = kind === "melee" && !!src?.isPlayer;
     const c = V(m.px * TILE, hh.mid, m.py * TILE);
     const dir = src && src !== m ? V(m.px - src.px, 0, m.py - src.py).normalize() : V();
     if (mine) dir.multiplyScalar(0.8).addScaledVector(this.blow.dir, 0.6);
     const over = dmg / Math.max(1, m.maxHp);
-    const violent = over > 0.7 || /explo|overload/.test(kind), fate = fateOf(m, kind, src?.weapon());
+    const violent = over > 0.7 || /explo|overload/.test(kind), fate = told.fate === undefined ? fateOf(m, kind, src?.weapon()) : told.fate || undefined;
     if (fate) {
       const delay = mine ? this.reach(m) : 0;
       dir.setY(0);
@@ -413,7 +432,7 @@ export class VfxCombat extends VfxPresets {
       if (mine) this.after(delay, () => this.onBlow?.("kill", Math.min(1, 0.5 + size * 0.25)));
       return;
     }
-    const bursts = stuff.shatters || over > 0.7 || /explo|frag|finale|overload|execution|moonbeam/.test(kind) || R() < 0.15;
+    const bursts = told.burst ?? burstsOf(m, kind, dmg);
     if (bursts) this.burst.set(m, mine ? this.reach(m) : 0);
     if (m.summonedFor > 0 && !fate) this.after(0.05, () => this.smoke(m.px, m.py, 0.8));
     this.after(mine ? this.reach(m) : 0, () => {
@@ -436,7 +455,7 @@ export class VfxCombat extends VfxPresets {
         for (let i = 0; i < (bursts ? 9 : 4); i++) this.gore.splash(p, randUnit().setY(rr(-0.2, 0.5)).add(dir).normalize(), 3, rr(0.35, 1), pickc(stuff.cols), TILE);
         // A pool spreads where it fell.
         const x = c.x + dir.x * 0.5, z = c.z + dir.z * 0.5;
-        this.after(bursts ? 0.1 : 0.5, () => this.gore.stain(x, z, 0.8 + size * 0.7, stuff.cols[1 % stuff.cols.length], 1.6));
+        this.after(bursts ? 0.1 : 0.5, () => this.pool(m, x, z, 0.8 + size * 0.7, stuff.cols[1 % stuff.cols.length], 1.6));
         if (bursts) for (let i = 0; i < 4; i++) this.gore.stain(c.x + rr(-0.9, 0.9), c.z + rr(-0.9, 0.9), rr(0.3, 0.8), pickc(stuff.cols));
       }
       this.spray(V(c.x, 0.2, c.z), { cols: [0x5a5048, 0x403830], n: 8, speed: [0.3, 1], life: [0.8, 1.4], size: [0.3, 0.5], grow: 2, flat: true, norm: true, alpha: 0.4, drag: 1.5 });
@@ -491,10 +510,10 @@ export class VfxCombat extends VfxPresets {
     this.onHurt?.(from, 0.25 + s * 0.75);
     if (from) {
       const p = this.real(this.anchor(0.55, 0.35)), away = V(from.px - this.playerX, 0, from.py - this.playerY).normalize();
-      this.gore.spurt(p, away.setY(0.5).normalize(), 6 + Math.round(s * 22), [0x900010, 0xb01020], [1, 3.5], 0.8, 0.35);
-      this.gore.stain(this.playerX * TILE + rr(-0.5, 0.5), this.playerY * TILE + rr(-0.5, 0.5), rr(0.15, 0.3 + s * 0.4), 0x7a0010);
+      if (this.bloody) this.gore.spurt(p, away.setY(0.5).normalize(), 6 + Math.round(s * 22), [0x900010, 0xb01020], [1, 3.5], 0.8, 0.35);
+      if (this.bloody) this.gore.stain(this.playerX * TILE + rr(-0.5, 0.5), this.playerY * TILE + rr(-0.5, 0.5), rr(0.15, 0.3 + s * 0.4), 0x7a0010);
     }
-    if (s < 0.15) return;
+    if (s < 0.15 || !this.bloody) return;
     // Which side of the screen the blow came from.
     const f = this.fwd(), dx = from ? from.px - this.playerX : 0, dy = from ? from.py - this.playerY : 0;
     const right = from ? (dx * -f.z + dy * f.x) / (Math.hypot(dx, dy) || 1) : 0;

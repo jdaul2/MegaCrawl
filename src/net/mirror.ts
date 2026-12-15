@@ -9,6 +9,7 @@ import { F, isSolid } from "../dungeon/feature";
 import { Level } from "../dungeon/level";
 import { type Actor, hasStatus, tileX, tileY } from "../game/actor";
 import type { Chest } from "../game/chests";
+import { type Remains, type Stain, marksOf } from "../game/marks";
 import type { Piece } from "../game/setpieces";
 import type { Hired } from "../game/mercs";
 import { weaponDelaySeconds } from "../game/combat";
@@ -393,6 +394,16 @@ export class NetGame extends Game {
     for (const i of s.ch ?? []) if (l.chests?.[i]) l.chests[i].open = true;
     for (const [i, p] of (s.pc ?? []) as [number, Piece][]) { l.pieces ??= []; if (l.pieces[i]) Object.assign(l.pieces[i], p); else l.pieces[i] = p; }
     for (const i of s.pz ?? []) if (l.puzzles?.[i]) l.puzzles[i].done = 1;
+    if (s.mk) {
+      const k = marksOf(l), { s: stains = [], r = [], x = [] } = s.mk as { s?: Stain[]; r?: Remains[]; x?: number[] };
+      const put = <T extends { id: number }>(was: T[], now: T[]): T[] => {
+        const by = new Map(was.filter((m) => !x.includes(m.id)).map((m) => [m.id, m]));
+        for (const m of now) by.set(m.id, m);
+        return [...by.values()];
+      };
+      k.stains = put(k.stains, stains);
+      k.remains = put(k.remains, r);
+    }
     if (s.wx) l.weather = { kind: s.wx[0], until: s.wx[1] };
     if (s.ar) l.incoming = s.ar;
     if (s.o) {

@@ -34,6 +34,7 @@ ON = {
     "seeRead": "Seeing an enemy read a magic scroll in the middle of a fight: alarmed, shouting to stop it.", "seeDrink": "Seeing an enemy gulp down a potion mid-fight: scornful, shouting.",
     "allySeeRead": "To a companion who just read a magic scroll: curious and a little wary.", "allySeeDrink": "To a companion who just drank a potion: concerned, quiet.",
     "rumor": "Passing on a rumour to a fellow traveller, in a low, confiding voice, as if telling a story by a fire. Intrigued, a little uneasy.",
+    "body": "Coming upon a fresh body in a dark corridor: shocked, hushed, looking around for whoever did it.", "wreck": "Finding something smashed that was whole a while ago: puzzled, suspicious, muttering.",
     "weather": "Noticing weather blowing in from outside, deep in a dungeon: wondering, quiet, a little homesick.",
     "moon": "Glancing out at a moon that has a face and seems to stare back: hushed, uneasy, creeped out, half to themselves.",
     "vista": "Stepping out onto a high balcony after days underground, breathing fresh air and taking in a vast view: awed, relieved, quietly glad.",

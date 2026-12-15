@@ -152,6 +152,8 @@ export interface Snap {
   /** Pieces of puzzles and scenes that have changed, whole, by index; puzzles solved since. */
   pc?: [number, unknown][];
   pz?: number[];
+  /** Stains and remains (game/marks.ts): new or changed ones, and the ids of those that are gone. */
+  mk?: { s?: unknown[]; r?: unknown[]; x?: number[] };
   /** The weather blowing in: its kind ("" for none) and until when. */
   wx?: [string, number];
   /** Fliers on their way in from the sky, whenever that changes: as level.incoming. */

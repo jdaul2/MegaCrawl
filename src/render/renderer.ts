@@ -29,10 +29,14 @@ import { LauncherView } from "./launcherview";
 import { shared as lightmap } from "./lightmap";
 import { Outside, type Space } from "./outside";
 import { SnareView } from "./snare";
-import { daylight } from "./themes";
+import { UNREST, daylight } from "./themes";
 import { type Design, designOf } from "./legends";
 import { MonsterView, outfit } from "./monsters";
+import { MAX_REMAINS, type Remains } from "../game/marks";
 import { OPTIONS, onOptions } from "../ui/options";
+import { BodiesView, leavesBody } from "./bodies";
+import { MarksView } from "./marks";
+import { TracksView, footOf } from "./tracks";
 import { BRAND_COLOUR, Vfx } from "./vfx";
 import { sunDirection, watchMoon } from "./sky";
 import { SOUND } from "../audio/sound";
@@ -42,6 +46,8 @@ import { LevelView } from "./world";
 import { SEEN } from "./pieceview";
 import { hiddenFrom } from "../game/setpieces";
 import { Grade, type GradeLevels } from "./grade";
+import { Critters } from "./critters";
+import { gust, stir } from "./sway";
 import { type ProjView, animateProjectile, buildProjectile, disposeProjectile, endProjectile, lookOf } from "./projlook";
 import { weatherNow } from "../game/weather";
 
@@ -71,6 +77,9 @@ const INDOORS = { ambient: 3.6, above: 4.5, near: 8, far: 24 };
 /** A branch's darkness in the distance, light enough to see shapes against. */
 const haze = (c: number): number => [16, 8, 0].reduce((sum, b) => sum + (Math.min(255, Math.round(14 + ((c >> b) & 255) * 1.9)) << b), 0);
 
+/** Where breath shows. */
+const COLD = /ICE_CAVE|COCYTUS/;
+
 export class Renderer {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -80,6 +89,12 @@ export class Renderer {
   private levelView?: LevelView;
   readonly monsterViews = new Map<number, MonsterView>();
   private dyingViews: MonsterView[] = [];
+  /** What the floor remembers. */
+  private marks = new MarksView();
+  private tracks = new TracksView();
+  private bodies = new BodiesView(document.body.classList.contains("touch") ? 30 : MAX_REMAINS);
+  /** What will be left of those who have just died. */
+  private lies = new WeakMap<Monster, Remains>();
   private itemViews = new Map<number, THREE.Object3D>();
   /** Things shot or thrown. */
   private projViews = new Map<number, { mesh: THREE.Mesh; last: THREE.Vector3 }>();
@@ -225,17 +240,24 @@ export class Renderer {
     };
     game.hooks.vfx = (e) => {
       if (e.k === "finale") { this.finale.event(e, this.game, this.camera.position.clone()); return; }
+      if (e.k === "monDie" && e.lies) this.lies.set(e.m, e.lies);
       if (e.k === "throw" && e.gun) this.fireGun();
       else this.vfx.onEvent(e, (a) => this.heights(a));
+      if (e.k === "prop" && e.broken && /barrel|crate|urn|bones|rubble/.test(e.prop.kind)) this.smashed.set(e.id, { x: e.prop.x, y: e.prop.y });
+      if (e.k === "explosion") { gust(e.x * TILE, e.y * TILE, Math.min(1.6, 0.5 + e.size * 0.3)); this.critters.startle(e.x, e.y); }
+      else if (e.k === "quake" || e.k === "orbTaken") { gust(e.x * TILE, e.y * TILE, 1); this.critters.startle(e.x, e.y, 12); }
       if (e.k === "playerHurt") {
         const p = this.game.player, dx = e.from ? p.px - e.from.px : 0, dz = e.from ? p.py - e.from.py : 0, d = Math.hypot(dx, dz) || 1;
         this.outside.view?.flinch(dx / d, dz / d, e.from ? Math.min(1, 0.3 + e.dmg / Math.max(1, p.maxHp)) : 0);
       } else if (e.k === "block" && e.who.isPlayer) this.outside.view?.block();
     };
+    this.scene.add(this.marks.mesh, this.tracks.mesh, this.bodies.group, this.critters.group);
     game.hooks.monsterDied = (m) => {
       const v = this.monsterViews.get(m.uid);
       if (v) {
-        v.die(this.vfx.burst.get(m), this.vfx.fate.get(m));
+        const r = OPTIONS.remains === "off" ? undefined : this.lies.get(m), stays = r && v.root.visible && leavesBody(r) && this.vfx.burst.get(m) === undefined;
+        v.die(this.vfx.burst.get(m), this.vfx.fate.get(m), stays ? r : undefined);
+        if (stays) this.bodies.expect(r);
         this.dyingViews.push(v);
         this.monsterViews.delete(m.uid);
       }
@@ -270,7 +292,17 @@ export class Renderer {
     return this.levelView?.level === this.game.level ? this.levelView.surroundings : undefined;
   }
 
+  /** The Orb is carried through here; and how long this floor has been known: the torches burn down to a third in an hour. */
+  private get restless(): boolean { const g = this.game; return !!g.player.hasOrb && !g.over && !isRoof(g.level); }
+  private setMood(): void {
+    const g = this.game, age = g.time - (g.level.since ?? g.time);
+    UNREST.on = this.restless;
+    UNREST.low = 1 - 0.65 * Math.max(0, Math.min(1, (age - 600) / 3000));
+  }
+
   rebuildLevel(): void {
+    this.setMood();
+    this.bodies.forget();
     if (this.levelView) {
       this.scene.remove(this.levelView.group);
       // Let go of only once the next level has been drawn, so that the shaders they share aren't made again.
@@ -318,7 +350,12 @@ export class Renderer {
       this.sun.position.copy(sunDirection(sky));
     }
     this.vfx.accent = this.levelView.terrain.theme.accent;
-    this.vfx.onProp = (id) => this.levelView?.breakProp(id);
+    this.vfx.onProp = (id) => {
+      const at = this.smashed.get(id);
+      this.smashed.delete(id);
+      this.levelView?.breakProp(id);
+      if (at && Math.random() < 0.4) this.critters.burst(at.x, at.y, this.vfx.ground(at.x * TILE, at.y * TILE));
+    };
     this.vfx.onTrap = (x, y) => this.levelView?.fireTrap(x, y);
     this.vfx.onLever = (x, y) => this.liftWall(x, y);
     for (const v of this.chestViews.values()) { this.scene.remove(v.root); v.dispose(); }
@@ -450,7 +487,13 @@ export class Renderer {
       this.shade(v, base);
     }
     this.dyingViews = this.dyingViews.filter((v) => {
-      if (v.dying > v.deathTime) { this.scene.remove(v.root); v.dispose(); return false; }
+      if (v.dying > v.deathTime) {
+        const r = this.lies.get(v.m);
+        if (r) this.bodies.settle(r, v, this.rest(v.m.px, v.m.py));
+        this.scene.remove(v.root);
+        v.dispose();
+        return false;
+      }
       return true;
     });
   }
@@ -503,6 +546,8 @@ export class Renderer {
       }
       o.position.set((fi.x + 0.5 + fi.ox) * TILE, this.rest(fi.x + 0.5 + fi.ox, fi.y + 0.5 + fi.oy, true), (fi.y + 0.5 + fi.oy) * TILE);
       o.visible = l.explored[l.idx(fi.x, fi.y)] === 1;
+      // On top of whoever lies there.
+      if (o.visible) o.position.y += this.bodies.over(o.position.x, o.position.z);
       if (fi.toss) {
         // Flying out of a chest or a broken prop.
         const k = (this.game.time - fi.toss.at) / 0.55;
@@ -1041,6 +1086,11 @@ export class Renderer {
     out.show(g, vdt, this.time, base, lift, (v, b) => this.shade(v, b));
     this.viewmodel.visible = this.vmHand.visible = !out.shows && !this.finale.culled;
     this.snare.update(vdt, !out.shows && !g.over && hasStatus(p, "netted") ? (hasStatus(p, "webbed") ? "web" : "net") : undefined, p.yaw, p.pitch);
+    this.vfx.bloody = OPTIONS.remains === "full";
+    this.bodies.update(lvl, this.vfx.gore.ground, g.time, vdt, OPTIONS.remains, this.camera.position);
+    this.layTracks(vdt);
+    this.smallLife(vdt);
+    this.marks.update(lvl, this.vfx.gore.ground, g.time, vdt, OPTIONS.remains);
     this.vfx.update(vdt, this.renderer.domElement.height, this.camera.fov);
     // Sleep comes on slowly and goes at once; being held, and rage, come quickly.
     const lv = this.gradeLv, held = hasStatus(p, "paralysed") && !g.over, slept = held && hasStatus(p, "slept");
@@ -1055,6 +1105,49 @@ export class Renderer {
     this.grade.render(this.renderer, this.scene, eye, lv, this.time);
   }
   private readonly facing = new THREE.Vector3();
+
+  /** Beetles may come out of these when they break. */
+  private smashed = new Map<number, { x: number; y: number }>();
+  readonly critters = new Critters();
+  private puffIn = 2;
+
+  /** Rats and bats, what stirs as you pass, breath in the cold, and what changes when the Orb is taken. */
+  private smallLife(dt: number): void {
+    const g = this.game, p = g.player, lv = this.levelView;
+    if (!lv) return;
+    stir(dt, p.px * TILE, p.py * TILE);
+    if (this.restless !== UNREST.on && lv.level === g.level) { this.setMood(); lv.restage(); }
+    this.camera.getWorldDirection(lv.gaze);
+    this.critters.now = g.time;
+    this.critters.update(dt, g.level, lv.terrain, p.px, p.py, g.aimX, g.aimY, this.time);
+    if (!COLD.test(g.level.branch) || dt <= 0) return;
+    const puff = (at: THREE.Vector3, d: THREE.Vector3, k: number) => this.vfx.spray(at, { cols: [0xd8e8f4, 0xb8ccdc], n: Math.round(7 * k), speed: [0.25, 0.6], life: [0.9, 1.7], size: [0.08, 0.16], grow: 3.2, norm: true, alpha: 0.34, spread: 0.03, dir: d, cone: 0.3, drag: 1.2, up: 0.08 });
+    if ((this.puffIn -= dt) <= 0 && !this.outside.shows && !g.over) {
+      this.puffIn = 3.1 + Math.random() * 0.8;
+      const d = lv.gaze.clone();
+      puff(this.camera.position.clone().addScaledVector(d, 0.45).add(new THREE.Vector3(0, -0.16, 0)), d, 1);
+    }
+    // And those of the others who have breath to show.
+    for (const v of this.monsterViews.values()) {
+      const m = v.m;
+      if (!v.root.visible || !m.def.holiness.includes("natural") || m.rooted() || Math.floor((this.time + m.uid * 0.37) / 3.3) === Math.floor((this.time - dt + m.uid * 0.37) / 3.3) || Math.hypot(m.px - p.px, m.py - p.py) > 7) continue;
+      const y = v.parts.root.rotation.y, d = new THREE.Vector3(-Math.sin(y), 0, -Math.cos(y)), at = v.root.position.clone().addScaledVector(d, 0.3 * m.sizeScale());
+      at.y += v.heights.top * 0.86;
+      puff(at, d, 0.7);
+    }
+  }
+
+  /** Footprints of you and everybody in sight. */
+  private layTracks(dt: number): void {
+    const g = this.game, p = g.player, show = OPTIONS.remains, ground = this.vfx.gore.ground, muddy = /SWAMP|SEWER/.test(g.level.branch);
+    this.tracks.update(g.level, dt, show);
+    if (dt <= 0) return;
+    if (!g.playerFlies() && !g.over) this.tracks.walk(p.uid, p.px, p.py, p.species.id === "SP_FELID" ? "paw" : "boot", 0.3, ground, show, muddy);
+    for (const v of this.monsterViews.values()) {
+      const m = v.m, foot = v.root.visible && !m.flies() && (m.avatarOf ? "boot" : footOf(m.def.shape, m.def.name));
+      if (foot) this.tracks.walk(m.uid, m.px, m.py, foot, Math.min(0.6, 0.14 + 0.16 * m.sizeScale()), ground, show, muddy);
+    }
+  }
 
   /** Where the camera outside may go: not into walls, closed doors, the floor or the ceiling. */
   private readonly space: Space = {

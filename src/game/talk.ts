@@ -94,7 +94,7 @@ const GRAVE = 0.4;
 const EARSHOT = 13;
 /** What interrupts what, and how likely it is to be said at all. */
 const WEIGHT: Partial<Record<Situation, [number, number]>> = {
-  notice: [3, 0.85], again: [3, 0.8], gloat: [2, 0.4], hurt: [2, 0.5], dying: [4, 1], flee: [3, 0.8], beg: [2, 1], lastwords: [4, 1], avenge: [4, 0.85], shaken: [4, 0.9], triumph: [5, 1], noise: [4, 1], racket: [4, 1], missed: [1, 0.12], lost: [2, 0.6],
+  notice: [3, 0.85], again: [3, 0.8], gloat: [2, 0.4], hurt: [2, 0.5], dying: [4, 1], flee: [3, 0.8], beg: [2, 1], lastwords: [4, 1], avenge: [4, 0.85], shaken: [4, 0.9], triumph: [5, 1], noise: [4, 1], racket: [4, 1], missed: [1, 0.12], lost: [2, 0.6], body: [2, 0.9], wreck: [1, 0.8],
   mercHail: [3, 0.95], mercIdle: [1, 0.7], mercOrb: [5, 1], seeRead: [2, 0.45], seeDrink: [2, 0.45], allySeeRead: [1, 0.3], allySeeDrink: [1, 0.3], rumor: [1, 1], weather: [1, 1], moon: [1, 1], vista: [1, 1], dusk: [1, 1],
   orbTaken: [5, 1], allyOrb: [5, 1], allyMoon: [5, 1], quake: [3, 0.7], allyQuake: [3, 0.6],
   allyWorry: [4, 1], allyHurt: [3, 0.6], allyCheer: [2, 0.35], allyMourn: [4, 0.9], allyFight: [2, 0.5],
@@ -185,6 +185,7 @@ function hereOf(l: Game["level"]): Set<string> {
   const s = new Set<string>(l.scenes ?? []);
   for (const pz of l.puzzles ?? []) if (!pz.done) s.add(pz.kind);
   for (const pc of l.pieces ?? []) s.add(pc.kind);
+  if (l.monsters.some((m) => m.def.unique && m.team === "hostile" && m.alive())) s.add("dread");
   return s;
 }
 

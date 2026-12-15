@@ -1,6 +1,7 @@
 // Ambience that depends on where you are: loops at the things that make them, the sound of the room itself, and the small
 // noises of the world outside. places.ts decides what can be heard, synth.ts makes the loops, sound.ts is the mixer.
 import type { Level } from "../dungeon/level";
+import { bleeding } from "../game/folk";
 import type { Air } from "../render/themes";
 import { type Room, SORTS, type Spot, type Surroundings, audible, keyOf, loudness, survey } from "./places";
 import type { SoundSystem } from "./sound";
@@ -13,6 +14,14 @@ interface Bed { gain: GainNode; src: AudioBufferSourceNode }
 type Note = [number, number, number, number, number];
 
 const rr = (a: number, b: number) => a + Math.random() * (b - a);
+const pickOf = <T>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
+/** How each branch greets you: its lowest note, the steps above it, and a sound of what lives there with its rate. */
+const MOTIFS: Record<string, [number, number[], [string, number]?]> = {
+  BRANCH_TEMPLE: [196, [0, 7, 12, 16]], BRANCH_LAIR: [98, [0, 5, 3, 10], ["mon_growl", 0.6]], BRANCH_ORC: [82, [0, 0, 1, 7], ["horn", 0.8]], BRANCH_ELF: [220, [0, 3, 8, 11]],
+  BRANCH_SWAMP: [87, [0, 1, 6, 3], ["mon_slime", 0.6]], BRANCH_SHOALS: [131, [0, 7, 9, 14]], BRANCH_SNAKE: [104, [0, 1, 4, 1], ["mon_hiss", 0.6]], BRANCH_SPIDER: [117, [0, 6, 1, 7], ["step_tick", 0.7]],
+  BRANCH_SLIME: [73, [0, 6, 5, 1], ["mon_slime", 0.5]], BRANCH_VAULTS: [110, [0, 7, 5, 12], ["door_close", 0.6]], BRANCH_CRYPT: [92, [0, 3, 2, -1], ["mon_ghost", 0.5]], BRANCH_TOMB: [78, [0, 1, 4, 5], ["mon_ghost", 0.4]],
+  BRANCH_DEPTHS: [65, [0, 3, 6, 5]], BRANCH_ZOT: [69, [0, 6, 11, 13], ["thunder", 0.7]], BRANCH_VESTIBULE: [62, [0, 1, 6, 7], ["mon_scream", 0.5]],
+};
 const EVERY = 0.2;
 
 export class Ambience {
@@ -27,6 +36,9 @@ export class Ambience {
   private lifeIn = 4;
   private splashIn = 2;
   private echoIn = 18;
+  private farIn = 40;
+  private wayIn = 3;
+  private grindIn = 1;
   /** Set by the renderer, which knows where the torches and the windows are. */
   surroundings: () => Surroundings | undefined = () => undefined;
   /** How much the branch echoes. */
@@ -179,12 +191,66 @@ export class Ambience {
         if (s.kind === "water") { const f = rr(300, 800); this.notes(x, y, 0, [[0, f, f * 1.9, 0.09, 0.3 * v], [0.07, f * 1.3, f * 2.3, 0.07, 0.18 * v]]); } else { const f = rr(50, 85); this.notes(x, y, 0, [[0, f, f * 3.2, 0.3, 0.3 * v], [0.24, f * 2, f * 5, 0.12, 0.14 * v]]); }
       }
     }
+    if (!r.outdoors && l.branch !== "BRANCH_TEMPLE" && (this.farIn -= dt) <= 0) { this.farIn = rr(55, 130); this.faraway(px, py); }
+    if ((this.wayIn -= dt) <= 0) {
+      this.wayIn = rr(4, 9);
+      const s = bleeding(l).map((o) => ({ o, d: Math.hypot(o.x + 0.5 - px, o.y + 0.5 - py) })).filter((o) => o.d < 15).sort((a, b) => a.d - b.d)[0];
+      if (s) this.fromBelow(s.o.to, s.o.x + 0.5, s.o.y + 0.5, 1 / (1 + s.d * 0.1));
+    }
+    if ((this.grindIn -= dt) <= 0) {
+      this.grindIn = rr(0.7, 1.5);
+      const p = l.pieces?.find((o) => o.kind === "grindstone" && o.s.on && Math.hypot(o.x - px, o.y - py) < 11);
+      if (p) this.sound.play("hit_blade", { x: p.x + 0.5, y: p.y + 0.5, rate: rr(1.5, 1.8), volume: 0.2, lowpass: 3200 }, "amb");
+    }
     // Something falls or shifts further along; a passage carries it, a hall throws it back.
     if (!r.outdoors && (this.echoIn -= dt * (0.4 + r.narrow + r.hall)) <= 0) {
       this.echoIn = rr(14, 32);
       const a = Math.random() * Math.PI * 2, far = rr(4, 8);
       for (let i = 0, n = 1 + Math.floor(Math.random() * 3); i < n; i++) setTimeout(() => this.sound.play("step_stone", { x: px + Math.cos(a) * far, y: py + Math.sin(a) * far, rate: rr(0.5, 0.75), volume: 0.4 / (i + 1), lowpass: 1500 }), i * rr(90, 200));
     }
+  }
+
+  /** What goes on in other parts of the floor: a door, a fight, something heavy on the floor above. */
+  private faraway(px: number, py: number): void {
+    const a = Math.random() * Math.PI * 2, x = px + Math.cos(a) * 9, y = py + Math.sin(a) * 9, later = (t: number, f: () => void) => setTimeout(() => { if (!this.sound.muted) f(); }, t * 1000);
+    const play = (ev: string, volume: number, rate: number, lowpass: number, at: [number, number] = [x, y]) => this.sound.play(ev, { x: at[0], y: at[1], volume, rate, lowpass }, "amb");
+    const k = Math.random();
+    if (k < 0.35) { play("door_close", 0.55, rr(0.65, 0.85), 600); if (Math.random() < 0.4) later(rr(0.5, 1.2), () => play("door_close", 0.3, rr(0.6, 0.8), 450)); }
+    else if (k < 0.65) {
+      play("mon_shout", 0.3, rr(0.8, 1.1), 650);
+      for (let i = 0, t = 0.8, n = 4 + Math.floor(Math.random() * 5); i < n; i++, t += rr(0.35, 0.9)) later(t, () => play(Math.random() < 0.6 ? "hit_blade" : "hit_armour", rr(0.18, 0.32), rr(0.8, 1.05), 800));
+      if (Math.random() < 0.5) later(rr(4, 6), () => play("mon_scream", 0.22, rr(0.7, 0.9), 550));
+    } else {
+      // Overhead, from one side to the other.
+      const gap = rr(0.75, 1.05);
+      for (let i = 0, n = 5 + Math.floor(Math.random() * 4); i < n; i++) later(i * gap, () => { const s = (i / (n - 1) - 0.5) * 2; play("step_heavy", 0.6, rr(0.5, 0.58), 260, [px - Math.sin(a) * s * 6 + Math.cos(a) * 1.5, py + Math.cos(a) * s * 6 + Math.sin(a) * 1.5]); });
+    }
+  }
+
+  /** What comes up out of the way into a branch. */
+  private fromBelow(to: string, x: number, y: number, v: number): void {
+    const play = (ev: string, volume: number, rate: number, lowpass: number) => this.sound.play(ev, { x, y, volume: volume * v, rate, lowpass }, "amb");
+    switch (to) {
+      case "BRANCH_ORC": for (let i = 0, n = 2 + Math.floor(Math.random() * 3); i < n; i++) setTimeout(() => play("hit_armour", 0.5, rr(1.25, 1.4), 1500), i * 620); break;
+      case "BRANCH_LAIR": play(Math.random() < 0.5 ? "mon_growl" : "mon_bark", 0.4, rr(0.65, 0.9), 800); break;
+      case "BRANCH_SWAMP": this.life("marsh", x, y, v * 0.8); break;
+      case "BRANCH_SHOALS": this.life("sea", x, y, v * 0.8); break;
+      case "BRANCH_SNAKE": play("mon_hiss", 0.35, rr(0.7, 0.9), 1600); break;
+      case "BRANCH_SPIDER": for (let i = 0; i < 6; i++) setTimeout(() => play("step_tick", 0.35, rr(1.1, 1.5), 2500), i * rr(70, 110)); break;
+      case "BRANCH_SLIME": play("mon_slime", 0.4, rr(0.6, 0.8), 900); break;
+      case "BRANCH_CRYPT": case "BRANCH_TOMB": play("mon_ghost", 0.3, rr(0.5, 0.7), 700); break;
+      case "BRANCH_VAULTS": play("step_metal", 0.4, 0.9, 900); setTimeout(() => play("step_metal", 0.4, 0.92, 900), 600); break;
+      case "BRANCH_ELF": case "BRANCH_TEMPLE": { const f = pickOf([392, 440, 523]); this.notes(x, y, 1, [[0, f, f, 1.6, 0.05 * v], [0.5, f * 1.5, f * 1.5, 1.8, 0.04 * v], [1.1, f * 1.335, f * 1.335, 2, 0.04 * v]]); break; }
+      default: this.notes(x, y, 0, [[0, 58, 41, 2.2, 0.16 * v]]);
+    }
+  }
+
+  /** The first time in a branch: a few low notes of its own. */
+  arrive(branch: string, x: number, y: number): void {
+    if (!this.sound.ctx || this.sound.muted) return;
+    const [f, steps, voice] = MOTIFS[branch] ?? [98, [0, 7, 3, 12], undefined], n = (s: number) => f * 2 ** (s / 12);
+    this.notes(x, y, 2, steps.flatMap((s, i): Note[] => [[i * 0.62, n(s), n(s), 1.9, 0.13], [i * 0.62 + 0.01, n(s) * 2.005, n(s) * 2.005, 1.4, 0.05]]).concat([[0, f / 2, f / 2, 3.6, 0.16]]), "triangle");
+    if (voice) setTimeout(() => this.sound.play(voice[0], { x, y, rate: voice[1], volume: 0.4, lowpass: 900 }, "amb"), 1500);
   }
 
   /** Tones from a place. */

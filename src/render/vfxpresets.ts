@@ -2,27 +2,12 @@
 // particles, rings, pillars, arcs and screen tints.
 import * as THREE from "three";
 import { EYE_HEIGHT, TILE, WALL_HEIGHT } from "../constants";
+import { type Element, elementOf } from "../game/fate";
 import type { Effect } from "../game/game";
 import type { Projectile } from "../game/spells";
 import { R, V, VfxCore, pickc, randUnit, rr } from "./vfxcore";
 
-export type Element = "fire" | "cold" | "elec" | "poison" | "neg" | "acid" | "holy" | "earth" | "web" | "water" | "chaos" | "light" | "magic";
-
-export function elementOf(f: string): Element {
-  if (/STEAM|WATER|SPLASH/.test(f)) return "water";
-  if (/FIRE|LAVA|FLAME|IMMOLAT|STICKY|BOLT_OF_MAGMA/.test(f)) return "fire";
-  if (/COLD|ICE|FREEZ|FROST/.test(f)) return "cold";
-  if (/ELEC|THUNDER|LIGHTNING/.test(f)) return "elec";
-  if (/POISON|MEPHITIC|MIASMA|VENOM/.test(f)) return "poison";
-  if (/NEG|PAIN|DRAIN|TORMENT|VAMP|DEVASTAT|NECRO|DEATH/.test(f)) return "neg";
-  if (/ACID|CORRO/.test(f)) return "acid";
-  if (/HOLY|SMIT|BLESS/.test(f)) return "holy";
-  if (/FRAG|^BEAM_MISSILE|STONE|ROCK|CRYSTAL|DIG|PETRIF|EARTH/.test(f)) return "earth";
-  if (/ENSNARE|WEB|NET/.test(f)) return "web";
-  if (/CHAOS|DISTORT|BANISH|BLINK|TELEPORT/.test(f)) return "chaos";
-  if (/LIGHT|DAZZL/.test(f)) return "light";
-  return "magic";
-}
+export { type Element, elementOf };
 
 export const COLS: Record<Element, number[]> = {
   fire: [0xff4a10, 0xff8a20, 0xffc040, 0xffe8a0],

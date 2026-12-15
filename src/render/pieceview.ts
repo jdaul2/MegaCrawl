@@ -16,6 +16,7 @@ import { SEEN, type Build, OLD_BONE, type PieceCtx, STONE, DARK, WOOD, IRON, BRA
 export type { PieceCtx } from "./piecekit";
 import { MODELS as MECHANISMS } from "./pieces/mechanisms";
 import { MODELS as FIGURES } from "./pieces/figures";
+import { MODELS as PLACES } from "./pieces/places";
 import { MODELS as SCENES } from "./pieces/scenes";
 
 export { SEEN } from "./piecekit";
@@ -727,7 +728,7 @@ const BUILD: Partial<Record<Piece["kind"], Build>> = {
 export const OWN_STATUE = new Set<Piece["kind"]>(["mirror", "statue", "victim", "altarstone", "runetable"]);
 
 export function buildPiece(pc: Piece, ctx: PieceCtx): PieceView | undefined {
-  const make = MECHANISMS[pc.kind] ?? FIGURES[pc.kind] ?? SCENES[pc.kind] ?? BUILD[pc.kind];
+  const make = MECHANISMS[pc.kind] ?? FIGURES[pc.kind] ?? SCENES[pc.kind] ?? PLACES[pc.kind] ?? BUILD[pc.kind];
   if (!make) return undefined;
   const g = new THREE.Group();
   const update = make(pc, ctx, g) ?? (() => {});

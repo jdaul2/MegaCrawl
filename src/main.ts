@@ -1,3 +1,4 @@
+import { showArrival } from "./ui/arrival";
 import { DESKTOP } from "./desktop"; // first: the desktop build fills localStorage from its files before anything reads it
 import { cheated } from "./game/cheats";
 import { runStats } from "./game/tally";
@@ -141,7 +142,7 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
     // Tips about the controls, for those new to them (ui/tutorial.ts). Not for those only watching.
     const tutor = watching ? undefined : new Tutor({ game, overlays, hud, explore, renderer, input, chat, net: !!net });
     const sounds = game.hooks.sfx;
-    game.hooks.sfx = (e) => { if (e.k === "talk" && e.m && chat.isMuted(e.m.uid)) return; sounds?.(e); if (e.k === "talk") chat.creature(e); };
+    game.hooks.sfx = (e) => { if (e.k === "talk" && e.m && chat.isMuted(e.m.uid)) return; sounds?.(e); if (e.k === "arrive" && e.who === game.player.uid) showArrival(e.branch); if (e.k === "talk") chat.creature(e); };
     const prevHurt = game.hooks.playerHurt;
     game.hooks.playerHurt = (d) => { prevHurt?.(d); explore.stop(); };
     // A monster interrupting autoexplore pauses the game (like Crawl's --more--) until a key or click.

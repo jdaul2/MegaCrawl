@@ -4,7 +4,7 @@ import { DESKTOP } from "../desktop";
 
 const KEY = "megacrawl-options";
 
-export const OPTIONS = { sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1, recordMB: 100, autoRecord: true };
+export const OPTIONS = { remains: "full", sensitivity: 1, invertY: false, fov: 75, resolution: 1, noSpectators: false, voiceHear: true, voiceEcho: false, voiceSpeak: "hold", voiceVolume: 1, incant: "local", npcVoice: "aloud", npcVolume: 1, painVoice: "low", spoilers: false, server: "", tutorial: true, touch: "auto", aimAssist: true, touchLook: 1, recordMB: 100, autoRecord: true };
 
 /** The game's own server: the one this build was made for, or the one that served the page. */
 export function defaultServer(): string {
@@ -57,6 +57,7 @@ export function optionsHtml(): string {
     ${slider("fov", "Field of view", 60, 100, 1, o.fov, SHOW.fov(o.fov))}
     ${slider("resolution", "Picture sharpness (lower is faster)", 0.4, 1, 0.05, o.resolution, SHOW.resolution(o.resolution))}
     ${DESKTOP ? `${tick("fullscreen", "Full screen (also F11 or Alt+Enter)", DESKTOP.fullscreen())}` : ""}
+    ${choice("remains", "Blood and marks left by fights", o.remains, [["full", "All of them"], ["dry", "No blood"], ["off", "None"]])}
     <h3>Touch screen</h3>
     ${choice("touch", "Controls on the screen", o.touch, [["auto", "On phones (automatic)"], ["on", "Always"], ["off", "Never"]])}
     ${tick("aimAssist", "Help with aiming: attacking turns you towards the nearest foe in front", o.aimAssist)}

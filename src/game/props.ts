@@ -4,6 +4,7 @@ import { pick, rand, random2, weighted } from "../rng";
 import { tileX, tileY } from "./actor";
 import { toss } from "./chests";
 import type { Game } from "./game";
+import { wrecked } from "./habits";
 import { type Item, itemName, makeArmour, makeItem, makeMissile, makeWeapon, newItem } from "./items";
 
 export interface Prop {
@@ -84,6 +85,7 @@ export function hitProp(g: Game, id: number, dx: number, dy: number, how: string
   if (!broken) return;
   l.props!.delete(id);
   (l.broken ??= new Set()).add(id);
+  wrecked(g, p.cx, p.cy);
   if (how === "melee") g.noise(p.cx, p.cy, 5);
   if (rand() >= propChance(p.kind)) return;
   const it = propLoot(p.kind, g.depthLevel());

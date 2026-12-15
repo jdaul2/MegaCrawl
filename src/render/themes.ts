@@ -275,6 +275,43 @@ export function themeOf(branch: string): Theme {
   return THEMES[branch] ?? SEALED;
 }
 
+/** What a floor of the Dungeon has been (game/folk.ts) shows in what stands about there. */
+const FOLK: Record<string, Partial<Theme>> = {
+  warren: {
+    light: 0xff8030, accent: 0x5a6a20, floor: [["bones", 6], ["barrel", 4], ["crate", 3], ["skulls", 2], ["rubble", 3]], floorDensity: 0.24,
+    wall: [["banner", 4], ["shield", 3], ["roots", 1]], wallDensity: 0.14, webs: 0.15, stains: [[0x2a2018, 0.14], [0x3a0c08, 0.05], [0x3a3418, 0.06]],
+  },
+  cellar: {
+    fog: 0x04080a, fixture: "lantern", light: 0xffb060, floor: [["barrel", 8], ["crate", 4], ["mushrooms", 2], ["rubble", 1]], floorDensity: 0.23,
+    wall: [["vines", 3], ["chains", 2]], wallDensity: 0.12, webs: 0.4, mist: { colour: 0x708890, alpha: 0.05 }, stains: [[0x121a1c, 0.2], [0x24351a, 0.12]], drips: true,
+  },
+  garrison: {
+    accent: 0x24406c, floor: [["rack", 6], ["crate", 5], ["barrel", 3], ["rubble", 3]], floorDensity: 0.2,
+    wall: [["shield", 5], ["banner", 5], ["chains", 1]], wallDensity: 0.2, webs: 0.55, stains: [[0x2a2018, 0.05], [0x3a0c08, 0.03]], drips: false,
+  },
+  chapel: {
+    fixture: "candles", light: 0xffd090, accent: 0x5a2a6a, floor: [["candles", 5], ["urn", 5], ["bones", 2], ["rubble", 2]], floorDensity: 0.16,
+    wall: [["plaque", 5], ["banner", 3]], wallDensity: 0.18, webs: 0.45, motes: dust(0xfff0d0, 0.5), shafts: 0xc8d0ff, stains: [[0x1c1a20, 0.05]], drips: false,
+  },
+  mine: {
+    built: false, fixture: "lantern", light: 0xffc070, accent: 0x6a4a20, floor: [["rocks", 6], ["rubble", 6], ["crate", 3], ["barrel", 2]], floorDensity: 0.3,
+    wall: [["roots", 2], ["chains", 2]], wallDensity: 0.08, ceil: [["hangingChain", 2], ["stalactite", 2]], ceilDensity: 0.05, webs: 0.25,
+    motes: ash(0xa89c88), stains: [[0x2a241c, 0.14]], drips: false,
+  },
+};
+
+/** The Orb of Zot is on its way out, and the dungeon knows; and how low the torches have burned on a floor long known, 1 being new. Both
+ * are set by the renderer. */
+export const UNREST = { on: false, low: 1 };
+
+/** How a floor looks: its branch, what it has been, and whether the Orb is carried through it. What stands where never hangs on the Orb. */
+export function themeFor(l: { branch: string; folk?: string }): Theme {
+  let t = themeOf(l.branch);
+  if (l.folk && FOLK[l.folk]) t = { ...t, ...FOLK[l.folk] };
+  if (UNREST.on && l.branch !== "BRANCH_ROOF") t = { ...t, light: 0xa048ff, accent: 0x502080, motes: embers(0xb060ff, 200), shafts: t.shafts === undefined ? undefined : 0xa060ff };
+  return t;
+}
+
 /** The sky over a floor: its own, or the one seen from its windows (the same for everyone); none if it is sealed in. */
 export function skyOver(branch: string, depth: number): Sky | undefined {
   const t = themeOf(branch);

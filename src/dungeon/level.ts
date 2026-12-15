@@ -2,6 +2,7 @@ import type { Finale } from "../game/finale";
 import { GXM, GYM } from "../constants";
 import type { Item } from "../game/items";
 import type { Chest } from "../game/chests";
+import type { Marks } from "../game/marks";
 import type { Prop } from "../game/props";
 import type { Shop } from "../game/shops";
 import type { Stock } from "../game/restock";
@@ -62,6 +63,8 @@ export class Level {
   arrival?: [number, number];
   /** Announced on first arrival (ziggurat themes, Pandemonium lords). */
   title?: string;
+  /** What this floor has been, and who it belongs to (see game/folk.ts). */
+  folk?: string;
   /** Vault altar names (KFEAT, e.g. "altar_trog") by cell index, and the god of every altar. */
   altarSpecs = new Map<number, string>();
   altars = new Map<number, string>();
@@ -100,8 +103,14 @@ export class Level {
   chests?: Chest[];
   /** Scenery that can be broken, by side of a cell (cell index * 4 + direction); kept by the renderer. */
   props?: Map<number, Prop>;
+  /** What has happened here and can still be seen: stains and remains (see game/marks.ts). */
+  marks?: Marks;
   /** Scenery that has been. */
   broken?: Set<number>;
+  /** Where things were broken lately, and when: whoever comes by wonders (see game/habits.ts). */
+  wrecks?: [number, number, number][];
+  /** When somebody first came here, in the game's time. */
+  since?: number;
 
   /** Public worlds: what there was at first (see restock.ts). */
   stock?: Stock;

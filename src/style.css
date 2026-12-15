@@ -55,6 +55,9 @@ body.outside #crosshair { visibility: hidden; }
 #quickbar .qb.empty { color: var(--dim); }
 #quickbar .qb .k { color: var(--accent); margin-right: 4px; }
 
+#arrival { position: fixed; left: 0; right: 0; top: 22%; z-index: 4; pointer-events: none; text-align: center; opacity: 0; transition: opacity 1.6s; }
+#arrival.on { opacity: 1; }
+#arrival b { font: 400 clamp(24px, 4.4vw, 54px)/1.15 Georgia, "Times New Roman", serif; letter-spacing: 0.06em; color: #ece2c8; text-shadow: 0 0 18px #000, 0 2px 6px #000; padding: 0 5vw; }
 #paused { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); z-index: 5; pointer-events: none; background: var(--panel); border: 1px solid var(--accent); color: var(--accent); padding: 10px 18px; font-size: 16px; }
 #overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: flex; align-items: center; justify-content: center; z-index: 13; pointer-events: none; }
 /* Menus are over everything in the game. Around them the mouse still reaches the action bar and the buffs, but not the game itself. */

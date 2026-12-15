@@ -1,4 +1,5 @@
 // Shared helpers and the handler registry for the player-spell overhaul (see spellbook*.ts).
+import { markStorm } from "./marks";
 import { EYE_HEIGHT, FLY_LIFT, TILE, TURN_SECONDS } from "../constants";
 import { DATA } from "../data";
 import { isSolid } from "../dungeon/feature";
@@ -58,6 +59,7 @@ export function needTarget(c: CastCtx, range = 8): Actor | undefined {
 /** Show an area spell over the ground it covers (looks are in render/fields.ts). `follow` keeps it on the player. */
 export function area(c: CastCtx, look: string, x: number, y: number, r: number, secs: number, follow = false): void {
   c.g.vfx(`area:${look}:${r}:${secs.toFixed(2)}${follow ? ":follow" : ""}`, x, y);
+  markStorm(c.g, look, x, y, r);
 }
 
 /** A wave rolling out from the caster. */

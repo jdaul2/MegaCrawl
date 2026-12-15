@@ -41,6 +41,8 @@ export class Bed {
   /** A beast's body, longer than it is tall, and half as wide as it is (see `lengthwise`). */
   readonly long: boolean;
   get flank(): number { return this.side; }
+  /** From nose to tail. */
+  readonly length: number;
   private belly: number;
   private flat: number;
   private roll: number;
@@ -79,6 +81,7 @@ export class Bed {
     reach(P.root);
     const at = new THREE.Vector3(), shoulders = P.arms.length > 1 ? P.arms[1].getWorldPosition(at).x * 2 : 0;
     const how = howOf(m, P, upright.max.y - upright.min.y, upright.max.z - upright.min.z, shoulders);
+    this.length = upright.max.z - upright.min.z;
     this.long = lengthwise(m, upright.max.y - upright.min.y, upright.max.z - upright.min.z);
     this.how = how === "side" && flank > 0 && Math.max(upright.max.x, -upright.min.x) > flank * 1.4 ? "back" : how;
     // Whoever has a weapon lies on that side, so that it rests on the floor too.

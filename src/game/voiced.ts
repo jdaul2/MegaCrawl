@@ -33,6 +33,7 @@ export const SPOKEN: Record<string, string> = {
   "That's the {foe} that got {dead}!": "That's the one that killed our friend!",
   "{Dead} is still warm, and you come walking in here?": "The body is still warm, and you come walking in here?",
   "{Fallen} of us. You killed {fallen} of us!": "So many of us. You killed so many of us!",
+  "Another one. That makes {fallen}.": "Another one. I've lost count.",
   "Hold still, {foe}!": "Hold still!",
   "See this {mine}? It's the last thing you'll see.": "See this? It's the last thing you'll see.",
   "This {mine} has killed better than you.": "This has killed better than you.",

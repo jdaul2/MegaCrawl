@@ -24,6 +24,11 @@ import {
   refunds, snipeFactor, spellHealthCost, startSwing, takenFactor,
 } from "./gear";
 import { type Chest, chestInReach, openChest } from "./chests";
+import { type Fate, bursts, fateOf } from "./fate";
+import { placeCamp } from "./expedition";
+import { settleFolk, senseBranch } from "./folk";
+import { settleHabits } from "./habits";
+import { type Remains, drip, leavesMarks, markBlast, markDeath } from "./marks";
 import { type Prop, blastProps, hitProp, propsInReach } from "./props";
 import { type Item, ID, isGun, itemName, newItem, shotName } from "./items";
 import type { ReadResult } from "./itemuse";
@@ -110,7 +115,11 @@ export type SfxEvent = { by?: number } & (
   | { k: "dodge"; m: Monster; dx: number; dy: number; moved: boolean }
   | { k: "playerHurt"; dmg: number; max: number; from?: Actor }
   | { k: "monHurt"; m: Monster }
-  | { k: "monDie"; m: Monster; dmg?: number; src?: Actor | null; kind?: string }
+  | { k: "monDie"; m: Monster; dmg?: number; src?: Actor | null; kind?: string;
+    /** How it ends ("" if in no special way), whether it bursts, and whether the floor keeps a mark of it. */
+    fate?: Fate | ""; burst?: boolean; marked?: boolean;
+    /** And what will lie there. */
+    lies?: Remains }
   | { k: "monShout"; m: Monster }
   | { k: "monAttack"; m: Monster; type: string; target?: Actor }
   | { k: "cast"; caster: Actor; schools: string[]; spell?: string }
@@ -143,6 +152,8 @@ export type SfxEvent = { by?: number } & (
   /** Somebody speaks, for so many seconds. */
   | { k: "talk"; m?: Monster; text: string; mood: Mood; to: Actor | null; x: number; y: number; secs: number; loud: boolean; voice: VoiceSpec; clip: string }
   | { k: "levelUp" }
+  /** A player sets foot in a branch for the first time. */
+  | { k: "arrive"; who: number; branch: string; x: number; y: number }
   | { k: "death" }
   | FinaleEvent
 );
@@ -367,6 +378,7 @@ export class Game {
     const p = this.player;
     if (this.level) beoghOnLeaveLevel(this);
     // Allies near you follow, and enemies right beside you (as in Crawl)
+    let arrived = false;
     const followers: Monster[] = [], left = this.level, from = new Map<Monster, Level>();
     if (this.level) {
       for (const m of [...this.level.monsters]) {
@@ -484,6 +496,7 @@ export class Game {
       const way = via.kind === "down" ? " down the stairs" : via.kind === "up" ? " up the stairs" : "";
       for (const m of pursuers) this.msg(`${cap(m.name(true))} follows you${way}!`, "lightred");
     }
+    if (via.kind !== "start" && branch !== "BRANCH_DUNGEON" && !p.marks.get(`been_${branch}`)) { p.marks.set(`been_${branch}`, 1); arrived = true; }
     p.marks.set("in_abyss", branch === "BRANCH_ABYSS" ? 1 : 0);
     if (via.kind === "branchDown" && branch === "BRANCH_PANDEMONIUM" && fresh) this.msg("You enter the halls of Pandemonium! To return, find a gate leading out.", "lightmagenta");
     for (const s of lvl.stairs) {
@@ -494,11 +507,13 @@ export class Game {
     if (first) this.specialT = 45 + random2(45);
     staffShops(this);
     placeRuneTable(lvl);
-    if (fresh && !isRoof(lvl)) { placeMercs(this); blessFountains(this); placeSecretRoom(this); placeLocks(this); placePuzzleRoom(this); placeMysteries(this); placeScenes(this); }
+    lvl.since ??= this.time;
+    if (fresh && !isRoof(lvl)) { settleFolk(this); placeMercs(this); blessFountains(this); placeSecretRoom(this); placeLocks(this); placePuzzleRoom(this); placeMysteries(this); placeCamp(this); placeScenes(this); settleHabits(this); }
     this.updateVisibility();
     afterlifeOnArrival(this);
     mutOnLevelEnter(this);
     this.hooks.levelChanged?.();
+    if (arrived) this.sfx({ k: "arrive", who: p.uid, branch, x: p.px, y: p.py });
   }
 
   displaceMonster(m: Monster): void {
@@ -565,6 +580,8 @@ export class Game {
     }
     const pt = tileY(p) * GXM + tileX(p);
     if (pt !== this.flowTile || !this.flow) {
+      senseBranch(this);
+      if (!this.playerFlies()) drip(this, p, [0x6a0806, 0x8a0c08]);
       this.flowTile = pt;
       this.flow = this.level.distanceMap(tileX(p), tileY(p), (f) => !isSolid(f) || f === F.DOOR || f === F.DEEP_WATER, 40);
     }
@@ -1775,7 +1792,8 @@ export class Game {
       else this.msg(`${cap(m.name(true))} ${undead ? "is destroyed" : "dies"}!`, "lightgrey");
     }
     talkDeath(this, m, killer);
-    this.sfx({ k: "monDie", m, dmg, src: killer, kind });
+    const fate = fateOf(m, kind, killer?.weapon()), burst = bursts(m, kind, dmg), marked = leavesMarks(this.level, m, kind), lies = markDeath(this, m, killer, kind, fate, burst);
+    this.sfx({ k: "monDie", m, dmg, src: killer, kind, fate: fate ?? "", burst, marked, lies });
     // Experience for kills by the player or their allies
     if ((killer === p || killer?.team === "player") && m.team !== "player" && m.summonedFor <= 0 && !m.experienceGiven) {
       m.experienceGiven = true;
@@ -2336,6 +2354,7 @@ export class Game {
     this.effectBurst(x, y, flavourColour(flavour), 1 + radius, `explode:${flavour}`);
     this.sfx({ k: "explosion", x, y, size: radius });
     blastProps(this, x, y, radius, flavour);
+    markBlast(this, x, y, flavour, radius);
     const cx = Math.floor(x), cy = Math.floor(y);
     const victims: Actor[] = [];
     const p = this.player;

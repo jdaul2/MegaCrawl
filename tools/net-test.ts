@@ -210,10 +210,13 @@ await section("co-op", async () => {
   // a fight
   p.status.delete("hasted");
   const rat = foe(a, "rat", tileX(p), tileY(p) - 2), hits: string[] = [];
-  a.g.hooks.sfx = (e) => hits.push(e.k);
+  let lies: number | undefined;
+  a.g.hooks.sfx = (e) => { hits.push(e.k); if (e.k === "monDie") lies = e.lies?.id; };
   a.each = (g) => { const m = g.level.monsters.find((o) => o.uid === rat.uid); if (m) g.player.yaw = Math.atan2(-(m.px - g.player.px), -(m.py - g.player.py)); g.updateAim(g.player.yaw); g.playerAttack(); };
   await until("a rat can be killed", () => rat.dead, 15);
   await until("which everybody sees", () => !a.g.level.monsters.some((m) => m.uid === rat.uid) && !b.g.level.monsters.some((m) => m.uid === rat.uid));
+  await until("what it left on the floor is the same for everybody", () => { const own = JSON.stringify(real(a).level.marks?.stains); return own && [a, b].every((c) => JSON.stringify(c.g.level.marks?.stains) === own) && real(a).level.marks!.remains.length === b.g.level.marks!.remains.length; });
+  check(lies !== undefined && real(a).level.marks!.remains.some((r) => r.id === lies), `and whoever saw it knows which body it is (${lies})`);
   a.each = undefined;
   // A minotaur's headbutt can be what kills it: that is a wound without a blow.
   check(hits.includes("swing") && (hits.includes("hit") || hits.includes("wound")) && hits.includes("monDie"), `and hears (${[...new Set(hits)].join()})`);

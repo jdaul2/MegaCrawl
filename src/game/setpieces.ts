@@ -13,6 +13,7 @@ import { addStatus, tileX, tileY } from "./actor";
 import type { Game } from "./game";
 import { type Item, artefactFrom, itemName, makeItem, newItem } from "./items";
 import { mysteryHint, useMystery } from "./mysteries";
+import { FOLK, type Folk } from "./folk";
 import { harmlessMutation, mutate } from "./mutations";
 import { banishPlayer } from "../dungeon/special";
 import { TURN_SECONDS } from "../constants";
@@ -27,7 +28,9 @@ export type PieceKind =
   // mysteries (see mysteries.ts)
   | "mappiece" | "xmark" | "bigbell" | "tablet" | "journal" | "stars"
   // the Temple's table
-  | "runetable";
+  | "runetable"
+  // what belongs to a floor and those who live there (see folk.ts, habits.ts)
+  | "landmark" | "campfire" | "grindstone" | "pew" | "cart" | "cocoon" | "dishes";
 
 export interface Piece {
   kind: PieceKind;
@@ -634,16 +637,46 @@ const SCENES: Record<string, Scene> = {
   },
 };
 
+/** Scenes of certain floors only (folk.ts). */
+const OWN: Record<string, Scene> = {
+  fireside(g) {
+    const l = g.level, c = openSpot(l, 1);
+    if (!c) return false;
+    const [x, y] = c;
+    add(l, { kind: "campfire", x, y, s: {}, text: "A small fire, fed with chair legs." });
+    add(l, { kind: "bones", x: x + 1, y: y + 1, s: { n: 1 }, text: "Gnawed bones, still greasy." });
+    return true;
+  },
+  pews(g) {
+    const l = g.level, c = openSpot(l, 2);
+    if (!c) return false;
+    const [x, y] = c, [dx, dy] = pick(DIRS);
+    for (let row = -1; row <= 1; row++) for (const s of [-1, 1]) add(l, { kind: "pew", x: x + dx * row + dy * s, y: y + dy * row + dx * s, dx, dy, s: {}, text: ["A pew. The wood is worn smooth.", "A pew. Somebody has scratched a row of tallies into the seat.", "A pew. The dust on it has been disturbed."][row + 1] });
+    return true;
+  },
+  cart(g) {
+    const l = g.level, c = openSpot(l, 1);
+    if (!c) return false;
+    const [dx, dy] = pick(DIRS);
+    add(l, { kind: "cart", x: c[0], y: c[1], dx, dy, s: {}, text: "A mine cart, still loaded. The rails run on under the fallen rock." });
+    if (oneChanceIn(2)) { const n = wallRun(l, 1); if (n) add(l, { kind: "board", x: n.x, y: n.y, dx: n.dx, dy: n.dy, s: {}, text: "Chalked on a board: “SHIFT 3. Out: 11. In:” and then nothing." }); }
+    return true;
+  },
+};
+
 export const SCENE_KINDS = Object.keys(SCENES);
 
 export function placeScenes(g: Game, force?: string): number {
   const l = g.level;
   if (!force && !BRANCHES.has(l.branch)) return 0;
   let n = 0;
-  if (force) { if (!SCENES[force]?.(g)) return 0; (l.scenes ??= []).push(force); return 1; }
-  for (const chance of [0.6, 0.25]) {
+  if (force) { if (!(SCENES[force] ?? OWN[force])?.(g)) return 0; (l.scenes ??= []).push(force); return 1; }
+  // What the floor has been comes first.
+  const folk = FOLK[l.folk as Folk];
+  if (folk) for (const k of folk.scenes) if (rand() < 0.75 && (SCENES[k] ?? OWN[k])?.(g)) { n++; l.scenes!.push(k); }
+  for (const chance of folk ? [0.35] : [0.6, 0.25]) {
     if (rand() >= chance) continue;
-    for (const k of shuffle([...SCENE_KINDS]).slice(0, 3)) if (SCENES[k](g)) { n++; (l.scenes ??= []).push(k); break; }
+    for (const k of shuffle(SCENE_KINDS.filter((s) => !l.scenes?.includes(s))).slice(0, 3)) if (SCENES[k](g)) { n++; (l.scenes ??= []).push(k); break; }
   }
   return n;
 }
@@ -673,7 +706,7 @@ export function pieceInReach(g: Game): Piece | undefined {
   for (const pc of l.pieces) {
     if (PLAIN.has(pc.kind) || pc.s.gone || hiddenFrom(g, pc)) continue;
     const [x, y] = spot(pc), dx = x - p.px, dy = y - p.py, d = Math.hypot(dx, dy);
-    const reach = pc.kind === "pull" ? 1.15 : pc.kind === "stars" ? 1.3 : 1.6;
+    const reach = pc.kind === "landmark" ? 2.9 : pc.kind === "pull" ? 1.15 : pc.kind === "stars" ? 1.3 : 1.6;
     if (d > reach) continue;
     const off = d < 0.45 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * g.aimX + dy * g.aimY) / d)));
     if (off > 0.8 && pc.kind !== "stars") continue;

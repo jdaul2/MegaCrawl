@@ -6,6 +6,8 @@ import type { Ctx } from "./talk";
 export type Situation =
   /** Towards an enemy. */
   | "notice" | "again" | "taunt" | "gloat" | "hurt" | "dying" | "flee" | "beg" | "lastwords" | "avenge" | "shaken" | "search" | "lost" | "triumph" | "missed"
+  /** They come upon somebody dead, or something broken. */
+  | "body" | "wreck"
   /** Trumpets out of nowhere; and from somebody they see. */
   | "noise" | "racket"
   /** The Orb of Zot is taken before their eyes, by an enemy or a friend; the dungeon shakes after it. */
@@ -47,6 +49,17 @@ export interface Rule {
 const deep = (c: Ctx) => c.depth >= 12;
 
 export const RULES: Rule[] = [
+  // ------------------------------------------------------------------ what has happened here
+  { on: "body", who: "plain", mood: "scared", say: ["This one's still warm.", "Who did this?", "Dead. And not long ago.", "Stay close. Whatever did this is still here."] },
+  { on: "body", who: "rough", mood: "shocked", say: ["Oi. This one's dead.", "That was no accident, that.", "Someone's been busy.", "Anybody see who did this? Anybody?"] },
+  { on: "body", who: "brute", mood: "sad", say: ["It not get up.", "Who break this one?", "Hm. Still warm. Hm."] },
+  { on: "body", who: "high", say: ["A careless death. Someone walks here.", "So. We are not alone.", "Cold already. No... not quite."] },
+  { on: "body", who: "goblin kobold", mood: "scared", say: ["He owed me money!", "Oh no. Oh no no no.", "Is he sleeping? He's not sleeping."] },
+  { on: "body", who: "orc", mood: "angry", say: ["Beogh take you, brother.", "Somebody answers for this."] },
+  { on: "body", is: (c) => c.fallen >= 3, mood: "scared", say: ["Another one. That makes {fallen}.", "How many is that now?"] },
+  { on: "wreck", who: "plain high", say: ["Somebody has been through here.", "This was whole this morning.", "Such a mess. And so recent."] },
+  { on: "wreck", who: "rough", say: ["Who smashed that?", "That was ours, that was.", "I'm not clearing that up."] },
+  { on: "wreck", who: "brute", say: ["Me not break this. Me think."] },
   // ------------------------------------------------------------------ somebody sees you
   { on: "notice", who: "plain", say: ["You there! Stop!", "Who goes there?", "Intruder!", "That is far enough.", "You shouldn't have come here.", "Another {foe} after the Orb."] },
   { on: "notice", who: "rough", say: ["Oi! Who's that?", "Look what's wandered in.", "Fresh meat!", "Get the {foe}!", "There! Over there!", "Well, well. [Dinner|Trouble|Company]."] },
@@ -425,6 +438,20 @@ export const RULES: Rule[] = [
   { on: "rumor", who: "rough", is: (c) => c.here.has("tavern"), say: ["There's a tavern on this floor! Dry as a bone, mind."] },
   { on: "rumor", is: (c) => c.here.has("barrier"), say: ["There's a wall of force on this floor, and something behind it knocks back."] },
   { on: "rumor", is: (c) => c.here.has("piles"), say: ["Heaps of gear on this floor. Whoever owned it isn't coming back for it."] },
+  { on: "rumor", is: (c) => c.here.has("warren"), say: ["Goblins have had this floor for years. You can tell by the smell.", "Mind where you step. They don't clean up after themselves here."] },
+  { on: "rumor", who: "goblin", is: (c) => c.here.has("warren"), say: ["This is our floor! We bit the doors and everything.", "Best warren in the whole dungeon, this."] },
+  { on: "rumor", is: (c) => c.here.has("cellar"), say: ["The water comes up a little more every night.", "Somebody kept wine down here once. Now it keeps frogs."] },
+  { on: "rumor", is: (c) => c.here.has("garrison"), say: ["There were soldiers on this floor. Nobody relieved them.", "Still got their colours up. Who for, I wonder."] },
+  { on: "rumor", is: (c) => c.here.has("chapel"), say: ["People used to pray on this floor. Nobody says to what.", "The candles here are never out. I've never seen who lights them."] },
+  { on: "rumor", is: (c) => c.here.has("mine"), say: ["They dug too quickly here. Then they stopped digging.", "Listen to those timbers. I wouldn't sneeze."] },
+  { on: "rumor", is: (c) => c.here.has("colossus"), say: ["There's a face on this floor as big as a house. I don't like the way it looks at you."] },
+  { on: "rumor", is: (c) => c.here.has("titan"), say: ["Something enormous died on this floor. It was chained up first."] },
+  { on: "rumor", is: (c) => c.here.has("chasm"), say: ["The floor's gone in one place. There are lights down there. Moving ones.", "Dropped a stone down that hole. Still waiting."] },
+  { on: "rumor", is: (c) => c.here.has("expedition"), say: ["A company came down with rope and lanterns. Twelve of them, I heard. Or thirteen.", "Somebody camped on this floor. They set the table for one more than they were."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("expedition"), say: ["There's a camp on this floor. I counted the beds. Then I counted them again."] },
+  { on: "rumor", is: (c) => c.here.has("dread"), mood: "scared", say: ["Keep your voice down. You know who's on this floor.", "Something dragged two of ours off. We don't go that way any more.", "Have you seen the claw marks? No? Don't look."] },
+  { on: "rumor", who: "rough", is: (c) => c.here.has("dread"), mood: "scared", say: ["It's not the adventurers I'm worried about. Not on this floor.", "If it comes this way, I was never here."] },
+  { on: "rumor", who: "goblin kobold", is: (c) => c.here.has("dread"), mood: "scared", say: ["The big one's awake. Walk quietly. Quieter!"] },
   { on: "rumor", is: (c) => c.here.has("shrine"), say: ["There's a little shrine on this floor. Nobody tends it any more."] },
   // A mystery that runs through the dungeon, with a piece of it here.
   { on: "rumor", is: (c) => c.here.has("mappiece"), say: ["They say the Cartographer came through this floor once. Lost something."] },

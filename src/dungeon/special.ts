@@ -1,5 +1,6 @@
 // Hell, Pandemonium, the Abyss and Crawl's portal branches: special level layouts (build time)
 // and their real-time behaviour (portal timers, the shifting Abyss, hell effects, banishment).
+import { dropMarks } from "../game/marks";
 import { GXM, GYM, TURN_SECONDS } from "../constants";
 import { DATA, type VaultDef } from "../data";
 import { oneChanceIn, pick, random2, randomRange, rollDice, shuffle } from "../rng";
@@ -283,6 +284,7 @@ export function abyssMorph(g: Game): void {
   const mates = l.monsters.filter((m) => m.team === "player");
   const clear = (x: number, y: number) => Math.max(Math.abs(x - px), Math.abs(y - py)) > 6 && mates.every((m) => Math.max(Math.abs(x - m.tx), Math.abs(y - m.ty)) > 3);
   let changed = 0;
+  const turned = new Set<number>();
   for (let n = 6 + random2(5), tries = 0; n > 0 && tries < 60; tries++) {
     const a = Math.random() * Math.PI * 2, d = 7 + Math.random() * 14;
     const cx = Math.round(px + Math.cos(a) * d), cy = Math.round(py + Math.sin(a) * d), r = 2 + Math.random() * 2.2;
@@ -296,6 +298,7 @@ export function abyssMorph(g: Game): void {
       if (f === l.feat[i]) continue;
       l.set(x, y, f);
       l.vault[i] = fresh.vault[i];
+      turned.add(i);
       l.clouds.delete(i);
       l.markers.delete(i);
       const t = fresh.traps.get(i);
@@ -307,6 +310,7 @@ export function abyssMorph(g: Game): void {
     }
   }
   if (!changed) return;
+  dropMarks(l, (x, y) => turned.has(l.idx(Math.floor(x), Math.floor(y))));
   // Joining it up may wall in a small pocket: never one that somebody stands in.
   const keep = new Map<number, F>();
   for (const o of [p, ...mates]) for (let y = tileY(o) - 3; y <= tileY(o) + 3; y++) for (let x = tileX(o) - 3; x <= tileX(o) + 3; x++)
@@ -338,6 +342,7 @@ export function abyssShift(g: Game): void {
     const t = fresh.traps.get(i);
     if (t) l.traps.set(i, t);
   }
+  dropMarks(l, (x, y) => !near(Math.floor(x), Math.floor(y)));
   for (const m of [...l.monsters]) if (!near(m.tx, m.ty) && m.team !== "player") l.removeMonster(m);
   for (const m of fresh.monsters) if (!near(m.tx, m.ty) && !l.monsterAt(m.tx, m.ty)) l.placeMonster(m, m.tx, m.ty);
   const runeHeld = (r: string) => p.runes.includes(r) || l.items.some((f) => near(f.x, f.y) && f.item.cls === "rune" && f.item.sub === r);

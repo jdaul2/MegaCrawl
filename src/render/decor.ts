@@ -19,7 +19,9 @@ import type { Level } from "../dungeon/level";
 import { CANDLES, type Palette, type PropKind, buildBlock, buildProp, tint } from "./props";
 import { type Terrain, hash2, terrainOf } from "./terrain";
 import { Outlook } from "./outlook";
-import { type FixtureKind, type Motes, type Theme, type Weighted } from "./themes";
+import { BLEEDS, bleeding } from "../game/folk";
+import { type FixtureKind, type Motes, type Theme, UNREST, type Weighted, themeFor, themeOf } from "./themes";
+import { loosen, swaying } from "./sway";
 
 /** Point lights shared by all the fixtures of a level. Constant, so that shaders never recompile. */
 const LIGHTS = 6;
@@ -251,6 +253,9 @@ export function decorMaterial(): THREE.MeshStandardMaterial {
 
 // ---------------------------------------------------------------- decor
 
+/** What hangs loose, and what grows. */
+const HANGS = new Set<PropKind>(["banner", "hangingChain", "chains", "vines", "roots"]), GROWS = new Set<PropKind>(["grass", "reeds", "fern"] as PropKind[]);
+
 export class LevelDecor {
   readonly group = new THREE.Group();
   readonly theme: Theme;
@@ -268,6 +273,8 @@ export class LevelDecor {
   private faces: Face[] = [];
   private fixtures = new Set<string>();
   private shafts: [number, number][] = [];
+  /** The ways into branches, which spread a little into the floor around them. */
+  private bleeds: { x: number; y: number; to: string }[] = [];
   /** Breakable props: which one a matrix places, and where each is drawn. */
   private propOf = new Map<THREE.Matrix4, number>();
   private drawn = new Map<number, { mesh: THREE.InstancedMesh; i: number }[]>();
@@ -276,7 +283,8 @@ export class LevelDecor {
   private emitCol?: THREE.BufferAttribute;
 
   constructor(private level: Level, private pal: { rock: number }, private terrain: Terrain, private outlook?: Outlook, plan = false, later = false) {
-    this.theme = terrain.theme;
+    // Not the terrain's: that is kept while the light changes.
+    this.theme = themeFor(level);
     // `later`: made a step at a time with make(), by whoever asked for it.
     if (!later) for (const _ of this.make(plan)) { /* all at once */ }
   }
@@ -284,6 +292,7 @@ export class LevelDecor {
   /** Its making, step by step: it yields where it is a good place to stop for a frame. */
   *make(plan = false): Generator<void> {
     const level = this.level, pal = this.pal, terrain = this.terrain, outlook = this.outlook;
+    this.bleeds = bleeding(level);
     // Trim is cut from the branch's own rock, but light enough to stand out from very dark walls.
     const c = pal.rock, lum = (((c >> 16) & 255) * 0.3 + ((c >> 8) & 255) * 0.59 + (c & 255) * 0.11) || 1;
     // Dressed stone is greyer than the tiles' vivid average; cave rock stays closer to it.
@@ -674,7 +683,7 @@ export class LevelDecor {
 
   /** A steady soft halo. */
   private halo(p: THREE.Vector3, colour: number, size: number, alpha: number): void {
-    for (let i = 0; i < 3; i++) this.emitted.push({ p: [p.x, p.y, p.z], v: [0, 0, 0], life: 2.4, phase: i / 3, size: [size, size], colour, alpha });
+    for (let i = 0; i < 3; i++) this.emitted.push({ p: [p.x, p.y, p.z], v: [0, 0, 0], life: 2.4, phase: i / 3, size: [size, size], colour, alpha: alpha * UNREST.low });
   }
 
   private placeFixtures(used: Set<string>): void {
@@ -710,7 +719,7 @@ export class LevelDecor {
     const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(m);
     const y = kind === "mushrooms" ? 0.45 : kind === "candles" ? 1.8 : kind === "crystal" ? 1.95 : 2.15;
     if (kind === "torch") {
-      this.flame(at(0, 2.14, 0.26), light, 0.15, 9);
+      this.flame(at(0, 2.14, 0.26), light, 0.15 * (0.4 + 0.6 * UNREST.low), 9);
       // Sparks drifting up.
       for (let i = 0; i < 2; i++) { const p = at(0, 2.2, 0.26); this.emitted.push({ p: [p.x, p.y, p.z], v: [0, 0.4, 0], life: 1.6 + i * 0.5, phase: hash2(f.x, f.y + i), size: [0.03, 0.01], colour: 0xffc060, alpha: 1, sway: 0.18 }); }
     } else if (kind === "candles") for (const [x, z, h] of CANDLES) this.flame(at(x, 1.52 + h * 0.8, z * 0.5), light, 0.045, 3);
@@ -719,7 +728,7 @@ export class LevelDecor {
     const g = m.clone();
     g.multiply(new THREE.Matrix4().makeTranslation(0, y * (kind === "mushrooms" ? 1 : 0.92), 0.012));
     this.glows.push(g);
-    this.spots.push({ pos: at(0, y + 0.1, 0.5), colour: light, power: kind === "torch" ? 13 : kind === "mushrooms" ? 8 : 10, cx: f.x, cy: f.y, phase: hash2(f.x, f.y) * 50 });
+    this.spots.push({ pos: at(0, y + 0.1, 0.5), colour: light, power: kind === "mushrooms" ? 8 : (kind === "torch" ? 13 : 10) * UNREST.low, cx: f.x, cy: f.y, phase: hash2(f.x, f.y) * 50 });
   }
 
   // ---------------------------------------------------------------- props
@@ -753,15 +762,23 @@ export class LevelDecor {
     this.emitCol.needsUpdate = true;
   }
 
+  /** What a cell is dressed as: the nearer the way into a branch, the likelier as that. */
+  private dress(x: number, y: number, h: number): Theme {
+    for (const s of this.bleeds) {
+      const k = 1 - Math.hypot(s.x - x, s.y - y) / BLEEDS;
+      if (k > 0 && h < k * 1.5) return themeOf(s.to);
+    }
+    return this.theme;
+  }
+
   private placeProps(used: Set<string>): void {
-    const t = this.theme;
     this.level.props = new Map();
     const standing = new Set<number>();
     for (const f of this.faces) {
       if (used.has(this.faceKey(f)) || this.level.get(f.x, f.y) !== F.FLOOR || this.besideDoor(f.x, f.y) || chestAt(this.level, f.x, f.y)) continue;
       const s = f.x * 4 + f.dir, i = f.y * GXM + f.x;
       const side = (hash2(s + 3, f.y * 11) - 0.5) * 0.5, size = 0.85 + hash2(s * 3, f.y + 29) * 0.3, flip = hash2(f.y * 5, s) < 0.5;
-      const h = hash2(s * 7 + 1, f.y * 13 + 3);
+      const h = hash2(s * 7 + 1, f.y * 13 + 3), t = this.dress(f.x, f.y, hash2(s * 11 + 2, f.y * 17 + 9));
       if (h < t.floorDensity) {
         if (standing.has(i)) continue;
         const kind = choose(t.floor, hash2(s + 19, f.y * 3 + 41));
@@ -784,12 +801,12 @@ export class LevelDecor {
   }
 
   private placeCeiling(): void {
-    const t = this.theme;
     if (this.terrain.sky) return;
     for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
+      const t = this.dress(x, y, hash2(x * 13 + 4, y * 5 + 8));
       if (!this.open(x, y) || ladderUp(this.level, x, y) || hash2(x * 3 + 5, y * 7 + 2) >= t.ceilDensity) continue;
       // Beams run along these rows in masonry branches.
-      if (t.built && (y % BAY === 1 || x % BAY === 1)) continue;
+      if (this.theme.built && (y % BAY === 1 || x % BAY === 1)) continue;
       const kind = choose(t.ceil, hash2(x + 61, y * 3));
       if (!kind) continue;
       const s = 0.8 + hash2(y, x * 5) * 0.5;
@@ -826,6 +843,8 @@ export class LevelDecor {
         this.spots.push({ pos: new THREE.Vector3(cx, gy + 1.5, cz), colour: 0xffc070, power: 7, cx: x, cy: y, phase: h * 50 });
       } else if (f === F.LAVA) {
         if (h < 0.5) this.emitted.push({ p: [cx + (h - 0.25) * 3, this.terrain.surfaceAt(x, y), cz + (hash2(y, x) - 0.5) * 1.6], v: [0.05, 0.5 + h, 0], life: 2.2 + h * 2, phase: hash2(x, y), size: [0.06, 0.015], colour: 0xff8030, alpha: 1, sway: 0.3 });
+        // And the air over it wavers.
+        if (hash2(x * 5, y * 3) < 0.5) this.emitted.push({ p: [cx, this.terrain.surfaceAt(x, y) + 0.15, cz], v: [0, 0.55, 0], life: 3 + h, phase: hash2(y, x * 3), size: [0.5, 1.1], colour: 0xff6a30, alpha: 0.07, sway: 0.5 });
         if (x % 3 === 1 && y % 3 === 1) this.spots.push({ pos: new THREE.Vector3(cx, this.terrain.surfaceAt(x, y) + 0.8, cz), colour: 0xff5018, power: 11, cx: x, cy: y, phase: h * 50 });
       } else if (f === F.STAIRS_DOWN || f === F.STAIRS_UP || f === F.EXIT_DUNGEON) {
         const [dx, dy] = stairFacing(l, x, y), colour = STAIR_COLOURS[f === F.STAIRS_DOWN ? "down" : f === F.STAIRS_UP ? "up" : "exit"];
@@ -835,6 +854,12 @@ export class LevelDecor {
           const a = i * 2.4, r = 0.5 + hash2(i, x) * 0.5;
           this.emitted.push({ p: [cx + Math.cos(a) * r, gy + 0.1, cz + Math.sin(a) * r], v: [-Math.cos(a) * r * 0.3, 0.8, -Math.sin(a) * r * 0.3], life: 2.6, phase: i / 14, size: [0.07, 0.02], colour: 0xffc070, alpha: 0.8 });
         }
+      }
+      // What drifts through the air of a branch drifts out of it.
+      const near = this.bleeds.length && this.open(x, y) ? this.dress(x, y, hash2(x * 29 + 3, y * 31 + 5)) : this.theme;
+      if (near !== this.theme && h < 0.5) for (let i = 0; i < 2; i++) {
+        const m = near.motes, r = (k: number) => hash2(x * 3 + i * 7 + k, y * 5 + k * 3);
+        this.emitted.push({ p: [cx + (r(1) - 0.5) * 2, gy + 0.3 + r(2) * 1.8, cz + (r(3) - 0.5) * 2], v: [m.vel[0], m.vel[1], m.vel[2]], life: 4 + r(4) * 3, phase: r(5), size: [m.size * 1.3, m.size * 1.3], colour: m.colour, alpha: Math.min(0.9, m.alpha * 1.2), sway: 0.3 });
       }
       if (this.theme.drips && !this.terrain.sky && this.open(x, y) && hash2(x * 17, y * 23) < 0.025) {
         // Falls for a fraction of its cycle, then waits below the floor.
@@ -848,6 +873,7 @@ export class LevelDecor {
   private flush(): void {
     const t = this.theme;
     const solid = this.track(decorMaterial());
+    const hung = this.track(swaying(decorMaterial(), 0.3)), onWall = this.track(swaying(decorMaterial(), 0.3, true)), grown = this.track(swaying(decorMaterial(), 0.22));
     const glow = this.track(new THREE.MeshBasicMaterial({ vertexColors: true }));
     const pal: Palette = { rock: this.pal.rock, light: t.light, accent: t.accent };
     const add = (geo: THREE.BufferGeometry | undefined, mat: THREE.Material, at: THREE.Matrix4[], own = at) => {
@@ -864,15 +890,16 @@ export class LevelDecor {
       }
     };
     for (const [kind, at] of this.inst) {
-      const p = buildProp(kind, pal);
+      const p = buildProp(kind, pal), hangs = HANGS.has(kind), soft = kind === "hangingChain" || kind === "roots" ? hung : hangs ? onWall : GROWS.has(kind) ? grown : solid;
+      if (soft !== solid && p.solid) loosen(p.solid, hangs);
       // Mirrored instances need their own mesh: the winding order flips with the sign of the matrix.
       const plain = at.filter((m) => m.determinant() > 0), flipped = at.filter((m) => m.determinant() < 0);
-      add(p.solid, solid, plain);
+      add(p.solid, soft, plain);
       add(p.glow, glow, plain);
       if (flipped.length) {
         const mirror = new THREE.Matrix4().makeScale(-1, 1, 1);
         const unflipped = flipped.map((m) => m.clone().multiply(mirror));
-        add(p.solid, solid, unflipped, flipped);
+        add(p.solid, soft, unflipped, flipped);
         add(p.glow, glow, unflipped, flipped);
       }
     }
@@ -904,8 +931,8 @@ export class LevelDecor {
       }
     }
     if (!at.length) return;
-    const geo = this.track(new THREE.PlaneGeometry(1, 1).translate(0.5, -0.5, 0));
-    const mesh = this.track(new THREE.InstancedMesh(geo, this.track(new THREE.MeshStandardMaterial({ map: webTexture(), transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, emissive: 0x303038 })), at.length));
+    const geo = this.track(loosen(new THREE.PlaneGeometry(1, 1, 2, 2).translate(0.5, -0.5, 0), true));
+    const mesh = this.track(new THREE.InstancedMesh(geo, this.track(swaying(new THREE.MeshStandardMaterial({ map: webTexture(), transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, emissive: 0x303038 }), 0.2)), at.length));
     at.forEach((m, i) => mesh.setMatrixAt(i, m));
     this.group.add(mesh);
   }
@@ -1003,7 +1030,7 @@ export class LevelDecor {
     for (let y = 0; y < GYM; y++) for (let x = 0; x < GXM; x++) {
       if (x === 0 && y % 12 === 11) yield;
       if (l.get(x, y) !== F.FLOOR) continue;
-      this.theme.stains.forEach(([c, chance], k) => {
+      this.dress(x, y, hash2(x * 19 + 6, y * 23 + 1)).stains.forEach(([c, chance], k) => {
         if (hash2(x * 7 + k * 31, y * 11 + k) >= chance) return;
         // A speckled blotch that thins out towards its edge, kept inside its cell so it never climbs under a wall.
         ctx.fillStyle = css(c, 0.4);

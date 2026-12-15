@@ -6,6 +6,7 @@ import { F } from "../dungeon/feature";
 import type { Level } from "../dungeon/level";
 import { absDepth, pickMonster } from "../dungeon/population";
 import { type Item, makeItem, newItem } from "./items";
+import { tidyMarks } from "./marks";
 import { PRIVATE, type World } from "./world";
 
 /** A level counts as cleared when this much of its population is left, and fills up again from then on. */
@@ -61,6 +62,8 @@ export function restock(w: World, l: Level, arriving = false): void {
       if (!at || !def || def.unique) continue;
       const m = spawnMonster(l, def, at[0], at[1], absDepth(l.branch, l.depth));
       if (m) m.state = "wander";
+      // Whoever moves in clears up: a few at a time, and not before anybody's eyes.
+      tidyMarks(l, 8, (x, y) => here.some((g) => Math.hypot(g.player.px - x, g.player.py - y) < AWAY));
     }
     if (n >= s.monsters) s.refill = false;
   }

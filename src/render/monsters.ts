@@ -1,5 +1,6 @@
 // Chooses a model for each monster and animates it. The models themselves are in creatures.ts and humanoids.ts.
 import * as THREE from "three";
+import { type Habit, busyWith } from "../game/habits";
 import { EYE_HEIGHT, TILE, colourOf } from "../constants";
 import { DATA } from "../data";
 import type { Item } from "../game/items";
@@ -16,8 +17,9 @@ import * as C from "./creatures";
 import { DEMONS } from "./demons";
 import { FIRE } from "./fire";
 import { Fighter } from "./fighter";
-import { type Fate, LOOKS } from "./fates";
-import { innards } from "./gore";
+import type { Fate } from "../game/fate";
+import { innards } from "../game/innards";
+import { LOOKS } from "./fates";
 import { type Figure, emptyArmour, figure } from "./humanoids";
 import { PALETTE } from "./palette";
 import { type PlayerLook, playerParts } from "./players";
@@ -440,6 +442,15 @@ const SPIRITS = /ghost|phantom|wraith|spectre|spectral|shadow|eidolon|shade$|sou
 /** Seconds a monster reels from a blow. */
 const REEL = 0.3, FLASH = 0.16, SLIP = 0.34;
 
+/** The way somebody can lie with their middle at (x, z), reaching `half` to both sides, without a wall in the way: `a` or the nearest to it. */
+export function roomToLie(x: number, z: number, a: number, half: number, free: (x: number, z: number) => boolean): number {
+  for (let i = 0; i < 16; i++) {
+    const b = a + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8, dx = Math.cos(b) * half, dz = Math.sin(b) * half;
+    if ([-1, -0.6, 0.6, 1].every((k) => free(x + dx * k, z + dz * k))) return b;
+  }
+  return a;
+}
+
 export class MonsterView {
   parts: Parts;
   root = new THREE.Group();
@@ -483,6 +494,10 @@ export class MonsterView {
   readonly outfit: string;
   private readonly fighter?: Fighter;
   private readonly release: () => void;
+  private sculpted = false;
+  private waiting: (() => void)[] = [];
+  /** Where it will stay lying (in tiles), and towards which side it falls. */
+  private lies?: { x: number; y: number; a: number };
   /** It is you: no name, ring or bar. */
   own = false;
   /** Another player (or their ally) who can harm you. */
@@ -490,6 +505,8 @@ export class MonsterView {
   private ringFoe = false;
   private label?: THREE.Sprite;
   private sit = 0;
+  /** How high its hips are: how far down it goes to sit or kneel. */
+  private hips?: number;
   private readonly bed: Bed;
   /** Whether there is room at a place (world x, z) to lie there. */
   free = (_x: number, _z: number): boolean => true;
@@ -503,7 +520,7 @@ export class MonsterView {
     this.weapon = m.inv.weapon;
     this.outfit = outfit(m);
     this.parts = build(m);
-    this.release = sculpt(this.parts);
+    this.release = sculpt(this.parts, () => { this.sculpted = true; for (const f of this.waiting.splice(0)) f(); });
     this.fighter = Fighter.of(this.parts, m);
     // Giants still have to fit under a corridor's ceiling, with room below them if they fly.
     // And the smallest have to be big enough to spot and aim at.
@@ -571,7 +588,7 @@ export class MonsterView {
   /** Knocked back by a blow from the opposite side. */
   flinch(x: number, z: number, s: number): void {
     this.flashT = FLASH;
-    if (s > 0 && !this.m.rooted()) this.reel = { x, z, s: this.m.stationary() ? s * 0.4 : s, t: REEL };
+    if (s > 0 && !this.lies && !this.m.rooted()) this.reel = { x, z, s: this.m.stationary() ? s * 0.4 : s, t: REEL };
   }
 
   speak(secs: number, to?: { px: number; py: number }): void { this.talk = { secs, to, t: 0 }; }
@@ -585,6 +602,12 @@ export class MonsterView {
     const still = this.m.stationary();
     this.slip = { x, z, far: still ? 0.12 : moved ? 0 : 0.62, t: SLIP };
   }
+
+  /** Once it has its final shape. */
+  whenSculpted(f: () => void): void { if (this.sculpted) f(); else this.waiting.push(f); }
+  /** Whether it is a beast that falls on its flank (spiders end on their backs), and how far it reaches each way when it lies. */
+  get long(): boolean { return this.bed.long && this.m.def.shape !== "arachnid"; }
+  get half(): number { return this.bed.long ? this.bed.length / 2 : (this.top - this.lift) / 2; }
 
   /** The separate pieces a body comes apart into: limbs, heads, wings, segments. */
   pieces(): THREE.Object3D[] {
@@ -602,7 +625,7 @@ export class MonsterView {
   }
 
   /** Start dying: fall over, or burst when the blow lands, in so many seconds. */
-  die(burst?: number, fate?: { fate: Fate; delay: number; dir: THREE.Vector3 }): void {
+  die(burst?: number, fate?: { fate: Fate; delay: number; dir: THREE.Vector3 }, lies?: { x: number; y: number; a: number }): void {
     this.dying = 0.0001;
     // What it held falls to the floor as an item of its own (or, summoned, is gone with it).
     if (!this.m.avatarOf) this.parts.root.traverse((o) => { if (o.userData.wielded) o.visible = false; });
@@ -611,6 +634,12 @@ export class MonsterView {
       this.reel = { x: fate.dir.x, z: fate.dir.z, s: 0, t: 0 };
       this.deathTime = fate.delay + LOOKS[fate.fate].stay;
       this.flashT = 0;
+    }
+    if (lies) {
+      this.lies = lies;
+      // Beasts lie the way they stood, others where there is room for them.
+      const a = this.long ? lies.a : roomToLie(lies.x * TILE, lies.y * TILE, lies.a, this.half, this.free);
+      this.reel = { x: Math.cos(a), z: Math.sin(a), s: 0, t: 0 };
     }
     if (burst !== undefined) { this.burst = true; this.deathTime = burst + 0.05; }
   }
@@ -727,7 +756,10 @@ export class MonsterView {
         this.label.position.y = this.top + 0.4 - this.sit * 0.6;
       }
     }
+    const busy = !m.avatarOf && m.state === "wander" && m.attackAnim <= 0 && this.dying === 0 ? busyWith(m)?.what : undefined;
+    if (!m.avatarOf && (busy || this.sit > 0.001)) this.rest(busy, dt);
     P.body.rotation.x = -(fights ? fights.lunge * 0.14 : atk * (P.arms.length ? 0.16 : style === 1 ? 0.05 : 0.22));
+    if (busy) this.attend(busy, time);
     if (said && !asleep && this.dying === 0) {
       // Nods along, and talks with the empty hand, unless it is fighting.
       const k = Math.min(1, said.t * 4, (said.secs - said.t) * 4) * (m.attackAnim > 0 ? 0.2 : 1), a = P.arms[0], beat = said.t * 5.5 + m.uid;
@@ -806,8 +838,34 @@ export class MonsterView {
       if (fate) this.meetFate(fate.fate, this.dying - fate.delay, time, wx, wz);
       else if (!this.burst) {
         this.fall(this.dying, wx, wz);
-        this.fade((this.dying - this.deathTime + 0.6) / 0.6);
+        if (!this.lies) this.fade((this.dying - this.deathTime + 0.6) / 0.6);
       }
+    }
+  }
+
+  /** Sits down by a fire, or kneels to pray; and gets up again. */
+  private rest(busy: Habit | undefined, dt: number): void {
+    const P = this.parts, legs = P.legs, down = busy === "pray" || (busy === "fire" && this.m.uid % 3 !== 0);
+    if (legs.length !== 2 || P.floats) return;
+    if (this.hips === undefined) { legs[0].updateWorldMatrix(true, false); this.hips = Math.max(0, new THREE.Vector3().setFromMatrixPosition(legs[0].matrixWorld).y - new THREE.Vector3().setFromMatrixPosition(this.root.matrixWorld).y - this.lift); }
+    if (down) this.kneels = busy === "pray";
+    this.sit += ((down ? 1 : 0) - this.sit) * Math.min(1, dt * 5);
+    for (const l of legs) l.rotation.x += ((this.kneels ? -1.4 : 1.4) - l.rotation.x) * this.sit;
+    P.root.position.y = this.lift - this.sit * Math.max(0, this.hips - 0.13 * this.size0);
+  }
+  private kneels = false;
+
+  /** What it does with its hands, or its head, while it is busy. */
+  private attend(busy: Habit, time: number): void {
+    const P = this.parts, t = time + (this.m.uid % 17), [a, b] = P.arms;
+    const reach = (x: number, z = 0) => { if (a) { a.rotation.x = x; a.rotation.z -= z; } if (b) { b.rotation.x = x; b.rotation.z += z; } };
+    switch (busy) {
+      case "fire": reach(0.95 + 0.12 * Math.sin(t * 1.3)); P.body.rotation.x -= 0.06 + 0.03 * Math.sin(t * 0.8); break;
+      case "grind": reach(1.15 + 0.07 * Math.sin(t * 9)); P.body.rotation.x -= 0.24 + 0.03 * Math.sin(t * 4.5); break;
+      case "pray": reach(1.3); P.body.rotation.x -= 0.22 + 0.22 * Math.max(0, Math.sin(t * 0.7)); break;
+      case "wrap": P.legs.forEach((l, i) => { l.rotation.x += Math.sin(t * 8 + i * 2.1) * 0.3; }); P.body.rotation.x -= 0.1; P.body.rotation.y += Math.sin(t * 1.7) * 0.25; break;
+      // Head down to it, and up now and then to listen.
+      default: { const up = Math.max(0, Math.sin(t * 0.5) - 0.75) * 4; P.body.rotation.x -= (1 - up) * (0.3 + 0.05 * Math.sin(t * (busy === "feed" ? 7 : 3.5))); }
     }
   }
 
@@ -892,7 +950,7 @@ export class MonsterView {
       case "char": this.fall(Math.max(0, t - 0.15), wx, wz); break;
       default: break;
     }
-    if (!this.burst) {
+    if (!this.burst && !this.lies) {
       if (fate === "char") { const c = smooth((t - 6) / 0.8); r.scale.setScalar(s * (1 - 0.35 * c)); this.rise -= c * 0.3; } else if (fate !== "ice" && fate !== "stone") this.fade((t - L.stay + 0.5) / 0.5);
     }
   }
@@ -902,7 +960,7 @@ export class MonsterView {
     const rl = this.reel, root = this.root, P = this.parts;
     // Killed in its sleep: it stays where it lies.
     if (this.bed.k > 0.4) { const s = 0.15 * Math.min(1, t / 0.3); root.position.set(wx + rl.x * s, 0, wz + rl.z * s); return; }
-    const tall = this.top - this.lift, long = this.bed.long, low = tall < 0.75 && !long, turn = low ? Math.PI : Math.PI / 2;
+    const tall = this.top - this.lift, long = this.long, low = !long && (tall < 0.75 || this.m.def.shape === "arachnid"), turn = low ? Math.PI : Math.PI / 2;
     const land = 0.42, k = Math.min(1, t / land), settle = t > land ? Math.abs(Math.sin((t - land) * 14)) * Math.exp(-(t - land) * 9) * 0.12 : 0;
     const a = turn * k * k - settle, slide = 0.45 * (1 - (1 - Math.min(1, t / 0.6)) ** 2);
     if (long) {
@@ -910,10 +968,31 @@ export class MonsterView {
       const y = P.root.rotation.y, along = new THREE.Vector3(Math.sin(y), 0, Math.cos(y)), across = rl.x * Math.cos(y) - rl.z * Math.sin(y);
       root.quaternion.setFromAxisAngle(along, (across < 0 || (across === 0 && this.m.uid % 2) ? 1 : -1) * a);
     } else root.quaternion.setFromAxisAngle(new THREE.Vector3(rl.z, 0, -rl.x), a);
-    root.position.set(wx + rl.x * slide, 0, wz + rl.z * slide);
+    if (this.lies) {
+      // Its middle comes to lie on the mark it leaves.
+      const s = 1 - (1 - Math.min(1, t / 0.6)) ** 2, mid = long || low ? 0 : tall / 2;
+      root.position.set(wx + (this.lies.x * TILE - rl.x * mid - wx) * s, 0, wz + (this.lies.y * TILE - rl.z * mid - wz) * s);
+      if (!long && !low) {
+        // It ends on its back or its face, whichever is nearer, not on an arm: with wings, on its face.
+        const y = P.root.rotation.y, winged = P.wings.length > 0, off = Math.atan2(rl.x, rl.z) + (winged ? Math.PI : 0) - y, each = winged ? Math.PI * 2 : Math.PI;
+        P.root.rotation.y = y + (off - each * Math.round(off / each)) * k * k;
+        this.limp(Math.min(1, t / 0.5));
+      }
+    } else root.position.set(wx + rl.x * slide, 0, wz + rl.z * slide);
     this.rise = low ? tall * (1 - Math.cos(a)) / 2 + Math.sin(Math.PI * k) * 0.25 : long ? this.bed.flank * Math.sin(a) : 0.16 * Math.sin(a);
     P.root.position.y = Math.max(0, this.lift - 9 * t * t);
     if (!low) this.fallen = Math.sin(Math.min(a, Math.PI / 2));
+  }
+
+  /** Arms and legs fall apart, on its back or on its face. */
+  private limp(t: number): void {
+    const P = this.parts, y = P.root.rotation.y, k = t * t * (3 - 2 * t), back = this.reel.x * Math.sin(y) + this.reel.z * Math.cos(y) >= 0;
+    if (P.legs.length === 2) P.legs.forEach((o, i) => { o.rotation.x += ((i % 2 ? 0.1 : -0.04) - o.rotation.x) * k; o.rotation.z += ((i % 2 ? 1 : -1) * (0.12 + (this.m.uid % 3) * 0.05) - o.rotation.z) * k; });
+    if (!/^humanoid|^naga|^centaur/.test(this.m.def.shape)) return;
+    P.arms.forEach((o, i) => {
+      const s = i % 2 ? 1 : -1;
+      o.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, (-s * Math.PI) / 2, s * ((back ? 0.5 : 0.8) + (i % 2) * 0.3), "ZYX")), k);
+    });
   }
 
   private cameraQuat(camPos: THREE.Vector3): THREE.Quaternion {

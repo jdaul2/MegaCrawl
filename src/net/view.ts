@@ -19,7 +19,7 @@ import type { Mate, MonSnap, ProjSnap, Snap } from "./protocol";
 const EARSHOT = 15, SIGHT = 11;
 /** How far a blast of trumpets carries. */
 const HORN = 40;
-const LEVEL_SKIP = new Set(["monsters", "items", "mgrid", "explored", "doorAnim", "stock", "shops", "shopSpecs", "altarSpecs", "trapSpecs", "vault", "vaultNames", "clouds", "markers", "props", "dirtyCells", "traps"]);
+const LEVEL_SKIP = new Set(["monsters", "items", "mgrid", "explored", "doorAnim", "stock", "shops", "shopSpecs", "altarSpecs", "trapSpecs", "vault", "vaultNames", "clouds", "markers", "props", "dirtyCells", "traps", "wrecks"]);
 /** Sent whenever they change. */
 const PLAIN = ["hp", "maxHp", "mp", "maxMp", "xl", "xp", "gold", "hasOrb", "god", "drainedHp", "pvp", "party", "baseStr", "baseInt", "baseDex", "dracColour", "innateXl", "kills", "deathCause"] as const;
 const DEEP = ["inventory", "spells", "library", "runes", "gems", "mutations", "permMutations", "acquireOffer", "dsSchedule"] as const;
@@ -74,6 +74,8 @@ export class View {
   private pieceV: number[] = [];
   private solved = new Set<number>();
   private weather = "";
+  /** The stains and remains sent, by id: their revision. */
+  private marks = new Map<number, number>();
   private shownEffects = new WeakSet<Effect>();
   private last: Record<string, string> = {};
   private slowAt: Record<string, number> = {};
@@ -205,6 +207,7 @@ export class View {
     this.pieceV = (l.pieces ?? []).map((p) => p.v ?? 0);
     this.solved = new Set((l.puzzles ?? []).flatMap((z, i) => (z.done ? [i] : [])));
     this.weather = `${l.weather?.kind}:${l.weather?.until}`;
+    this.marks = new Map([...(l.marks?.stains ?? []), ...(l.marks?.remains ?? [])].map((m) => [m.id, "v" in m ? m.v ?? 0 : 0]));
     delete this.last.ongoing;
     delete this.last.incoming;
     delete this.last.names;
@@ -290,6 +293,18 @@ export class View {
     if (pc.length) s.pc = pc;
     const pz = (l.puzzles ?? []).flatMap((z, i) => (z.done && !this.solved.has(i) ? [i] : []));
     if (pz.length) { s.pz = pz; for (const i of pz) this.solved.add(i); }
+    if (l.marks) {
+      const left = new Set(this.marks.keys());
+      const fresh = <T extends { id: number; v?: number }>(all: T[]): T[] => all.filter((m) => {
+        left.delete(m.id);
+        if (this.marks.get(m.id) === (m.v ?? 0)) return false;
+        this.marks.set(m.id, m.v ?? 0);
+        return true;
+      });
+      const a = fresh(l.marks.stains), b = fresh(l.marks.remains);
+      for (const id of left) this.marks.delete(id);
+      if (a.length || b.length || left.size) s.mk = { s: a.length ? a.map((m) => ({ ...m })) : undefined, r: b.length ? b : undefined, x: left.size ? [...left] : undefined };
+    }
     const wx = `${l.weather?.kind}:${l.weather?.until}`;
     if (wx !== this.weather && l.weather) { this.weather = wx; s.wx = [l.weather.kind, l.weather.until]; }
     this.changed(s as never, "ar", l.incoming ?? [], "incoming");
