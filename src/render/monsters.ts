@@ -24,6 +24,7 @@ import { type Figure, emptyArmour, figure } from "./humanoids";
 import { PALETTE } from "./palette";
 import { type PlayerLook, playerParts } from "./players";
 import { textSprite } from "./textures";
+import { unique } from "./uniques";
 
 /** Crawl's console colours tell letters apart; some animals need their own to be recognisable. */
 const NATURAL: Record<string, number> = {
@@ -290,6 +291,7 @@ const BY_NAME: [RegExp, Maker][] = [
   [/djinni|efreet/, person({ dress: "bare", lower: "smoke", bulk: 1.2, horns: "small", beard: 0x201410, eye: 0xffe060 })],
   [/Azrael|Mara$/, person({ dress: "bare", lower: "smoke", bulk: 1.25, horns: "bull", eye: 0xffe060 })],
   [/vine stalker|Maurice/, (k, m) => figure(k, { skin: m.def.name === "Maurice" ? SKIN.tan : 0x6a9a50, hair: m.def.name === "Maurice" ? 0x3a2414 : 0x2c6a24, hat: m.def.name === "Maurice" ? "hood" : undefined, dress: "tunic" }, m.inv.weapon)],
+  [/Crazy Yiuf/, (k, m) => figure(k, { skin: 0x5c3517, dress: "bare", face: "muzzle", ears: "dog", head: 1.5, bulk: 0.92, chest: 1.2, waist: 0.8, leg: 0.5, arms: 1.25, hands: 1.8, feet: 1.75, fore: 1.3, stoop: 0.34, claws: true, tail: "thin", eye: 0x58e000, live: speaks(m), wild: { mane: 0x7c766a, rag: 0x2e5a3a } }, m.inv.weapon)],
   [/Klown/, person({ skin: 0xfff4ec, hair: 0xff8020, redNose: true })],
   [/shapeshifter|protean/, person({ face: "blank", crystal: true, arms: 1.15 })],
 ];
@@ -413,7 +415,7 @@ export function build(m: Monster): Parts {
   const k = new Kit(paint[0] ?? NATURAL[name] ?? natural(colourOf(def.colour, 0xc0c0c0)), paint);
   k.body.name = name;
   const demon = DEMONS.find(([re]) => re.test(name))?.[1];
-  const P = demon ? demon(k, m.inv.weapon) : (BY_NAME.find(([re]) => re.test(name))?.[1] ?? general)(k, m);
+  const own = unique(m), P = !own && demon ? demon(k, m.inv.weapon) : (own ?? BY_NAME.find(([re]) => re.test(name))?.[1] ?? general)(k, m);
   if (def.holiness.includes("demonic") && /fiend|demon|devil|hell/i.test(name)) for (const mm of P.mats) if (!mm.emissiveIntensity || mm.emissive.getHex() === 0) { mm.emissive = new THREE.Color(k.colour); mm.emissiveIntensity = 0.06; }
   if (/ghost|phantom|wraith|spectre|spectral|shadow|eidolon|shade$|soul$|soul (wisp|eater)|polter|unseen/.test(name) || def.flags.includes("insubstantial") && def.glyph === "W") {
     for (const mm of P.mats) { mm.transparent = true; mm.opacity = Math.min(mm.opacity, 0.78); if (mm.emissive.getHex() === 0) { mm.emissive = new THREE.Color(k.colour); mm.emissiveIntensity = 0.25; } }

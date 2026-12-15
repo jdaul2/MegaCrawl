@@ -52,8 +52,9 @@ export interface RunKit {
   resists: string;
   faith: string;
   runes: string[];
-  equip: { slot: string; name: string; colour: string; icon: string[] }[];
-  pack: { name: string; colour: string; icon: string[] }[];
+  /** `does`: what it does beyond its ordinary use. */
+  equip: { slot: string; name: string; colour: string; icon: string[]; does?: string[] }[];
+  pack: { name: string; colour: string; icon: string[]; does?: string[] }[];
   spells: { name: string; icon?: string }[];
   abilities: { name: string; icon?: string }[];
   skills: [string, number][];
@@ -64,6 +65,8 @@ export interface RunStats {
   kit?: RunKit;
   /** Won with the Orb charged. */
   good?: boolean;
+  /** Cheats were on at some time in the game. */
+  cheated?: boolean;
   name: string; title: string; xl: number; god: string; mode: string; when: number;
   secs: number; kills: number; uniques: number; deepest: string; runes: number; gold: number; dealt: number; taken: number; biggest: number;
   spells: number; potions: number; scrolls: number; wands: number; items: number; walked: number; deaths: number; lost: number; orbs: number;

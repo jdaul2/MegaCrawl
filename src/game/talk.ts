@@ -113,7 +113,7 @@ const KINDS: [RegExp, string][] = [
   [/merfolk|siren|nymph/i, "merfolk"], [/naga|serpent/i, "naga"], [/draconian/i, "draconian"], [/centaur|yaktaur|minotaur|satyr|faun/i, "centaur"], [/spriggan|halfling/i, "spriggan"], [/tengu/i, "tengu"],
 ];
 const UNIQUE_KINDS: Record<string, string> = {
-  Ijyb: "goblin", Robin: "goblin", Pikel: "kobold", Sonja: "kobold", Urug: "orc", Nergalle: "orc", Saint: "orc", Grum: "gnoll", Erolcha: "ogre", Snorg: "ogre", Chuck: "ogre", Polyphemus: "ogre", Antaeus: "ogre", Lodul: "ogre", Parghit: "ogre", Pargi: "ogre", Grunn: "gnoll",
+  Crazy: "kobold", Ijyb: "goblin", Robin: "goblin", Pikel: "kobold", Sonja: "kobold", Urug: "orc", Nergalle: "orc", Saint: "orc", Grum: "gnoll", Erolcha: "ogre", Snorg: "ogre", Chuck: "ogre", Polyphemus: "ogre", Antaeus: "ogre", Lodul: "ogre", Parghit: "ogre", Pargi: "ogre", Grunn: "gnoll",
   Dowan: "elf", Duvessa: "elf", Fannar: "elf", Jorgrun: "dwarf", Wiglaf: "dwarf", Ilsuiw: "merfolk", Vashnia: "naga", Aizul: "naga", Xtahua: "draconian", Bai: "draconian", Tiamat: "draconian", Nessos: "centaur", Asterion: "centaur", Agnes: "spriggan", Sojobo: "tengu",
 };
 const REGISTER: Record<string, Register> = { orc: "rough", goblin: "rough", kobold: "rough", gnoll: "rough", ogre: "brute", elf: "high", naga: "high", undead: "high", demon: "high", holy: "high", draconian: "high" };

@@ -31,6 +31,9 @@ export function occupy(m: Monster, what: Habit, x: number, y: number): void {
   m.state = "wander";
 }
 
+/** Who sits by a fire gets its health back, from nothing to all of it in a minute or less. */
+export const restsAtFire = (m: Monster): boolean => m.hp < m.maxHp && m.state === "wander" && busyWith(m)?.what === "fire";
+
 /** Something has come up: it leaves what it was doing. */
 export function disturb(g: Game, m: Monster): void {
   const b = busyWith(m);

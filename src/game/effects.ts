@@ -171,3 +171,9 @@ export function effectLines(item: Item, known: boolean, name: (brand: string) =>
   }
   return out;
 }
+
+/** The same in short, for lists: one entry for each effect, without what has none yet. */
+export function effectWords(item: Item, known: boolean): string[] {
+  return effectLines(item, known, (b) => b).flatMap((l) => l.startsWith("Artefact properties:") ? l.split("\n* ").slice(1) : [l.slice(l.indexOf(": ") + 2)])
+    .filter((t) => t !== NOT_YET).map((t) => t.split(/\.\s/)[0].replace(/\.$/, ""));
+}

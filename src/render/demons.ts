@@ -4,6 +4,7 @@ import type { Item } from "../game/items";
 import { type Kit, type Parts, cone, cyl, mix, octa, shade, torus } from "./bodykit";
 import * as C from "./creatures";
 import { FIRE, ball, blaze, bolts, flame } from "./fire";
+import { long, palm } from "./attire";
 import { type Figure, figure } from "./humanoids";
 import { bigEye, hide, lids, limb, sack } from "./limbs";
 
@@ -44,8 +45,8 @@ export const DEMONS: [RegExp, (k: Kit, w?: Item) => Parts][] = [
     aflame(k, 0.42);
     return P;
   }],
-  [/^Dispater$/, (k, w) => { k.colour = 0x82828e; return figure(k, { skin: 0x5a5a66, dress: "armour", metal: true, bulk: 1.5, chest: 1.4, waist: 0.72, arms: 1.25, hands: 1.8, head: 0.9, face: "blank", horns: "crown", hat: "helmet", eye: 0xff2060, spikes: 0x3c3c48 }, w ?? arms("WPN_QUARTERSTAFF")); }],
-  [/^Ereshkigal$/, (k, w) => { k.colour = 0x1c1a22; const P = figure(k, { skin: 0xe4e4ec, dress: "robe", hair: 0x0c0c12, bulk: 1, waist: 0.66, arms: 1.3, hands: 1.6, claws: true, hat: "crown", eye: 0xffffff, cape: 0x0c0a10 }, w); writhing(k, 8, 0.75, 0.07, 0x1c1a24); return P; }],
+  [/^Dispater$/, (k, w) => { k.colour = 0x82828e; const P = figure(k, { skin: 0x5a5a66, dress: "armour", metal: true, bulk: 1.5, chest: 1.4, waist: 0.72, arms: 1.25, hands: 1.8, head: 0.9, face: "blank", horns: "crown", hat: "helmet", eye: 0xff2060, spikes: 0x3c3c48 }, w ?? arms("WPN_QUARTERSTAFF")); ball(k, palm(k, 0), [0, -0.06, -0.1], 0.11, "void", [0xffa0b0, 0xff2050, 0x600418]); return P; }],
+  [/^Ereshkigal$/, (k, w) => { k.colour = 0x1c1a22; const P = figure(k, { skin: 0xe4e4ec, dress: "robe", hair: 0xf0f0f4, bulk: 1, waist: 0.66, arms: 1.3, hands: 1.6, claws: true, hat: "crown", eye: 0xffffff, cape: 0x0c0a10 }, w); long(k, 0xf0f0f4, 0.7, { front: true, wide: 1.15 }); writhing(k, 8, 0.75, 0.07, 0x1c1a24); return P; }],
   [/^Geryon$/, (k, w) => { const P = figure(k, { skin: 0xbd745d, hide: 0x4c7a3c, dress: "bare", lower: "snake", bulk: 1.55, chest: 1.35, waist: 0.78, hands: 1.7, arms: 1.2, hair: 0xd8d8dc, beard: 0xd8d8dc, wings: "bat", web: 0x3c6a34, span: 1.4, eye: 0xffc030 }, w); return P; }],
   [/^Gloorx Vloq$/, (k, w) => { k.colour = 0x1e1228; const P = figure(k, { dress: "shroud", bulk: 1.25, arms: 1.5, hands: 1.9, claws: true, horns: "crown", eye: 0xff8a20 }, w); writhing(k, 8, 1, 0.1, 0x8a4a18); return P; }],
   [/^Lom Lobon$/, (k, w) => {
@@ -55,6 +56,7 @@ export const DEMONS: [RegExp, (k: Kit, w?: Item) => Parts][] = [
     h.clear();
     ball(k, h, [0, 0.06, -0.02], 0.36, "storm", [0xf0ffff, 0x5ab4ff, 0x1c3c98]);
     bolts(k, h, 0.36, 0.3, 0x60c0ff, 8);
+    bigEye(k, h, [0, 0.06, -0.14], 0.28, 0x2c8cf0, [0, 0, 0], { round: true, white: true, glow: 0.5 });
     k.hard(() => k.put(up(k), torus(0.34, 0.05), k.metal(0xb0a050), [0, 0.6, 0], [PI / 2, 0, 0]));
     return P;
   }],

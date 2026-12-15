@@ -71,5 +71,19 @@ for (let run = 0; run < 4; run++) {
   check(!ex.active && why === "monster", "it stops once the orc has noticed you");
   ex.start();
   check(!ex.active, "and doesn't start again while it is after you");
+
+  // Asleep in the only way on: it ends there and says so. With a way round, it goes round.
+  const start = () => { ex.stop(); why = undefined; p.px = 10.5; p.py = 20.5; m.state = "asleep"; g.updateVisibility(); ex.start(); };
+  const run = (secs: number) => { for (let i = 0; i < secs * 30 && ex.active; i++) { m.state = "asleep"; g.updateVisibility(); ex.update(1 / 30); } };
+  for (let y = 4; y <= 35; y++) for (let x = 4; x <= 46; x++) l.set(x, y, y === 20 && x > 4 && x < 46 ? F.FLOOR : F.ROCK);
+  for (let i = 0; i < l.explored.length; i++) l.explored[i] = 1;
+  for (let x = 25; x < 46; x++) for (let y = 19; y <= 21; y++) l.explored[l.idx(x, y)] = 0;
+  const last = () => g.messages.slice(-1)[0]?.text ?? "";
+  start(); run(10);
+  check(!ex.active && /blocked by .*orc/.test(last()) && p.px < 14.5, `an orc asleep in the only way on ends it ("${last()}", at ${p.px.toFixed(1)})`);
+  for (let y = 18; y <= 22; y++) for (let x = 12; x <= 18; x++) l.set(x, y, F.FLOOR);
+  for (let x = 25; x < 46; x++) for (let y = 19; y <= 21; y++) l.explored[l.idx(x, y)] = 0;
+  start(); run(10);
+  check(p.px > 16 && !/blocked/.test(last()), `with a way round it goes round (at ${p.px.toFixed(1)})`);
   process.exit(fails ? 1 : 0);
 }

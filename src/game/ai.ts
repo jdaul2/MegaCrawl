@@ -9,7 +9,7 @@ import { hiredAct, mercIdle, mercMend, orbGreed } from "./mercs";
 import { acReduce, applyAttackFlavour, applyBrand, attackVerb, cap, monAttackDamage, monToHit, testHit } from "./combat";
 import type { Game } from "./game";
 import { afterBlock } from "./gear";
-import { busyWith, disturb, findsSomething } from "./habits";
+import { busyWith, restsAtFire, disturb, findsSomething } from "./habits";
 import { innards } from "./innards";
 import { isGun, shotName } from "./items";
 import { drip } from "./marks";
@@ -48,7 +48,7 @@ export function updateMonster(g: Game, m: Monster, dt: number, grace: boolean): 
     m.py = m.ty + 0.5;
   }
   m.attackAnim = Math.max(0, m.attackAnim - dt);
-  if (isMerc(m) || m.marks.get("hired")) mercMend(m, dt);
+  if (isMerc(m) || m.marks.get("hired") || restsAtFire(m)) mercMend(m, dt);
   if (isMerc(m)) orbGreed(g, m);
   if (hasStatus(m, "paralysed") || hasStatus(m, "petrified") || keepsShop(g.level, m)) return;
 
@@ -176,7 +176,7 @@ function act(g: Game, m: Monster, grace: boolean): number {
   if (busy && m.state !== "wander") disturb(g, m);
 
   // Fleeing
-  if (m.state !== "flee" && m.hp < m.maxHp * 0.2 && m.def.intelligence !== "brainless" && !m.def.flags.includes("no_flee") && !m.def.unique && oneChanceIn(8)) {
+  if (m.state !== "flee" && m.hp < m.maxHp * 0.2 && m.def.intelligence !== "brainless" && !m.def.flags.includes("no_flee") && !m.def.unique && !restsAtFire(m) && oneChanceIn(8)) {
     m.state = "flee";
     if (g.seen.has(m.uid)) g.msg(`${cap(m.name(true))} turns to flee.`, "lightgrey");
     talkOn(g, m, "flee");

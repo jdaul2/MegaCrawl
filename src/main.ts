@@ -613,7 +613,7 @@ function startGame(game: Game, conn?: Connection, replay?: { r: Replayer; id: st
       } else if (solo && game.over && !gameOverShown) {
         gameOverShown = true;
         void deleteSave();
-        if (game.over === "won") { overlays.winStats = { ...runStats(game, game.hardcore ? "Single Player Hardcore" : "Single Player Casual"), kit: runKit(game) }; if (!cheated(game)) keepVictory(overlays.winStats); }
+        if (game.over === "won") { overlays.winStats = { ...runStats(game, game.hardcore ? "Single Player Hardcore" : "Single Player Casual"), kit: runKit(game), cheated: cheated(game) }; if (!cheated(game)) keepVictory(overlays.winStats); }
         setTimeout(() => overlays.show("gameover"), game.over === "dead" ? 1500 : 300);
       }
       requestAnimationFrame(frame);

@@ -237,6 +237,38 @@ const patchEar = () => patch("elephantear", 22, 22, (u, v) => {
   return [u * 0.8 * w, 0.25 - v * 1.05 + 0.12 * u * (0.5 - v), 0.03 + u * u * 0.32 + 0.045 * Math.sin(v * 9 + u * 4) * u];
 });
 
+/** What is left of an elephant when flesh is all it is: a hump of raw meat, a mouth, and three eyes. */
+export function maw(k: Kit): Parts {
+  k.hide = "leather";
+  k.foot = "pad";
+  const pink = k.mat(0xe07cb0, { roughness: 0.35 }), pale = k.mat(0xc08880, { roughness: 0.4 }), raw = k.mat(0x6c1620, { roughness: 0.25 }), sore = k.mat(0xb8a818, { roughness: 0.3 }), bruise = k.mat(0x4a1c78, { roughness: 0.3 }), lip = k.mat(0xb028a0, { roughness: 0.22 });
+  const h = beast(k, { len: 0.95, girth: 0.46, leg: 0.4, legR: 0.15, neck: [-0.02, 0.2], neckR: 0.34, head: 1.45, front: 1.16, limbs: k.mat(0xb04878, { roughness: 0.35 }), claws: k.mat(0x7a2c50, { roughness: 0.4 }, "bone") });
+  for (let i = 0; i < 30; i++) { const a = Math.sin(i * 2.4) * 1.3, z = -0.36 + i * 0.033, q = 0.1 + 0.08 * ((i * 0.618) % 1); k.lump(k.body, i % 8 === 3 ? sore : i % 3 === 1 ? pink : i % 3 ? k.main : raw, [Math.sin(a) * 0.42, 0.8 + Math.cos(a) * 0.46, z], [q, q * 0.75, q * 1.2]); }
+  // The head is a heap of it.
+  k.lump(h, k.main, [0, 0.06, 0.04], [0.31, 0.3, 0.3]);
+  k.lump(h, k.main, [0, -0.2, -0.06], [0.25, 0.16, 0.22]);
+  for (const [x, y, z, r, m] of [[-0.1, 0.31, -0.02, 0.13, pink], [0.1, 0.33, 0.04, 0.12, pink], [0.02, 0.29, -0.13, 0.08, sore], [0.2, 0.23, -0.04, 0.1, pale], [-0.22, 0.2, 0.02, 0.1, raw], [0.0, 0.36, 0.14, 0.12, sore], [-0.2, 0.08, -0.14, 0.09, pale], [0.22, 0.06, -0.12, 0.09, raw]] as [number, number, number, number, THREE.Material][]) k.lump(h, m, [x, y, z], [r, r * 0.72, r]);
+  // Where the ears were.
+  k.pair((s) => k.lump(h, pale, [s * 0.31, 0.0, 0.08], [0.04, 0.16, 0.1], [0, 0, s * 0.15]));
+  // It can't be shut.
+  k.put(h, torus(1, 0.2), lip, [0, -0.13, -0.265], [0.12, 0, 0], [0.175, 0.155, 0.3]);
+  k.dig(h, [0, -0.13, -0.3], [0.155, 0.135, 0.2]);
+  k.hard(() => {
+    k.lump(h, k.mat(0x12060a, { roughness: 0.3 }, "skin"), [0, -0.13, -0.17], [0.165, 0.145, 0.06]);
+    k.lump(h, k.mat(0x9c2c50, { roughness: 0.2 }, "skin"), [0.01, -0.215, -0.24], [0.065, 0.02, 0.08], [0.2, 0, 0]);
+    for (let i = 0; i < 13; i++) {
+      const a = (i / 13) * Math.PI * 2, x = Math.sin(a), y = Math.cos(a), l = 0.075 + 0.035 * Math.abs(Math.sin(i * 2.1));
+      k.put(h, cone(0.023, l, 8), ivory(k), [x * 0.148, -0.13 + y * 0.125, -0.29 - 0.01 * (i % 2)], [0, 0, Math.PI - a]);
+    }
+  });
+  // Two of the eyes are where they should be, more or less.
+  for (const [x, y, z, r] of [[0.135, 0.115, -0.235, 0.05], [-0.145, 0.085, -0.225, 0.042], [0.005, 0.2, -0.235, 0.036]]) {
+    k.lump(h, bruise, [x, y, z + 0.015], [r * 1.65, r * 1.4, r * 1.1]);
+    k.hard(() => { k.lump(h, k.mat(0xffc468, { roughness: 0.12, emissive: 0xc07020, emissiveIntensity: 0.35 }, "glass"), [x, y, z - r * 0.55], r); k.lump(h, k.mat(0x100618, { roughness: 0.1 }, "glass"), [x, y - r * 0.05, z - r * 1.4], [r * 0.42, r * 0.5, r * 0.3]); });
+  }
+  return k.finish(1.6);
+}
+
 export function bovine(k: Kit, o: { wool?: boolean; shag?: boolean; droop?: boolean; horn?: number; gold?: boolean } = {}): Parts {
   k.hide = "fur";
   k.along = !o.shag;

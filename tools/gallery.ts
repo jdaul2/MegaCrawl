@@ -1,5 +1,5 @@
-// Look at monster models side by side. Run `npm run dev` and open /tools/gallery.html?names=iguana,crocodile or ?glyph=l,
-// optionally with &armed, &asleep, &angle=degrees and &cols=n. Every model is drawn at the same height, whatever its size in the game.
+// Look at monster models side by side. Run `npm run dev` and open /tools/gallery.html?names=iguana,MONS_SIGMUND (names or ids) or ?glyph=l,
+// optionally with &armed, &own (what they carry in the game), &act=walk or strike, &asleep, &angle=degrees and &cols=n. Every model is drawn at the same height, whatever its size in the game.
 // ?players shows how players see each other, in all species and various gear; &gear=n moves the gear on to the next species.
 // ?moves=SP_HUMAN shows what one of them does, moment by moment: blows with various weapons (&stroke=n: the next ones), shooting, casting...
 // ?items shows everything that can lie on the floor; &cls=weapon,armour: only those.
@@ -69,8 +69,8 @@ function pose(v: MonsterView, i: number): void {
 const things = q.has("items") ? ([["weapon", "weapons"], ["staff", "staves"], ["armour", "armour"], ["missile", "missiles"], ["potion", "potions"], ["scroll", "scrolls"], ["wand", "wands"], ["jewellery", "jewellery"], ["misc", "misc"], ["talisman", "talismans"], ["book", "books"]] as const)
   .filter(([c]) => !q.has("cls") || q.get("cls")!.split(",").includes(c)).flatMap(([c, d]) => Object.keys(DATA.items[d]).map((s) => ({ ...thing(c, s), quantity: 4 })))
   .concat(q.has("cls") && !q.get("cls")!.includes("gold") ? [] : [...[1, 12, 80].map((n) => ({ ...thing("gold", "GOLD"), quantity: n })), { ...thing("gem", "gem"), colour: 0x40a0ff }, { ...thing("rune", "rune"), colour: 0xc040ff }, { ...thing("rune", "rune 2"), colour: 0x40e080 }, thing("orb", "orb")]) : undefined;
-const defs = ((things?.map((t) => ({ name: t.sub })) as unknown as Monster["def"][]) ?? players?.map((m) => m.def)) ?? (names ? names.map((n) => Object.values(DATA.monsters).find((d) => d.name === n)!) : Object.values(DATA.monsters).filter((d) => !glyphs || glyphs.includes(d.glyph)))
-  .filter((d) => d && (things || (!seen.has(d.name) && seen.add(d.name)))).slice(Number(q.get("from") ?? 0), Number(q.get("from") ?? 0) + Number(q.get("n") ?? 40));
+const defs = ((things?.map((t) => ({ name: t.sub })) as unknown as Monster["def"][]) ?? players?.map((m) => m.def)) ?? (names ? names.map((n) => (DATA.monsters[n] ?? Object.values(DATA.monsters).find((d) => d.name === n))!) : Object.values(DATA.monsters).filter((d) => !glyphs || glyphs.includes(d.glyph)))
+  .filter((d) => d && (things || names || (!seen.has(d.name) && seen.add(d.name)))).slice(Number(q.get("from") ?? 0), Number(q.get("from") ?? 0) + Number(q.get("n") ?? 40));
 const cols = Number(q.get("cols") ?? 8), W = innerWidth, cell = W / cols, rows = Math.ceil(defs.length / cols), H = rows * cell;
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 r.setSize(W, H);
@@ -89,9 +89,12 @@ defs.forEach((d, i) => {
   const m = players?.[i] ?? new Monster(d, 0, 0);
   m.state = q.has("asleep") ? "asleep" : "wander";
   if (q.has("armed")) m.inv.weapon = { uid: 1, cls: "weapon", sub: "WPN_LONG_SWORD", quantity: 1, plus: 0 };
+  if (q.has("own")) for (let n = 0; n < 9 && !m.inv.weapon; n++) m.equip(9);
   const v = new MonsterView(m);
   if (mover) pose(v, i);
   else v.update(0.016, 1.3, new THREE.Vector3(0, 1, -5), true);
+  // In the middle of a step or of a blow, &at=seconds into it.
+  if (q.has("act")) { if (q.get("act") === "strike") { m.attackAnim = 0.4; } for (let t = Number(q.get("at") ?? 0.2); t > 0; t -= 0.01) { if (q.get("act") === "walk") m.py -= 0.03; m.attackAnim = Math.max(0, m.attackAnim - 0.01); v.update(0.01, 1.3, new THREE.Vector3(0, 1, -5), true); } }
   if (q.has("faces")) for (let n = 0; n < 60; n++) {
     v.parts.face?.drive({ mood: (q.has("species") ? d.name : q.get("mood") ?? "happy") as Mood, k: 1 }, q.has("say") ? { open: Number(q.get("say")), wide: Number(q.get("wide") ?? 1) } : undefined);
     v.parts.face?.update(0.02);

@@ -25,6 +25,9 @@ export interface Figure {
   hat?: "wizard" | "helmet" | "hood" | "crown" | "mitre";
   dress?: "bare" | "tunic" | "robe" | "armour" | "wraps" | "shroud" | "bones";
   cape?: number; scarf?: number; apron?: number; gloves?: number; boots?: number;
+  /** Colours of their own for trousers, borders and the plume of a helmet, and for long sleeves; `false` leaves the arms bare. */
+  /** `rag: false`: no loincloth of their own, for large ones who wear something else. */
+  rag?: false; trousers?: number; trim?: number; plume?: number; sleeves?: number | false;
   /** Colour of a snake's or armadillo's body, or of smoke, if not the clothes' own; and whether it is armoured. */
   hide?: number; barding?: boolean;
   lower?: "legs" | "goat" | "snake" | "fish" | "horse" | "smoke" | "none" | "armadillo";
@@ -35,8 +38,12 @@ export interface Figure {
   fourArms?: boolean; claws?: boolean; spikes?: number; stone?: boolean; metal?: boolean; glow?: boolean; crystal?: boolean;
   /** Flat amount the whole figure is raised, for riders. */
   seat?: number;
+  /** The tunic ends under the chest. */
+  midriff?: boolean;
   /** What their armour is, if not plate. */
   mail?: "plate" | "mail" | "scale" | "dragon" | "crystal";
+  /** A hermit gone to seed: a mane that stands on end, a beard to the ground, the tongue out, one eye larger than the other, and a rag round the hips. */
+  wild?: { mane: number; rag: number };
   /** A face that moves; see face.ts. */
   live?: boolean;
 }
@@ -54,14 +61,14 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
   k.hide = kind;
   // A golem's plates are one piece with it.
   k.melt = !!o.metal;
-  const bone = k.mat(0xe0d6b8, {}, "bone"), leather = (c: number) => k.mat(c, {}, "leather"), mail = o.mail ?? "plate";
+  const bone = k.mat(0xe0d6b8, {}, "bone"), leather = (c: number): THREE.MeshStandardMaterial => (o.stone ? skin : k.mat(c, {}, "leather")), mail = o.mail ?? "plate";
   const tone = o.skin ?? k.colour, skin = bones ? bone : k.mat(tone, finish);
   const steelC = mail === "plate" ? mix(k.colour, 0x70707c, 0.25) : k.colour;
   const steel = mail === "dragon" ? k.mat(k.colour, { roughness: 0.42 }, "scale") : mail === "scale" ? k.mat(steelC, { metalness: 0.75, roughness: 0.42 }, "scale") : mail === "mail" ? k.mat(steelC, { metalness: 0.8, roughness: 0.42 }, "mail") : mail === "crystal" ? k.mat(steelC, { metalness: 0.3, roughness: 0.06, emissive: steelC, emissiveIntensity: 0.15, envMapIntensity: 2 }, "chitin") : k.metal(steelC);
-  const trim = plate ? k.metal(mail === "dragon" ? shade(k.colour, 0.55) : 0xc8a050) : k.mat(mix(k.colour, 0xe8c878, 0.55), {}, "cloth");
+  const trim = o.trim !== undefined ? (plate ? k.metal(o.trim) : k.mat(o.trim, {}, "cloth")) : plate ? k.metal(mail === "dragon" ? shade(k.colour, 0.55) : 0xc8a050) : k.mat(mix(k.colour, 0xe8c878, 0.55), {}, "cloth");
   const cloth = plate ? steel : bare || bones ? skin : dress === "wraps" ? k.mat(0xd8c8a0, {}, "cloth") : k.mat(k.colour, finish, "cloth");
-  const trousers = bare ? skin : plate ? (mail === "plate" || mail === "crystal" ? steel : leather(0x4a3826)) : dress === "wraps" ? cloth : bones ? bone : k.mat(shade(mix(k.colour, 0x4a3a2a, 0.6), 0.62), {}, "cloth");
-  const bootC = o.boots ?? 0x3c291a, shod = !(bare || bones || dress === "wraps"), boots = !shod ? trousers : plate && mail === "plate" && o.boots === undefined ? k.metal(0x6a6a76) : leather(bootC), belt = leather(0x4a3018), brass = k.metal(0xc8a050), sole = leather(0x1c130c);
+  const trousers = o.trousers !== undefined ? (o.trousers === o.skin ? skin : k.mat(o.trousers, {}, "cloth")) : bare ? skin : dress === "robe" ? cloth : plate ? (mail === "plate" || mail === "crystal" ? steel : leather(0x4a3826)) : dress === "wraps" ? cloth : bones ? bone : k.mat(shade(mix(k.colour, 0x4a3a2a, 0.6), 0.62), {}, "cloth");
+  const bootC = o.boots ?? 0x3c291a, shod = !(bare || bones || dress === "wraps"), boots = !shod ? trousers : plate && mail === "plate" && o.boots === undefined ? k.metal(0x6a6a76) : leather(bootC), belt = leather(0x4a3018), brass = o.stone ? skin : k.metal(0xc8a050), sole = leather(0x1c130c);
   const lower = o.lower ?? (shroud ? "none" : "legs"), root = k.joint(k.body, [0, o.seat ?? 0, 0]);
 
   // ---- below the waist
@@ -135,7 +142,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     if (lower === "fish") k.put(k.P.tail[n - 1], sheet("fluke", [[-0.5, 0], [-2.4, 1.2], [-5, 4], [-3, 3.5], [-1.5, 3], [0, 4.6], [1.5, 3], [3, 3.5], [5, 4], [2.4, 1.2], [0.5, 0]]), k.dark, [0, 0, 0.3], [PI / 2, 0, 0], [1, 1, 8]);
   } else if (lower === "horse" || lower === "armadillo") {
     hip = 0.95;
-    const horse = lower === "horse", coat = k.mat(horse ? shade(mix(k.colour, 0x7a4a2a, 0.65), 0.8) : shade(o.hide ?? k.colour, 0.8), {}, horse ? "fur" : "leather"), hoofM = k.mat(0x241a12, { roughness: 0.4 }, "bone");
+    const horse = lower === "horse", coat = k.mat(horse ? o.hide ?? shade(mix(k.colour, 0x7a4a2a, 0.65), 0.8) : shade(o.hide ?? k.colour, 0.8), {}, horse ? "fur" : "leather"), hoofM = k.mat(0x241a12, { roughness: 0.4 }, "bone");
     k.lump(root, coat, [0, 0.8, 0.02], [0.22, 0.27, 0.26]);
     k.lump(root, coat, [0, 0.77, 0.35], [0.225, 0.235, 0.48]);
     k.lump(root, coat, [0, 0.81, 0.68], [0.235, 0.255, 0.26]);
@@ -178,9 +185,9 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
       k.bone(up, [s * 0.1, -0.03, -0.01], [s * 0.015, -0.055, -0.07], 0.024, 0.02, bone);
     });
   } else {
-    const z = td;
+    const z = td, waistM = o.midriff ? skin : cloth;
     k.lump(up, cloth, [0, 0.43, 0], [cw * 0.45, 0.2, z * 0.6]);
-    k.lump(up, cloth, [0, 0.2, 0], [ww * (fat ? 0.46 : 0.37), 0.2, z * (fat ? 0.6 : 0.46)]);
+    k.lump(up, waistM, [0, 0.2, 0], [ww * (fat ? 0.46 : 0.37), 0.2, z * (fat ? 0.6 : 0.46)]);
     k.lump(up, loose ? cloth : trousers, [0, 0, 0.005], [(ww + tw) * 0.2, 0.12, z * 0.52]);
     k.bone(up, [-cw * 0.5, th - 0.075, 0], [cw * 0.5, th - 0.075, 0], 0.085 * (0.5 + bulk * 0.5), 0.085 * (0.5 + bulk * 0.5), cloth);
     if (fat) k.lump(up, cloth, [0, 0.15, -z * (0.1 + 0.2 * waist)], [ww * 0.44, 0.21, z * 0.62 * waist]);
@@ -198,7 +205,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
       }
     });
     if (bare && waist > 0.8 && !o.stone && !o.metal) k.put(up, cone(0.008, 0.01, 8), k.dark, [0, 0.14, -z * (fat ? 0.83 : 0.5)], [PI / 2, 0, 0]);
-    if (bare && bulk > 1.1 && !o.stone && !o.metal && !o.crystal && (lower === "legs" || lower === "goat")) {
+    if (bare && bulk > 1.1 && o.rag !== false && !o.stone && !o.metal && !o.crystal && (lower === "legs" || lower === "goat")) {
       // A loincloth is enough for ogres and trolls.
       const rag = leather(k.palette.find((c) => k.palette[0] === k.colour && apart(c, k.colour) > 0.3) ?? 0x6a4a2c), rx = (fat ? ww * 0.55 : (tw + ww) * 0.225) * (waist > 1 ? 1 : 1.04), rz = z * (fat ? 0.82 : 0.62);
       k.put(up, cyl(0.94, 1.04, 1, 20), rag, [0, -0.06, 0], [0, 0, 0], [rx, 0.16, rz]);
@@ -292,6 +299,13 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     k.put(up, torus(1, 0.28), c, [0, th + 0.05, 0.004], [PI / 2 - 0.15, 0, 0], [0.1 * (0.5 + bulk * 0.5), 0.098 * (0.5 + bulk * 0.5), 0.09]);
     k.hard(() => { k.put(up, torus(0.024, 0.007), brass, [0, th - 0.012, -td * 0.66 - 0.018], [0.3, 0, 0]); k.lump(up, k.mat(0xa02030, { roughness: 0.1 }, "glass"), [0, th - 0.012, -td * 0.66 - 0.018], [0.018, 0.018, 0.012]); });
   }
+  if (o.wild) {
+    // A rag, torn along the hem, longer at one side.
+    const c = k.mat(o.wild.rag, { side: THREE.DoubleSide }, "cloth"), c2 = k.mat(shade(o.wild.rag, 0.66), { side: THREE.DoubleSide }, "cloth"), rx = (tw + ww) * 0.25, rz = td * 0.62;
+    k.put(root, cyl(0.94, 1.08, 1, 20), c, [0, hip - 0.03, 0], [0, 0, 0], [rx, 0.2, rz]);
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * PI * 2, x = Math.sin(a), z = Math.cos(a), l = 0.15 + 0.07 * Math.abs(Math.sin(i * 2.3)) + x * 0.04; k.bone(root, [x * rx, hip + 0.05, z * rz], [x * rx * 1.14, hip - l, z * rz * 1.16], 0.034, 0.016, i % 3 ? c : c2); }
+    k.hard(() => k.put(root, torus(1, 0.07), leather(0x5a4428), [0, hip + 0.06, 0], [PI / 2, 0, 0], [rx, rz, 0.35]));
+  }
   if (o.apron !== undefined) {
     const c = k.mat(o.apron, {}, "cloth"), z = -td * 0.5 - 0.02;
     k.lump(up, c, [0, th * 0.52, z], [tw * 0.44, th * 0.4, 0.055 * (0.5 + bulk * 0.5)]);
@@ -331,9 +345,9 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
       }
       k.bone(p, [0, 0.01, -0.025], [-s * 0.02, -0.05, -0.065], 0.011, 0.008, bone);
     } else {
-      const tunic = dress === "tunic", sleeve = tunic || bare ? skin : cloth, fore = bare || tunic ? skin : mail === "plate" || mail === "crystal" || !plate ? cloth : leather(0x4a3826);
+      const own = typeof o.sleeves === "number" ? k.mat(o.sleeves, {}, "cloth") : undefined, naked = o.sleeves === false, tunic = dress === "tunic" && o.sleeves === undefined, sleeve = own ?? (tunic || bare || naked ? skin : cloth), fore = own ?? (bare || tunic || naked) ? own ?? skin : mail === "plate" || mail === "crystal" || !plate ? cloth : leather(0x4a3826);
       k.melt = plates || !!o.metal || (plate && mail !== "dragon");
-      const cover = bare ? skin : cloth, big = loose ? 1.03 : 1;
+      const cover = own ?? (bare ? skin : cloth), big = loose ? 1.03 : 1;
       k.lump(a, cover, [0, -0.008, 0], [aw * 1.22 * big, aw * 1.45, aw * 1.28 * big]);
       k.bone(a, [0, 0, 0], e, aw * (tunic ? 0.9 : 1.02), aw * 0.78, sleeve);
       k.lump(a, sleeve, [s * 0.014, -al * 0.5, -0.008], [aw * (tunic ? 0.76 : 0.9), al * 0.3, aw * (tunic ? 0.8 : 0.95)]);
@@ -346,13 +360,13 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
       k.lump(f, fore, [0, 0, 0.004], aw * 0.8);
       k.bone(f, [0, 0, 0], wrist, aw * 0.82, aw * 0.56 * fore1, fore);
       k.lump(f, fore, [wrist[0] * 0.36, wrist[1] * 0.36, wrist[2] * 0.36], [aw * 0.92 * fore1, al * 0.3, aw * 0.92 * fore1], [-0.38, 0, 0]);
-      if (dress === "robe") {
+      if (dress === "robe" && !naked) {
         const c: V3 = [wrist[0] * 0.95, wrist[1] * 0.95, wrist[2] * 0.95];
-        k.bone(f, [0, 0.01, 0], c, aw * 1.0, aw * 1.55, cloth);
-        k.lump(f, cloth, [c[0], c[1] * 1.02, c[2] + aw * 1.2], [aw * 0.9, aw * 0.9, aw * 1.1]);
+        k.bone(f, [0, 0.01, 0], c, aw * 1.0, aw * 1.55, own ?? cloth);
+        k.lump(f, own ?? cloth, [c[0], c[1] * 1.02, c[2] + aw * 1.2], [aw * 0.9, aw * 0.9, aw * 1.1]);
         k.hard(() => k.put(f, torus(1, 0.09), trim, c, [PI / 2 - 0.38, 0, 0], [aw * 1.52, aw * 1.52, aw * 1.2]));
       }
-      const gloveC = o.gloves, palm = gloveC !== undefined ? leather(gloveC) : plates ? k.metal(0x8a8a96) : skin;
+      const gloveC = o.gloves, palm = gloveC !== undefined ? leather(gloveC) : plates && !naked ? k.metal(0x8a8a96) : skin;
       k.melt = !!o.metal || plates;
       if (gloveC !== undefined) {
         const c: V3 = [wrist[0] * 0.6, wrist[1] * 0.6, wrist[2] * 0.6];
@@ -381,6 +395,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
         // Shoulder plates overlap downwards; the elbow has its own.
         for (let i = 2; i >= 0; i--) k.put(a, dome(1), i ? steel : steel, [s * (0.02 + i * 0.006), 0.035 - i * 0.06, 0], [0, 0, -s * (0.36 + i * 0.07)], [aw * (2.25 - i * 0.26), aw * 1.75, aw * (2.2 - i * 0.22)]);
         k.put(a, torus(1, 0.1), trim, [s * 0.02, 0.035, 0], [PI / 2, s * 0.36, 0], [aw * 2.2, aw * 2.15, aw * 2.4]);
+        if (naked) return;
         k.lump(f, steel, [s * 0.006, 0, 0.012], [aw * 1.0, aw * 0.95, aw * 1.05]);
         k.put(f, cone(aw * 0.6, aw * 1.2, 8), steel, [s * 0.006, 0, aw * 1.25], [PI / 2, 0, 0]);
         k.put(f, lathe("flare", [[0.8, 0.5], [0.9, 0.5], [1.3, -0.4], [1.32, -0.5], [1.22, -0.5]]), steel, [wrist[0] * 0.66, wrist[1] * 0.66, wrist[2] * 0.66], [PI - 0.38, 0, 0], [aw * 1.05, al * 0.46, aw * 1.05]);
@@ -412,6 +427,25 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     Object.assign(h.userData, { fine: 1.5, depth: 0.75 });
     Object.assign(k.body.userData, { up, head: h });
     head(k, h, o, skin, shroud);
+    if (o.wild) {
+      const m = k.mat(o.wild.mane, {}, "hair"), d = k.mat(shade(o.wild.mane, 0.62), {}, "hair");
+      // The mane stands up from the brow to the nape, and runs on down the back.
+      for (let i = 0; i < 26; i++) {
+        const t = (i % 13) / 12, side = i < 13 ? -1 : 1, a = -0.35 + t * 2.1, x = side * (0.03 + 0.035 * (i % 3)), y = 0.04 + Math.cos(a) * 0.13, z = 0.02 + Math.sin(a) * 0.14, l = 0.13 + 0.07 * Math.abs(Math.sin(i * 2.7));
+        k.bone(h, [x * 0.8, y, z], [x * 1.9 + 0.02 * Math.sin(i * 5), y + Math.cos(a * 0.8 + 0.35) * l - 0.02 * (i % 2), z + Math.sin(a * 0.8 + 0.35) * l + 0.03 + 0.03 * (i % 2)], 0.036, 0.007, i % 3 === 1 ? d : m);
+      }
+      for (let i = 0; i < 12; i++) { const y = th * (1.0 - i * 0.06), x = (i % 3 - 1) * 0.05; k.bone(up, [x, y, td * 0.42], [x * 1.8, y + 0.03, td * 0.42 + 0.15 - i * 0.006], 0.04, 0.006, i % 2 ? d : m); }
+      // Whiskers along the jaw, into a beard that sweeps the floor.
+      k.pair((s) => { for (let i = 0; i < 5; i++) k.bone(h, [s * (0.13 - i * 0.014), -0.01 - i * 0.02, -0.02 - i * 0.035], [s * (0.12 - i * 0.02), -0.19 - i * 0.02, -0.04 - i * 0.03], 0.036, 0.012, i % 2 ? d : m); });
+      for (let i = 0; i < 9; i++) { const a = i * 0.7; k.bone(h, [Math.sin(a) * 0.05, -0.1, -0.15 + Math.cos(a) * 0.05], [Math.sin(a) * 0.06, -0.26, -0.15 + Math.cos(a) * 0.05], 0.034, 0.022, i % 3 ? m : d); }
+      // It hangs straight, however the head is held, and swings.
+      k.root.updateWorldMatrix(true, true);
+      const chin = k.root.worldToLocal(h.localToWorld(new THREE.Vector3(0, -0.15, -0.15))), q = new THREE.Euler().setFromQuaternion(h.getWorldQuaternion(new THREE.Quaternion())), long = (chin.y - 0.03) / hs;
+      for (let i = 0; i < 7; i++) {
+        const a = i * 0.9, r = i ? 0.048 : 0, l = long * (i ? 0.99 - 0.07 * i : 1);
+        k.chain(h, [Math.sin(a) * r, -0.15, -0.15 + Math.cos(a) * r], [PI / 2 - q.x, Math.sin(a) * 0.04, 0], l, i ? 0.034 : 0.05, 5, i % 3 === 2 ? d : m, [0, 0, 0], 0.22);
+      }
+    }
   }
 
   // ---- extras
@@ -489,7 +523,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
     Object.assign(g.userData, { fine: 1.3, depth: 0.6 });
     return g;
   };
-  const light = k.mat(mix(tone, 0xffe8c8, 0.35)), lump = (at: V3, r: V3 | number, rot?: V3) => k.lump(h, skin, at, r, rot), tooth = (p: THREE.Object3D, at: V3, len: number, up = false, r = 0.009) => k.put(p, cone(1, 1, 8), ivory, at, [up ? 0 : PI, 0, 0], [r, len, r]);
+  const light = k.mat(mix(tone, 0xffe8c8, o.wild ? 0.1 : 0.35)), lump = (at: V3, r: V3 | number, rot?: V3) => k.lump(h, skin, at, r, rot), tooth = (p: THREE.Object3D, at: V3, len: number, up = false, r = 0.009) => k.put(p, cone(1, 1, 8), ivory, at, [up ? 0 : PI, 0, 0], [r, len, r]);
   const sockets = (y: number, z: number, spread: number, r: number) => k.pair((s) => k.dig(h, [s * spread, y, z], [r * 1.15, r * 0.85, r]));
   /** Eyes that don't move, for those without a face of their own. */
   const eyes = (y: number, z: number, spread: number, r: number, c = eye) => { if (!live) k.eyes(h, y, z, spread, r, c, skin); };
@@ -605,6 +639,12 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
       spec.eyes = { ...spec.eyes, y: 0.036, z: -0.1, spread: 0.08, r: 0.029, colour: o.eye ?? (drake ? 0xe0a020 : 0x8a5a20) };
       spec.brows = { colour: shade(tone, 0.6), y: 0.078, z: -0.135, w: 0.06 };
       spec.mouth = undefined;
+      if (o.wild) {
+        // The tongue lolls out at one side, and the eyes burn, one of them wide open.
+        k.hard(() => { const pink = k.mat(0xd8486c, { roughness: 0.35 }, "skin"); k.bone(j, [0.012, -0.074, -L + 0.06], [0.02, -0.08, -L + 0.012], 0.018, 0.018, pink); k.lump(j, pink, [0.022, -0.1, -L + 0.002], [0.019, 0.034, 0.009], [0.25, 0, 0.1]); });
+        spec.eyes = { ...spec.eyes, glow: eye, r: 0.026 };
+        k.hard(() => k.put(h, sph(1), k.glow(eye, 0.9), [0.084, 0.044, -0.108], [0, 0, 0], [0.034, 0.042, 0.026]));
+      }
       eyes(0.036, -0.1, 0.08, 0.026, o.eye ?? 0xe0a020);
       break;
     }
@@ -764,7 +804,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
       if (!live) { k.put(h, box(0.026, 0.15, 0.014), edge, [0, -0.005, -0.196], [0.04, 0, 0]); k.pair((s) => k.put(h, box(0.014, 0.16, 0.12), steel, [s * 0.162, -0.08, -0.05], [0, s * 0.2, s * 0.1])); }
     });
     // Horsehair on top.
-    const plume = k.mat(k.colour, {}, "hair");
+    const plume = k.mat(o.plume ?? k.colour, {}, "hair");
     for (let i = 0; i < 7; i++) { const a = -0.8 + i * 0.36; k.lump(g, plume, [0, Math.cos(a) * 0.25, Math.sin(a) * 0.23 + 0.02], [0.03, 0.06, 0.055], [a, 0, 0]); }
   } else if (o.hat === "hood") {
     const m = k.mat(shade(k.colour, 0.55), { side: THREE.DoubleSide }, "cloth");
@@ -782,7 +822,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
   }
 }
 
-function crown(k: Kit, h: THREE.Object3D, y: number): void {
+export function crown(k: Kit, h: THREE.Object3D, y: number): void {
   const gold = k.metal(0xe8b838);
   k.hard(() => {
     k.put(h, lathe("crown", [[0.95, -0.5], [1.03, -0.5], [1.05, -0.36], [1, -0.3], [1.04, 0.3], [1.08, 0.4], [1.07, 0.5], [0.98, 0.5]]), gold, [0, y, 0.01], [0, 0, 0], [0.152, 0.07, 0.16]);

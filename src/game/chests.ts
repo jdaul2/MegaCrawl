@@ -43,14 +43,14 @@ export function placeChests(l: Level, ilevel: number): void {
   const near = start && l.distanceMap(start[0], start[1], (f) => !isSolid(f) || isDoor(f), 999);
   for (const enchanted of want) {
     const back = (x: number, y: number) => DIRS.filter(([dx, dy]) => plainWall(l.get(x + dx, y + dy)));
-    const p = l.randomFloor((x, y) => back(x, y).length > 0 && (!near || near[l.idx(x, y)] > 3) && !chestAt(l, x, y)
+    const p = l.randomFloor((x, y) => l.get(x, y) === F.FLOOR && back(x, y).length > 0 && (!near || near[l.idx(x, y)] > 3) && !chestAt(l, x, y)
       && !DIRS.some(([dx, dy]) => isDoor(l.get(x + dx, y + dy)))
       && !l.balconies.some((b) => Math.abs(b.x - x) < 5 && Math.abs(b.y - y) < 5));
     if (p) addChest(l, p[0], p[1], pick(back(p[0], p[1])), enchanted, ilevel);
   }
   if (grand) {
     const back = (x: number, y: number) => DIRS.filter(([dx, dy]) => plainWall(l.get(x + dx, y + dy)));
-    const p = l.randomFloor((x, y) => back(x, y).length > 0 && (!near || near[l.idx(x, y)] > 6) && !chestAt(l, x, y) && !DIRS.some(([dx, dy]) => isDoor(l.get(x + dx, y + dy))));
+    const p = l.randomFloor((x, y) => l.get(x, y) === F.FLOOR && back(x, y).length > 0 && (!near || near[l.idx(x, y)] > 6) && !chestAt(l, x, y) && !DIRS.some(([dx, dy]) => isDoor(l.get(x + dx, y + dy))));
     if (p) addChest(l, p[0], p[1], pick(back(p[0], p[1])), false, ilevel + 5, true);
   }
 }

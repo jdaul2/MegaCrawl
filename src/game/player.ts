@@ -569,7 +569,7 @@ export class Player implements Actor {
     if (this.god === "Dithmenos") s += this.rank() * 40;
     s = mutStealth(this, s);
     if (hasStatus(this, "berserk")) s = 0;
-    return Math.max(10, s);
+    return Math.max(10, Math.round(s));
   }
 
   seeInvisible(): boolean {

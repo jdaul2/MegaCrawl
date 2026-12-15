@@ -17,6 +17,7 @@ import { FOLK, type Folk } from "./folk";
 import { harmlessMutation, mutate } from "./mutations";
 import { banishPlayer } from "../dungeon/special";
 import { TURN_SECONDS } from "../constants";
+import { chestAt } from "./chests";
 
 export type PieceKind =
   // puzzle rooms
@@ -116,7 +117,8 @@ export function carveSuite(l: Level, w: number, d: number, doors: number[], vw: 
   const lo = -Math.floor((w - 1) / 2), hi = lo + w - 1;
   for (const [ex, ey] of shuffle(walls).slice(0, 900)) {
     const open = DIRS.filter(([dx, dy]) => isFloor(l, ex + dx, ey + dy));
-    if (open.length !== 1) continue;
+    // Not behind a chest: it would stand in the doorway.
+    if (open.length !== 1 || chestAt(l, ex + open[0][0], ey + open[0][1])) continue;
     const [fx, fy] = open[0], bx = -fx, by = -fy, sx = by !== 0 ? 1 : 0, sy = by !== 0 ? 0 : 1;
     const at = (u: number, v: number): [number, number] => [ex + bx * v + sx * u, ey + by * v + sy * u];
     const room: [number, number][] = [], doorCells: [number, number][] = [], vaults: [number, number][][] = [];
@@ -482,7 +484,7 @@ function wallRun(l: Level, n: number): { x: number; y: number; ax: number; ay: n
       let ok = true;
       for (let i = 0; i < n && ok; i++) {
         const wx = x + ax * i, wy = y + ay * i;
-        if (!solidWall(l, wx, wy) || !isFloor(l, wx + dx, wy + dy) || !isFloor(l, wx + 2 * dx, wy + 2 * dy) || pieceAt(l, wx + dx, wy + dy)) ok = false;
+        if (!solidWall(l, wx, wy) || !isFloor(l, wx + dx, wy + dy) || !isFloor(l, wx + 2 * dx, wy + 2 * dy) || pieceAt(l, wx + dx, wy + dy) || chestAt(l, wx + dx, wy + dy)) ok = false;
       }
       if (ok && !l.stairs.some((s) => Math.hypot(s.x - x, s.y - y) < 4)) return { x, y, ax, ay, dx, dy };
     }
@@ -539,7 +541,7 @@ const SCENES: Record<string, Scene> = {
     const l = g.level, w = wallRun(l, 3);
     if (!w) return false;
     for (let i = 0; i < 3; i++) add(l, { kind: "shelf", x: w.x + w.ax * i, y: w.y + w.ay * i, dx: w.dx, dy: w.dy, s: { r: random2(3) }, text: "A bookshelf, its lower shelves rotted by the water." });
-    for (let i = -1; i <= 3; i++) for (let d = 1; d <= 2; d++) { const x = w.x + w.ax * i + w.dx * d, y = w.y + w.ay * i + w.dy * d; if (isFloor(l, x, y) && !pieceAt(l, x, y)) l.feat[l.idx(x, y)] = F.SHALLOW_WATER; }
+    for (let i = -1; i <= 3; i++) for (let d = 1; d <= 2; d++) { const x = w.x + w.ax * i + w.dx * d, y = w.y + w.ay * i + w.dy * d; if (isFloor(l, x, y) && !pieceAt(l, x, y) && !chestAt(l, x, y)) l.feat[l.idx(x, y)] = F.SHALLOW_WATER; }
     add(l, { kind: "page", x: w.x + w.dx, y: w.y + w.dy, s: {}, text: "A soggy page. Only a few words can still be read: “...the bells must sound in their order...”" });
     add(l, { kind: "page", x: w.x + w.ax * 2 + w.dx * 2, y: w.y + w.ay * 2 + w.dy * 2, s: {}, text: "A floating page, the ink run: “...dig where the map's X falls...”" });
     l.dropItem(makeItem(g.depthLevel() + 2, "scroll"), w.x + w.ax + w.dx * 2, w.y + w.ay + w.dy * 2);

@@ -9,7 +9,7 @@ import { facing } from "../src/game/ai";
 import { placeCamp } from "../src/game/expedition";
 import { LANDMARKS, landmarkFor } from "../src/game/folk";
 import { Game } from "../src/game/game";
-import { busyWith, disturb, findsSomething, wrecked } from "../src/game/habits";
+import { busyWith, disturb, findsSomething, occupy, wrecked } from "../src/game/habits";
 import { lineFor } from "../src/game/talk";
 import { addRemains } from "../src/game/marks";
 import { muster, onPatrol, patrolsOn } from "../src/game/patrols";
@@ -156,6 +156,24 @@ for (let n = 0; n < 5; n++) { let ok = false; for (let i = 0; i < 12 && !ok; i++
     for (let i = 0; i < 20 * 400 && !rose; i++) { g.player.hp = g.player.maxHp = 99999; g.update(0.05); if (sit.some((m) => onPatrol(m) && m.state === "wander")) rose = 1; }
   }
   check(!!rose, "those by a fire get up and walk their rounds");
+}
+
+// Whoever rests at a campfire gets better; whoever sleeps elsewhere doesn't, and it ends when they are up.
+{
+  const g = fresh(), l = g.level;
+  for (const m of [...l.monsters]) l.removeMonster(m);
+  g.player.status.set("invisible", 9999);
+  const spot = l.randomFloor((x, y) => Math.hypot(x - g.player.px, y - g.player.py) > 12)!, away = l.randomFloor((x, y) => Math.hypot(x - spot[0], y - spot[1]) > 12)!;
+  const a = spawnMonster(l, DATA.monsterByName.get("orc")!, spot[0], spot[1], 1)!, b = spawnMonster(l, DATA.monsterByName.get("orc")!, away[0], away[1], 1)!;
+  a.maxHp = b.maxHp = 30; a.hp = b.hp = 3;
+  occupy(a, "fire", spot[0] + 1, spot[1]); b.state = "asleep";
+  // Now and then they get up by themselves.
+  for (let i = 0; i < 20 * 10; i++) { if (!busyWith(a)) occupy(a, "fire", spot[0] + 1, spot[1]); g.update(0.05); }
+  check(a.hp > 8 && a.hp < 20 && b.hp === 3, `at a campfire they get better, elsewhere not (${a.hp} and ${b.hp} of 30 after 10 s)`);
+  disturb(g, a);
+  const was = a.hp;
+  for (let i = 0; i < 20 * 5; i++) g.update(0.05);
+  check(a.hp === was, "and not once they have got up");
 }
 console.log(fails ? `${fails} FAILED` : "all ok");
 process.exit(fails ? 1 : 0);

@@ -4,6 +4,7 @@
 //    (an explored, reachable cell next to unexplored ones)
 //  - paths only through known cells, avoiding traps, deep water and lava; opens doors but
 //    not runed doors
+//  - stops when an enemy that hasn't noticed you stands in the only way on
 //  - stops when an enemy notices you (not when you only see one), when you take damage, and when it first sees
 //    stairs, branch entrances, shops, altars, runed doors or items it won't pick up
 //    (Crawl's default explore_stop); "Done exploring." when nothing is left.
@@ -15,6 +16,7 @@ import { chestAt, chestName } from "./chests";
 import { hasKey } from "./keys";
 import { act } from "./commands";
 import type { Game } from "./game";
+import type { Monster } from "./monster";
 import { busyWith } from "./habits";
 import { itemName } from "./items";
 import { COMBAT_SECS } from "./social";
@@ -27,6 +29,9 @@ const CARRIES_ON: Record<string, string> = { BRANCH_DUNGEON: "BRANCH_DEPTHS", BR
 const UP = (f: F) => f === F.STAIRS_UP || f === F.BRANCH_UP || f === F.EXIT_DUNGEON;
 export type TravelGoal = "down" | "up";
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+/** Where a way leads, cell by cell; `done` if there is none. */
+interface Plan { step: [number, number] | null; done: boolean; path: number[] }
 
 /** Somebody to go after. */
 export interface Leader { uid: number; name: string; level: string; x: number; y: number }
@@ -173,16 +178,26 @@ export class AutoExplore {
     return !g.playerBlockedBy(f);
   }
 
-  /** Plants fill their tile, so the way leads around them, as around whoever sleeps or sits there unaware of you; only if there is none, up to them. */
-  private plan(): { step: [number, number] | null; done: boolean } {
-    const g = this.g, l = g.level, plants = new Set<number>();
-    for (const m of l.monsters) if (m.alive() && (m.rooted() || g.seen.has(m.uid) && (m.state === "asleep" || m.state === "wander" && busyWith(m))) && !friendly(g.player, m)) plants.add(l.idx(m.tx, m.ty));
-    const r = this.search(plants);
-    return r.done && plants.size ? this.search(new Set()) : r;
+  /**
+   * Plants fill their tile, so the way leads around them, as around whoever sleeps or sits there unaware of you. If there is no
+   * other way, it leads up to a plant; `blocker` is the enemy that is in the way.
+   */
+  private plan(): Plan & { blocker?: Monster } {
+    const g = this.g, l = g.level, plants = new Set<number>(), foes = new Map<number, Monster>();
+    for (const m of l.monsters) {
+      if (!m.alive() || friendly(g.player, m)) continue;
+      if (m.rooted()) plants.add(l.idx(m.tx, m.ty));
+      else if (g.seen.has(m.uid) && (m.state === "asleep" || m.state === "wander" && busyWith(m))) foes.set(l.idx(m.tx, m.ty), m);
+    }
+    let r = this.search(new Set([...plants, ...foes.keys()]));
+    if (r.done && plants.size) r = this.search(new Set(foes.keys()));
+    if (!r.done || !foes.size) return r;
+    const past = this.search(new Set());
+    return past.done ? past : { ...past, blocker: past.path.map((c) => foes.get(c)).find((m) => m) };
   }
 
-  /** BFS to the nearest autopickup item or frontier (or goal stairs); returns the first step of the path. */
-  private search(shut: Set<number>): { step: [number, number] | null; done: boolean } {
+  /** BFS to the nearest autopickup item or frontier (or goal stairs); returns the path and its first step. */
+  private search(shut: Set<number>): Plan {
     const g = this.g, l = g.level, p = g.player;
     const sx = tileX(p), sy = tileY(p);
     const W = l.w, N = l.w * l.h;
@@ -199,10 +214,10 @@ export class AutoExplore {
       const c = queue[qi];
       const cx = c % W, cy = (c / W) | 0;
       if (this.heel >= 0) {
-        if (c === this.heel) { if (c === start) return { step: null, done: false }; target = c; break; }
+        if (c === this.heel) { if (c === start) return { step: null, done: false, path: [] }; target = c; break; }
       } else if (want) {
         if (this.leads(want, c)) {
-          if (c === start) return { step: null, done: false };
+          if (c === start) return { step: null, done: false, path: [] };
           target = c;
           break;
         }
@@ -222,10 +237,11 @@ export class AutoExplore {
         queue.push(n);
       }
     }
-    if (target < 0) return { step: null, done: true };
+    if (target < 0) return { step: null, done: true, path: [] };
     let c = target;
-    while (prev[c] !== start && prev[c] !== -1) c = prev[c];
-    return { step: [c % W, (c / W) | 0], done: false };
+    const path = [c];
+    while (prev[c] !== start && prev[c] !== -1) path.push(c = prev[c]);
+    return { step: [c % W, (c / W) | 0], done: false, path: path.reverse() };
   }
 
   update(dt: number): void {
@@ -259,6 +275,7 @@ export class AutoExplore {
         return;
       }
       if (r.done) { this.stop(this.goal ? "You can't find a way there." : "Done exploring.", "lightgrey"); return; }
+      if (r.blocker) { this.stop(`Your way is blocked by ${r.blocker.name(false)}.`, "yellow"); return; }
       this.waypoint = r.step;
       this.replan = 0.25;
     }
@@ -376,13 +393,15 @@ export class AutoExplore {
     g.updateAim(p.yaw);
     g.movePlayer(dx, dy, dt);
 
-    // Stuck (e.g. a monster in the way we can't see): give up rather than spin forever.
+    // Stuck (somebody stands in the way, or something we can't see): give up rather than spin forever.
     if (Math.hypot(p.px - this.lastPos[0], p.py - this.lastPos[1]) > 0.05) {
       this.lastPos = [p.px, p.py];
       this.stuckT = 0;
-    } else if ((this.stuckT += dt) > patience) {
-      const m = g.level.monsters.find((o) => o.alive() && o.rooted() && Math.hypot(o.tx - wx, o.ty - wy) < 1);
-      this.stop(m ? `Your way is blocked by ${m.name(false)}.` : "Your way is blocked.", "lightgrey");
+      return;
     }
+    this.stuckT += dt;
+    const off = (o: Monster) => Math.hypot(o.px - p.px, o.py - p.py);
+    const m = g.level.monsters.filter((o) => o.alive() && (o.rooted() || g.seen.has(o.uid) && !friendly(p, o)) && Math.hypot(o.px - wx - 0.5, o.py - wy - 0.5) < 1.2).sort((a, b) => off(a) - off(b))[0];
+    if (this.stuckT > (m && patience < 2 && !m.rooted() ? 0.4 : patience)) this.stop(m ? `Your way is blocked by ${m.name(false)}.` : "Your way is blocked.", m ? "yellow" : "lightgrey");
   }
 }

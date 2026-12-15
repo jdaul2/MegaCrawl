@@ -146,7 +146,7 @@ export function orbGreed(g: Game, m: Monster): boolean {
   return true;
 }
 
-/** They mend as people do, rather than as monsters (which don't). */
+/** They mend as people do, rather than as monsters (which don't, but at a campfire: see habits.ts). */
 export function mercMend(m: Monster, dt: number): void {
   if (m.hp >= m.maxHp) { m.marks.delete("merc_mend"); return; }
   const r = (m.marks.get("merc_mend") ?? 0) + dt * Math.max(1, m.maxHp / 60), whole = Math.floor(r);

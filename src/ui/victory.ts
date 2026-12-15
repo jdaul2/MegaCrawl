@@ -4,7 +4,8 @@ import { DATA } from "../data";
 import { SKILLS } from "../game/actor";
 import { playerAbilities } from "../game/abilities";
 import type { Game } from "../game/game";
-import { itemName, skillName } from "../game/items";
+import { effectWords } from "../game/effects";
+import { ID, itemName, skillName } from "../game/items";
 import { mutationLines } from "../game/mutations";
 import { EQUIP_SLOTS } from "../game/player";
 import { pietyDescription } from "../game/religion";
@@ -43,7 +44,7 @@ const SLOT_NAMES: Record<string, string> = { weapon: "Weapon", offhand: "Off han
 export function runKit(g: Game): RunKit {
   const p = g.player, worn = new Set(EQUIP_SLOTS.map((s) => p.equip[s]?.uid).filter((u) => u !== undefined));
   const res = (k: string) => { const r = p.resist(k); return r > 0 ? "+".repeat(r) : r < 0 ? "x" : "."; };
-  const has = (it: Parameters<typeof itemName>[0]) => ({ name: itemName(it), colour: itemColour(it, p, { inPack: false }), icon: itemIcon(it) });
+  const has = (it: Parameters<typeof itemName>[0]) => ({ name: itemName(it), colour: itemColour(it, p, { inPack: false }), icon: itemIcon(it), does: effectWords(it, ID.isKnown(it)) });
   return {
     doll: dollLayers(p),
     traits: [["Health", String(p.maxHp)], ["Magic", String(p.maxMp)], ["AC", String(p.armourClass())], ["EV", String(p.evasion())], ["SH", String(p.shield())],
@@ -127,6 +128,24 @@ export async function drawCard(s: RunStats): Promise<HTMLCanvasElement> {
     items.forEach((it, i) => draw(it, L + Math.floor(i / per) * w, y + (i % per) * rowH, w - 18));
     y += per * rowH + 14;
   };
+  // The same for items, under whose names stands what they do, in as many lines as it takes.
+  type Thing = { name: string; does?: string[] };
+  const DOES = `14px ${SANS}`;
+  const things = <T extends Thing>(items: T[], n: number, rowH: number, indent: number, draw: (it: T, ax: number, ay: number, w: number) => void) => {
+    const w = cols(n) - 18;
+    x.font = DOES;
+    const all = items.map((it) => { const does = it.does?.length ? wrap(x, it.does.join("; "), w - indent) : []; return { it, does, h: rowH + does.length * 18 + (does.length ? 4 : 0) }; });
+    const per = all.reduce((sum, a) => sum + a.h, 0) / n;
+    let col = 0, at = 0, most = 0;
+    for (const a of all) {
+      if (col < n - 1 && at > 0 && at + a.h / 2 > per) { col++; at = 0; }
+      const ax = L + col * cols(n), ay = y + at;
+      draw(a.it, ax, ay, w);
+      a.does.forEach((t, i) => text(t, ax + indent, ay + rowH + 6 + i * 18, DOES, "#9fc6b4"));
+      most = Math.max(most, (at += a.h));
+    }
+    y += most + 14;
+  };
   // What.
   head("");
   rows(s).forEach((col, i) => col.forEach(([kk, v], j) => {
@@ -140,7 +159,8 @@ export async function drawCard(s: RunStats): Promise<HTMLCanvasElement> {
     k.traits.forEach(([kk, v], i) => {
       const cx = L + (i % 5) * cols(5), cy = y + 22 + Math.floor(i / 5) * 54;
       text(kk.toUpperCase(), cx, cy, `16px ${SERIF}`, "#8f93b4");
-      text(v, cx, cy + 28, `bold 24px ${SANS}`, "#f2f2fa");
+      // Cards kept from before stealth was a whole number.
+      text(/^\d+\.\d+$/.test(v) ? String(Math.round(Number(v))) : v, cx, cy + 28, `bold 24px ${SANS}`, "#f2f2fa");
     });
     y += 2 * 54 + 16;
     text(k.resists, L, y + 8, `18px ${SANS}`, "#c8cce0");
@@ -150,7 +170,7 @@ export async function drawCard(s: RunStats): Promise<HTMLCanvasElement> {
     y += 10;
     if (k.equip.length) {
       head("Equipment");
-      list(k.equip, 2, 44, (e, ax, ay, w) => {
+      things(k.equip, 2, 44, 132, (e, ax, ay, w) => {
         text(e.slot, ax, ay + 26, `16px ${SERIF}`, "#8f93b4");
         icon(e.icon, ax + 88, ay, 36);
         text(e.name, ax + 132, ay + 26, `19px ${SANS}`, e.colour, w - 132);
@@ -158,7 +178,7 @@ export async function drawCard(s: RunStats): Promise<HTMLCanvasElement> {
     }
     if (k.pack.length) {
       head("Inventory");
-      list(k.pack, 3, 38, (e, ax, ay, w) => { icon(e.icon, ax, ay, 32); text(e.name, ax + 40, ay + 23, `16px ${SANS}`, e.colour, w - 40); });
+      things(k.pack, 3, 38, 40, (e, ax, ay, w) => { icon(e.icon, ax, ay, 32); text(e.name, ax + 40, ay + 23, `16px ${SANS}`, e.colour, w - 40); });
     }
     const magic = [...k.spells.map((m) => ({ ...m, kind: "spell" })), ...k.abilities.map((m) => ({ ...m, kind: "ability" }))];
     if (magic.length) {
@@ -203,6 +223,18 @@ export async function drawCard(s: RunStats): Promise<HTMLCanvasElement> {
   b.fillStyle = orb; b.beginPath(); b.arc(ox, oy, 46, 0, Math.PI * 2); b.fill();
   b.strokeStyle = "#c8a24a"; b.lineWidth = 3; b.strokeRect(18, 18, W - 36, H - 36);
   b.strokeStyle = "rgba(200,162,74,0.45)"; b.lineWidth = 1; b.strokeRect(28, 28, W - 56, H - 56);
+  if (s.cheated) {
+    // Across it all, from corner to corner, behind the words.
+    b.save();
+    b.translate(W / 2, H / 2);
+    b.rotate(-Math.atan2(H, W));
+    b.textAlign = "center"; b.textBaseline = "middle";
+    b.font = `bold 100px ${SANS}`;
+    b.font = `bold ${Math.round(100 * Math.min((Math.hypot(W, H) * 0.8) / b.measureText("CHEATER").width, 4.6))}px ${SANS}`;
+    b.fillStyle = "rgba(255,60,60,0.2)";
+    b.fillText("CHEATER", 0, 0);
+    b.restore();
+  }
   b.drawImage(ink, 0, 0, W, H, 0, 0, W, H);
   b.fillStyle = "#6c7092"; b.font = `16px ${SERIF}`; b.textAlign = "right";
   b.fillText("MEGACRAWL", W - 52, H - 48);
@@ -214,6 +246,17 @@ function fit(x: CanvasRenderingContext2D, t: string, w: number): string {
   if (x.measureText(t).width <= w) return t;
   while (t.length > 1 && x.measureText(t + "…").width > w) t = t.slice(0, -1);
   return t + "…";
+}
+
+/** Breaks text into lines of a width, between words. */
+function wrap(x: CanvasRenderingContext2D, t: string, w: number): string[] {
+  const out: string[] = [];
+  for (const word of t.split(" ")) {
+    const last = out[out.length - 1];
+    if (last !== undefined && x.measureText(`${last} ${word}`).width <= w) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
 }
 
 function ordinal(n: number): string {
