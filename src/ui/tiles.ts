@@ -18,6 +18,9 @@ interface TileData {
 
 let T: TileData | null = null;
 
+/** Icons of spells that aren't Crawl's (data.ts). Pick Lock's is drawn by tools/icon_pick_lock.py. */
+export const OWN_SPELL_ICONS: Record<string, string> = { SPELL_PICK_LOCK: "gui/gui_spells_forgecraft_pick_lock.png" };
+
 export async function loadTiles(): Promise<void> {
   try {
     const r = await fetch("./data/tiles.json");
@@ -25,8 +28,7 @@ export async function loadTiles(): Promise<void> {
   } catch {
     T = null;
   }
-  // Not one of Crawl's (data.ts), with an icon of its own drawn by tools/icon_pick_lock.py.
-  if (T?.spells) T.spells.SPELL_PICK_LOCK ??= "gui/gui_spells_forgecraft_pick_lock.png";
+  if (T?.spells) T.spells = { ...OWN_SPELL_ICONS, ...T.spells };
   // Warm the cache so the doll draws immediately the first time the inventory opens.
   if (T) for (const p of [...Object.values(T.base), ...Object.values(T.doll).map((d) => d.path)]) void img(url(p));
 }

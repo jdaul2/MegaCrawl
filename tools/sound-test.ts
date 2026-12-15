@@ -18,10 +18,10 @@ check(Object.values(effects).flat().every(([at, n]) => n > 100 && at + n <= pack
 check(Object.values(loops).flat().every((f) => statSync(new URL(`audio/${f}`, pub)).size > 1000), "all the ambience is there");
 
 const wanted = new Set<string>(), used = new Set<string>();
-for (const f of readdirSync(new URL("../src/audio/", import.meta.url))) {
-  const s = readFileSync(new URL(`../src/audio/${f}`, import.meta.url), "utf8");
+for (const dir of ["audio", "ui"]) for (const f of readdirSync(new URL(`../src/${dir}/`, import.meta.url)).filter((f) => f.endsWith(".ts"))) {
+  const s = readFileSync(new URL(`../src/${dir}/${f}`, import.meta.url), "utf8");
   for (const m of s.matchAll(/SOUND\.play\(([^{]*)\{/g)) for (const e of m[1].replace(/===? "\w*"/g, "").matchAll(/"([a-z_]+)"/g)) wanted.add(e[1]);
-  for (const m of s.matchAll(/"([a-z]+(?:_[a-z]+)*)"/g)) used.add(m[1]);
+  if (dir === "audio") for (const m of s.matchAll(/"([a-z]+(?:_[a-z]+)*)"/g)) used.add(m[1]);
 }
 for (const list of Object.values(CRASH)) for (const [e] of list) wanted.add(e);
 for (const el of Object.keys(COLS)) { const e = strikeSound(el); if (e) wanted.add(e); }

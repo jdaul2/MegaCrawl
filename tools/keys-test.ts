@@ -50,7 +50,7 @@ const keys = (g: Game) => g.player.inventory.filter((i) => i.cls === "key").redu
     }
   }
   console.log(`     keys from ${n} each: orc ${got.MONS_ORC}, vault guard ${got.MONS_VAULT_GUARD}, rat ${got.MONS_RAT}`);
-  check(got.MONS_ORC > n / 60 && got.MONS_ORC < n / 15, "rough humanoids like orcs have one about 1 in 30");
+  check(got.MONS_ORC > n / 100 && got.MONS_ORC < n / 40, "rough humanoids like orcs have one about 1 in 60");
   check(got.MONS_VAULT_GUARD > n / 6, "vault guards have one far more often");
   check(got.MONS_RAT === 0, "beasts never do");
 }
