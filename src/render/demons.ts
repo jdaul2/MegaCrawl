@@ -39,8 +39,10 @@ export const DEMONS: [RegExp, (k: Kit, w?: Item) => Parts][] = [
   }],
   [/^Cerebov$/, (k, w) => {
     k.colour = 0xb87830;
-    const P = figure(k, { skin: 0x7a1008, dress: "armour", bulk: 1.7, chest: 1.35, hands: 1.7, head: 0.95, horns: "crown", hat: "helmet", eye: 0xffb020, cape: 0x9a0806 }, w ?? arms("WPN_GREAT_SWORD")), red = k.mat(0x8a0604, {}, "cloth");
-    k.put(k.body, cyl(0.62, 1, 1, 20), red, [0, 0.42, 0.02], [0, 0, 0], [0.56, 0.78, 0.45]);
+    const P = figure(k, { skin: 0x7a1008, dress: "armour", bulk: 1.7, chest: 1.35, hands: 1.7, feet: 0.8, head: 0.95, horns: "crown", hat: "helmet", eye: 0xffb020, cape: 0x9a0806 }, w ?? arms("WPN_GREAT_SWORD")), red = k.mat(0x8a0604, {}, "cloth");
+    P.stride = 0.16;
+    for (const l of P.legs) l.scale.set(0.72, 1, 0.72);
+    k.over(() => k.put(k.body, cyl(0.62, 1, 1, 20), red, [0, 0.42, 0.02], [0, 0, 0], [0.56, 0.78, 0.45]));
     k.folds(k.body, red, 0.8, [0.35, 0.28], 0.06, [0.56, 0.45], 13, 0.06);
     aflame(k, 0.42);
     return P;

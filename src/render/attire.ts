@@ -39,7 +39,9 @@ export function ribbon(k: Kit, p: THREE.Object3D, m: THREE.Material, pts: V3[], 
       const out = new THREE.Vector3(mid.x, 0, mid.z);
       if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
       const x = new THREE.Vector3().crossVectors(y, out.normalize()).normalize(), z = new THREE.Vector3().crossVectors(x, y);
-      k.put(p, box(1, 1, 1), m, mid.toArray(), [0, 0, 0], [w, l * 1.06, t]).quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+      const q = k.put(p, box(1, 1, 1), m, mid.toArray(), [0, 0, 0], [w, l * 1.06, t]);
+      q.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+      q.userData.hug = "plate";
     }
   });
 }
@@ -55,7 +57,7 @@ export function checks(k: Kit, d: Size, c: number, rows = 8, cols = 12, y0 = -0.
   k.hard(() => {
     for (let r = 0; r < rows; r++) for (let i = r % 2; i < cols; i += 2) {
       const y = y0 + (r + 0.5) * h, a = ((i + 0.5) / cols) * 2 * PI - PI, [rx, rz] = girth(d, y), w = ((rx + rz) * PI) / cols;
-      k.put(up(k), box(1, 1, 1), m, on(d, a, y, y < 0.04 ? 0.014 : 0.002), [0, -a, 0], [w * 1.02, h * 1.02, 0.014]);
+      k.put(up(k), box(1, 1, 1), m, on(d, a, y, y < 0.04 ? 0.014 : 0.002), [0, PI - a, 0], [w * 1.02, h * 1.02, 0.014]).userData.hug = "plate";
     }
   });
 }
@@ -63,14 +65,20 @@ export function checks(k: Kit, d: Size, c: number, rows = 8, cols = 12, y0 = -0.
 export function kilt(k: Kit, d: Size, c: number, len: number, hem?: number, fit = 1): void {
   const m = k.mat(c, {}, "cloth"), g = k.joint(up(k), [0, 0, 0]), w = girth(d, 0.06), rx = Math.max(w[0], d.tw * 0.565) * fit, rz = Math.max(w[1], d.td * 0.74) * fit, wide = 1 + len * 0.45;
   k.put(g, cyl(1 / wide, 1, 1, 20), m, [0, 0.06 - len / 2, 0.005], [0, 0, 0], [rx * wide * 1.06, len, rz * wide * 1.2]);
+  // A cape hangs over it.
+  const cape = k.body.userData.cape as THREE.Mesh | undefined;
+  if (cape) cape.rotation.x = Math.min(cape.rotation.x, -Math.atan2(rz * wide * 1.2 + 0.11 * cape.scale.z - cape.position.z, 0.62));
+  // It closes around the waist.
+  const top = girth(d, 0.17);
+  k.put(g, cyl(Math.max(top[0] / (rx * 1.06), top[1] / (rz * 1.2)), 1, 1, 20), m, [0, 0.1, 0.005], [0, 0, 0], [rx * 1.06, 0.12, rz * 1.2]);
   k.folds(g, m, 0.04, [rx * 1.02, rz * 1.1], 0.07 - len, [rx * wide * 1.04, rz * wide * 1.18], 13, 0.026);
-  if (hem !== undefined) k.hard(() => k.put(g, torus(1, 0.04), k.mat(hem, {}, "cloth"), [0, 0.075 - len, 0.005], [PI / 2, 0, 0], [rx * wide * 1.1, rz * wide * 1.24, 0.5]));
+  if (hem !== undefined) k.hard(() => k.put(g, torus(1, 0.04), k.mat(hem, {}, "cloth"), [0, 0.09 - len, 0.005], [PI / 2, 0, 0], [rx * wide * 1.04, rz * wide * 1.18, 0.5]));
 }
 export function belt(k: Kit, d: Size, c: number, buckle?: number, w = 0.08): void {
   const [rx, rz] = girth(d, 0.06);
   k.hard(() => {
-    k.put(up(k), lathe("belt", [[0.94, -0.5], [1, -0.46], [1.02, 0], [1, 0.46], [0.94, 0.5]]), k.mat(c, {}, "leather"), [0, 0.06, 0], [0, 0, 0], [rx * 1.07, w, rz * 1.1]);
-    if (buckle !== undefined) k.put(up(k), sph(1), k.metal(buckle), [0, 0.06, -rz * 1.12], [0, 0, 0], [w * 0.62, w * 0.62, 0.02]);
+    k.tight(k.put(up(k), lathe("belt", [[0.94, -0.5], [1, -0.46], [1.02, 0], [1, 0.46], [0.94, 0.5]]), k.mat(c, {}, "leather"), [0, 0.06, 0], [0, 0, 0], [rx * 1.07, w, rz * 1.1]));
+    if (buckle !== undefined) k.on(k.put(up(k), sph(1), k.metal(buckle), [0, 0.06, -rz * 1.12], [0, PI, 0], [w * 0.62, w * 0.62, 0.02]), 0.024);
   });
 }
 /** A jewel on the chest or the belt. */
@@ -166,12 +174,13 @@ export function mane(k: Kit, d: Size, c: number, size = 1): void {
 // ------------------------------------------------------------------ hats
 
 /** A hood that leaves the face free, and lies on the shoulders. */
-export function hood(k: Kit, c: number, o: { point?: number; edge?: number } = {}): void {
-  const h = head(k), m = k.mat(c, { side: THREE.DoubleSide }, "cloth");
-  k.lump(h, m, [0, 0.046, 0.07], [0.19, 0.196, 0.178]);
+export function hood(k: Kit, c: number, o: { point?: number; edge?: number } = {}, h: THREE.Object3D = head(k)): void {
+  const m = k.mat(c, { side: THREE.DoubleSide }, "cloth");
+  k.lump(h, m, [0, 0.046, 0.07], [0.19, 0.196, 0.178]).userData.layer = 0.5;
   k.bone(h, [0, 0.14, 0.07], [0, 0.15 + (o.point ?? 0.04), 0.23], 0.12, 0.024, m);
-  k.put(h, torus(1, 0.17), m, [0, 0.0, -0.075], [0.06, 0, 0], [0.152, 0.185, 0.17]);
-  if (o.edge !== undefined) k.hard(() => k.put(h, torus(1, 0.06), k.mat(o.edge!, {}, "cloth"), [0, 0.0, -0.105], [0.06, 0, 0], [0.146, 0.18, 0.2]));
+  // The opening stands free of the face.
+  k.put(h, torus(1, 0.17), m, [0, 0.0, -0.075], [0.06, 0, 0], [0.152, 0.185, 0.17]).userData.hug = false;
+  if (o.edge !== undefined) k.hard(() => k.put(h, torus(1, 0.06), k.mat(o.edge!, {}, "cloth"), [0, 0.0, -0.105], [0.06, 0, 0], [0.146, 0.18, 0.2]).userData.hug = false);
   k.bone(h, [0, -0.08, 0.07], [0, -0.21, 0.05], 0.14, 0.15, m);
   k.put(h, cyl(0.56, 1, 1, 20), m, [0, -0.25, 0.03], [0, 0, 0], [0.27, 0.12, 0.215]);
   k.folds(h, m, -0.2, [0.15, 0.13], -0.31, [0.262, 0.205], 11, 0.024);
@@ -180,14 +189,14 @@ export function hood(k: Kit, c: number, o: { point?: number; edge?: number } = {
 export function brimmed(k: Kit, c: number, band: number, feather?: number, o: { wide?: number; up?: number } = {}): void {
   const h = head(k), m = k.mat(c, { side: THREE.DoubleSide }, "cloth"), r = o.wide ?? 0.33, lift = o.up ?? 0.07, g = k.joint(h, [0, 0.115, 0.01], [0.06, 0, 0]);
   k.put(g, lathe("crownhat", [[0, 1.02], [0.45, 1], [0.78, 0.9], [0.93, 0.6], [1, 0.1], [1.06, 0]]), m, [0, 0, 0], [0, 0, 0], [0.158, 0.17, 0.168]);
-  for (let i = 0; i < 26; i++) { const a = (i / 26) * 2 * PI, x = Math.sin(a), z = Math.cos(a), y = lift * x * x - 0.02 * z * z; k.bone(g, [x * 0.14, 0.0, z * 0.15], [x * r * 0.75, y * 0.45, z * r * 0.75], 0.026, 0.03, m); k.bone(g, [x * r * 0.72, y * 0.42, z * r * 0.72], [x * r, y, z * r], 0.03, 0.016, m); }
+  const n = Math.round(80 * r), t = r / 0.33; for (let i = 0; i < n; i++) { const a = (i / n) * 2 * PI, x = Math.sin(a), z = Math.cos(a), y = lift * x * x - 0.02 * z * z; k.bone(g, [x * 0.14, 0.0, z * 0.15], [x * r * 0.75, y * 0.45, z * r * 0.75], 0.026 * t, 0.03 * t, m); k.bone(g, [x * r * 0.72, y * 0.42, z * r * 0.72], [x * r, y, z * r], 0.03 * t, 0.018 * t, m); }
   k.hard(() => k.put(g, lathe("belt", [[0.94, -0.5], [1, -0.46], [1.02, 0], [1, 0.46], [0.94, 0.5]]), k.mat(band, {}, "cloth"), [0, 0.045, 0], [0, 0, 0], [0.165, 0.05, 0.175]));
   if (feather !== undefined) { const f = k.mat(feather, { side: THREE.DoubleSide }, "hair"), j = k.joint(g, [-0.15, 0.05, 0.03], [0.5, 0, 0.3]); for (let i = 0; i < 9; i++) k.bone(j, [-i * 0.002, i * 0.028, i * 0.006], [-0.035 - 0.02 * Math.sin(i * 0.35), 0.03 + i * 0.03, 0.02 + i * 0.012], 0.024, 0.006, f), k.bone(j, [-i * 0.002, i * 0.028, i * 0.006], [0.035, 0.03 + i * 0.03, i * 0.012], 0.02, 0.005, f); k.P.sway.push(j); }
 }
 /** A workman's cap with a peak. */
 export function peaked(k: Kit, c: number): void {
   const h = head(k), m = k.mat(c, {}, "cloth");
-  k.put(h, dome(1), m, [0, 0.085, 0.012], [0.04, 0, 0], [0.176, 0.135, 0.186]);
+  k.put(h, dome(1), m, [0, 0.085, 0.012], [0.04, 0, 0], [0.176, 0.135, 0.186]).userData.hug = "cap";
   k.lump(h, m, [0, 0.092, -0.16], [0.135, 0.016, 0.115], [0.14, 0, 0]);
   k.hard(() => k.put(h, sph(0.018), m, [0, 0.222, 0.012]));
 }

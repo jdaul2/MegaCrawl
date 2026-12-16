@@ -6,13 +6,22 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { Parts } from "./bodykit";
 import { ask } from "./crew";
-import type { Cast, Shape } from "./sculptcore";
+import type { Cast, Hug, Shape } from "./sculptcore";
 import type { Surface } from "./surface";
 
 /** The shape of a shared geometry, as `bodykit` notes it in `userData.prim`: a ball, a tapered cylinder (top, bottom, height) or a box. */
 export type Prim = { t: "ball"; r: number } | { t: "cyl"; a: number; b: number; h: number } | { t: "box"; x: number; y: number; z: number };
 
 const SOFT = new Set<Surface>(["skin", "fur", "hair", "scale", "chitin", "cloth", "leather", "slime", "stone", "wood", "bone"]);
+
+const WORN = new Set<Surface>(["hair", "cloth", "leather", "mail", "metal"]);
+/** What lies around a body or on it and gives way to it, by the shape it is made from, unless `userData.hug` says so. Only people wear things. */
+function hugs(m: THREE.Mesh, dressed: boolean): Hug["kind"] | undefined {
+  if (m.userData.hug !== undefined) return (m.userData.hug || undefined) as Hug["kind"] | undefined;
+  if (m.userData.plain || !dressed) return undefined;
+  const key = m.geometry.userData.key as string;
+  return /^l(belt|hoop|wrap|cuff)$|^t1,/.test(key) ? "band" : /^l(hood|pothelm|crownhat|helm|mitre)$/.test(key) ? "cap" : undefined;
+}
 
 function shapeOf(p: Prim, w: THREE.Matrix4, limb: boolean, stiff = false): Omit<Shape, "mat" | "group" | "soft"> {
   const e = w.elements, sx = Math.hypot(e[0], e[1], e[2]), sy = Math.hypot(e[4], e[5], e[6]), sz = Math.hypot(e[8], e[9], e[10]);
@@ -107,9 +116,11 @@ export function sculpt(P: Parts, then?: () => void): () => void {
     }
   };
   visit(P.body);
+  const dressed = !!P.body.userData.up;
+  const armOf = (o: THREE.Object3D | null): number | undefined => { for (; o; o = o.parent) { const i = P.arms.indexOf(o); if (i >= 0) return i; } return undefined; };
   const from = new Map<Shape, THREE.Mesh>();
   const add = (m: THREE.Mesh, mat: number, group: number, soft: boolean, dig = false) => {
-    const w = near(m), s: Shape = { ...shapeOf(m.geometry.userData.prim as Prim, w, !!m.userData.limb, (m.material as THREE.Material).userData.surface === "bone"), mat, group, soft, dig };
+    const w = near(m), s: Shape = { ...shapeOf(m.geometry.userData.prim as Prim, w, !!m.userData.limb, (m.material as THREE.Material).userData.surface === "bone"), mat, group, soft, dig, arm: armOf(m), layer: (m.userData.layer as number | undefined) ?? (WORN.has((m.material as THREE.Material).userData.surface as Surface) ? 1 : 0) };
     if (s.min < 0.0075) s.soft = false;
     shapes.push(s);
     from.set(s, m);
@@ -121,7 +132,7 @@ export function sculpt(P: Parts, then?: () => void): () => void {
     const kind = g.mat.userData.surface as Surface;
     key += `|${kind}${mat}`;
     for (const m of g.meshes) {
-      key += `;${m.geometry.userData.key}${m.userData.plain ? "p" : ""}${m.userData.limb ? "l" : ""}${m.userData.crisp ? "c" : ""}${m.userData.melt ? "m" : ""}${round(near(m))}`;
+      key += `;${m.geometry.userData.key}${m.userData.plain ? "p" : ""}${m.userData.limb ? "l" : ""}${m.userData.crisp ? "c" : ""}${m.userData.melt ? "m" : ""}${hugs(m, dressed) ?? ""}${(m.userData.layer as number | undefined) ?? ""}${round(near(m))}`;
       if (m.geometry.userData.prim && add(m, mat, gi, !m.userData.plain && !m.userData.crisp && (SOFT.has(kind) || !!m.userData.melt))) g.soft++;
       else g.hard.push(m);
     }
@@ -142,7 +153,7 @@ export function sculpt(P: Parts, then?: () => void): () => void {
     e = { users: 0, waiting: [] };
     gallery.set(key, e);
     const t = performance.now(), made = e;
-    ask({ shapes, pieces: groups.map((g, i) => ({ group: i, inv: g.inv.elements, cell: g.cell, eps: g.cell * EASE, epsHard: g.hard.some((m) => m.userData.plain) ? 0.0002 : g.cell * EASE * 0.5, hard: carve(g.hard, near, g.inv), depth: !g.soft && g.hard.some((m) => m.userData.plain) ? 0.3 : (g.holder.userData.depth as number | undefined) ?? 1 })) }, (w) => done(made, t, w as (Cast | undefined)[]));
+    ask({ shapes, pieces: groups.map((g, i) => ({ group: i, inv: g.inv.elements, cell: g.cell, eps: g.cell * EASE, epsHard: g.hard.some((m) => m.userData.plain) ? 0.0002 : g.cell * EASE * 0.5, ...carve(g.hard, near, g.inv, armOf, dressed), depth: !g.soft && g.hard.some((m) => m.userData.plain) ? 0.3 : (g.holder.userData.depth as number | undefined) ?? 1 })) }, (w) => done(made, t, w as (Cast | undefined)[]));
   } else { gallery.delete(key); gallery.set(key, e); }
   const body = e;
   body.users++;
@@ -167,8 +178,9 @@ export function sculpt(P: Parts, then?: () => void): () => void {
 }
 
 /** Hard parts as they are, only finer. */
-function carve(meshes: THREE.Mesh[], near: (o: THREE.Object3D) => THREE.Matrix4, inv: THREE.Matrix4): Cast | undefined {
-  if (!meshes.length) return undefined;
+function carve(meshes: THREE.Mesh[], near: (o: THREE.Object3D) => THREE.Matrix4, inv: THREE.Matrix4, armOf: (o: THREE.Object3D) => number | undefined, dressed: boolean): { hard?: Cast; hugs?: Hug[] } {
+  if (!meshes.length) return {};
+  const held: Hug[] = [];
   const pos: number[] = [], nor: number[] = [], rest: number[] = [], restN: number[] = [], out: number[] = [], v = new THREE.Vector3(), n = new THREE.Vector3(), local = new THREE.Matrix3().getNormalMatrix(inv), turned = inv.determinant() < 0;
   for (const m of meshes) {
     const prim = m.geometry.userData.prim as Prim | undefined, w = near(m), first = pos.length / 3;
@@ -179,6 +191,8 @@ function carve(meshes: THREE.Mesh[], near: (o: THREE.Object3D) => THREE.Matrix4,
       at = w.clone().scale(new THREE.Vector3(1 / s.x, 1 / s.y, 1 / s.z));
     }
     const nm = new THREE.Matrix3().getNormalMatrix(at), flip = at.determinant() < 0 !== turned, { position, normal } = geo.attributes;
+    const kind = hugs(m, dressed), arm = armOf(m);
+    if (kind) { const e = w.elements, c = kind === "plate" || /^t/.test(m.geometry.userData.key as string) ? 8 : 4, l = Math.hypot(e[c], e[c + 1], e[c + 2]); held.push({ from: first, count: position.count, c: [e[12], e[13], e[14]], axis: [e[c] / l, e[c + 1] / l, e[c + 2] / l], kind, gap: m.userData.gap as number | undefined, arm }); }
     for (let i = 0; i < position.count; i++) {
       v.fromBufferAttribute(position, i).applyMatrix4(at);
       n.fromBufferAttribute(normal, i).applyMatrix3(nm).normalize();
@@ -196,5 +210,5 @@ function carve(meshes: THREE.Mesh[], near: (o: THREE.Object3D) => THREE.Matrix4,
     }
   }
   const f = (a: number[]) => new Float32Array(a);
-  return { pos: f(pos), nor: f(nor), rest: f(rest), restN: f(restN), occ: new Float32Array(0), idx: new Uint32Array(out) };
+  return { hard: { pos: f(pos), nor: f(nor), rest: f(rest), restN: f(restN), occ: new Float32Array(0), idx: new Uint32Array(out) }, hugs: held };
 }

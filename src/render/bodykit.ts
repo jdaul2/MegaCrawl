@@ -10,6 +10,8 @@ export interface Parts {
   body: THREE.Group;
   /** Swing back and forth while walking, alternately. */
   legs: THREE.Object3D[];
+  /** How far they swing, 1 being free: under a long robe there is little room. */
+  stride: number;
   /** The same, gentler; the second one also strikes. */
   arms: THREE.Object3D[];
   /** Flap around Z, alternating sides. */
@@ -168,7 +170,7 @@ export class Kit {
   /** `colour` may be changed midway, to build a mount in its own colour. `palette`: the icon's colours, the most common first. */
   constructor(public colour: number, readonly palette: number[] = []) {
     this.root.add(this.body);
-    this.P = { root: this.root, body: this.body, legs: [], arms: [], wings: [], tail: [], sway: [], spin: [], mats: [], height: 1.8, floats: false, flap: [14, 0.5] };
+    this.P = { root: this.root, body: this.body, legs: [], stride: 1, arms: [], wings: [], tail: [], sway: [], spin: [], mats: [], height: 1.8, floats: false, flap: [14, 0.5] };
   }
 
   /** One material per colour, finish and kind of surface. */
@@ -241,6 +243,15 @@ export class Kit {
     f();
     this.crisp = was;
   }
+
+  /** A hard part that lies on the body, its z pointing away from it, and doesn't sink in. */
+  on(m: THREE.Mesh, gap = 0.016): THREE.Mesh { return Object.assign(m.userData, { hug: "plate", gap }), m; }
+
+  /** A hard band that is pulled tight around what it lies on. */
+  tight(m: THREE.Mesh): THREE.Mesh { m.userData.hug = "belt"; return m; }
+
+  /** What is put on by `f` lies over all other clothes. */
+  over(f: () => THREE.Mesh): void { f().userData.layer = 3; }
 
   /** Both sides at once. */
   pair(f: (s: -1 | 1) => void): void {
@@ -372,7 +383,7 @@ export class Kit {
   }
 
   /** A cloak from the shoulders down. */
-  cloak(parent: THREE.Object3D, c: number, at: V3, rot: V3, size: V3): void { this.put(parent, drape(), this.mat(c, { side: THREE.DoubleSide }, "cloth"), at, rot, size); }
+  cloak(parent: THREE.Object3D, c: number, at: V3, rot: V3, size: V3): void { this.body.userData.cape = this.put(parent, drape(), this.mat(c, { side: THREE.DoubleSide }, "cloth"), at, rot, size); }
 
   /** Ridges around something that hangs, from an upper ellipse to a lower one: cloth falls into folds. */
   folds(parent: THREE.Object3D, m: THREE.Material, y0: number, r0: [number, number], y1: number, r1: [number, number], n: number, r: number, turn = 0): void {

@@ -15,6 +15,10 @@ export interface Shape {
   min: number; max: number;
   blend: number;
   mat: number; group: number; soft: boolean;
+  /** Clothes, hair and leather (1) win from the skin under them (0) where both are about as far out, and capes (3) from both. */
+  layer?: number;
+  /** Which arm it belongs to, if any: a belt doesn't care about the hand beside it. */
+  arm?: number;
   /** Takes away instead: eye sockets, mouths. */
   dig?: boolean;
 }
@@ -49,8 +53,15 @@ export function distance(s: Shape, px: number, py: number, pz: number): number {
 const melt = (a: number, b: number, k: number): number => { const h = k - Math.abs(a - b); return h > 0 ? Math.min(a, b) - (h * h) / (4 * k) : Math.min(a, b); };
 
 
+/**
+ * A hard part that lies around or on something soft and must not sink into it: its vertices, its middle and the way it turns around or
+ * faces. A belt is also pulled tight where it would hang loose; other bands only give way.
+ */
+export interface Hug { from: number; count: number; c: [number, number, number]; axis: [number, number, number]; kind: "band" | "belt" | "cap" | "plate";
+  /** How far above it, if more than a little. */
+  gap?: number; arm?: number }
 /** What becomes one mesh: the number of its group, how to get from the model into its own space, and its hard parts, finished. */
-export interface Piece { group: number; inv: number[]; cell: number; hard?: Cast;
+export interface Piece { group: number; inv: number[]; cell: number; hard?: Cast; hugs?: Hug[];
   /** How dark its folds are. */
   depth: number;
   /** How far its surface may move for fewer triangles. */
@@ -92,6 +103,7 @@ export function cast(shapes: Shape[], pieces: Piece[]): (Cast | undefined)[] {
   return pieces.map((p) => {
     const clay = new Clay(p.inv), own = solid.filter((s) => s.soft && s.group === p.group);
     if (own.length) skin(clay, p, own, solid, digs);
+    if (p.hard) for (const g of p.hugs ?? []) hug(p.hard.rest, g, solid);
     const h = p.hard, n = clay.count, m = h ? h.pos.length / 3 : 0;
     if (!n && !h) return undefined;
     const join = (a: number[], b?: Float32Array) => { const o = new Float32Array(a.length + (b?.length ?? 0)); o.set(a); if (b) o.set(b, a.length); return o; };
@@ -115,6 +127,73 @@ export function cast(shapes: Shape[], pieces: Piece[]): (Cast | undefined)[] {
   });
 }
 
+/** Lets a belt, a hat or a sash give way to the body under it, so that it stays on top. */
+function hug(v: Float32Array, g: Hug, all: Shape[]): void {
+  const [cx, cy, cz] = g.c, [ax, ay, az] = g.axis, GAP = g.gap ?? 0.005, from = g.from * 3, to = from + g.count * 3;
+  let R = 0;
+  for (let i = from; i < to; i += 3) R = Math.max(R, Math.hypot(v[i] - cx, v[i + 1] - cy, v[i + 2] - cz));
+  // Ears, horns and buckles may stick out.
+  const least = g.kind === "cap" ? R * 0.3 : g.kind === "plate" ? 0.02 : R * 0.14, near = all.filter((s) => s.soft && s.arm === g.arm && s.min >= least && Math.hypot(s.c[0] - cx, s.c[1] - cy, s.c[2] - cz) < s.max + R * 1.4 + 0.05);
+  if (!near.length) return;
+  const at = (x: number, y: number, z: number) => { let d = 1e3; for (const s of near) d = melt(d, distance(s, x, y, z), s.blend); return d; };
+  /** How far from a point the way out is; undefined: further than `most`. */
+  const exit = (x: number, y: number, z: number, dx: number, dy: number, dz: number, r: number, most: number): number | undefined => {
+    for (let n = 0; n < 60 && r < most; n++) { const d = at(x + dx * r, y + dy * r, z + dz * r); if (d > -0.0008) return r; r += Math.max(0.0012, -d * 0.8); }
+    return undefined;
+  };
+  if (g.kind === "plate") {
+    let top = -1e9;
+    for (let i = from; i < to; i += 3) top = Math.max(top, (v[i] - cx) * ax + (v[i + 1] - cy) * ay + (v[i + 2] - cz) * az);
+    const need = (x: number, y: number, z: number) => (at(x, y, z) > GAP ? 0 : (exit(x, y, z, ax, ay, az, 0, 0.2) ?? -GAP) + GAP), mid = need(cx + ax * top, cy + ay * top, cz + az * top);
+    for (let i = from; i < to; i += 3) {
+      const u = top - ((v[i] - cx) * ax + (v[i + 1] - cy) * ay + (v[i + 2] - cz) * az), t = Math.max(mid * 0.8, need(v[i] + ax * u, v[i + 1] + ay * u, v[i + 2] + az * u));
+      v[i] += ax * t; v[i + 1] += ay * t; v[i + 2] += az * t;
+    }
+    return;
+  }
+  if (g.kind === "cap") {
+    for (let i = from; i < to; i += 3) {
+      const dx = v[i] - cx, dy = v[i + 1] - cy, dz = v[i + 2] - cz, r = Math.hypot(dx, dy, dz);
+      if (r < R * 0.3) continue;
+      // Its facets cut the corners.
+      const e = exit(cx, cy, cz, dx / r, dy / r, dz / r, r * 0.5, r + 0.045), t = e === undefined ? 1 : Math.max(1, ((e + GAP) * 1.03) / r);
+      v[i] = cx + dx * t; v[i + 1] = cy + dy * t; v[i + 2] = cz + dz * t;
+    }
+    return;
+  }
+  // Two directions across the axis, and how far out it is all around.
+  const p = Math.abs(ay) < 0.9 ? [0, 1, 0] : [1, 0, 0], ux = p[1] * az - p[2] * ay, uy = p[2] * ax - p[0] * az, uz = p[0] * ay - p[1] * ax, ul = Math.hypot(ux, uy, uz), U = [ux / ul, uy / ul, uz / ul], W = [ay * U[2] - az * U[1], az * U[0] - ax * U[2], ax * U[1] - ay * U[0]];
+  const N = 48, TURN = Math.PI * 2, need = new Float32Array(N).fill(g.kind === "belt" ? -R * 0.3 : 0), places = new Map<number, number>();
+  /** Along the axis, the angle around it, and the way out from it. */
+  const polar = (i: number) => { const x = v[i] - cx, y = v[i + 1] - cy, z = v[i + 2] - cz, h = x * ax + y * ay + z * az, q: [number, number, number] = [x - ax * h, y - ay * h, z - az * h]; return { h, a: Math.atan2(x * W[0] + y * W[1] + z * W[2], x * U[0] + y * U[1] + z * U[2]), q, r: Math.hypot(...q) }; };
+  let h0 = 1e9, h1 = -1e9, lost = 0;
+  for (let i = from; i < to; i += 3) {
+    const { h, a, r } = polar(i), key = Math.round(a * 100);
+    h0 = Math.min(h0, h); h1 = Math.max(h1, h);
+    places.set(key, Math.max(places.get(key) ?? 0, r));
+  }
+  const ring = [...places].map(([a, r]): [number, number] => [a / 100, r]).sort((a, b) => a[0] - b[0]), last = ring.length - 1;
+  if (ring.length < 5) return;
+  for (let n = 0; n < N; n++) {
+    // Along the straight line between two corners.
+    const a = (n / N) * TURN - Math.PI, j = ring.findIndex((q) => q[0] >= a), [a1, r1] = j < 0 ? [ring[0][0] + TURN, ring[0][1]] : ring[j], [a0, r0] = j === 0 ? [ring[last][0] - TURN, ring[last][1]] : ring[j < 0 ? last : j - 1];
+    const span = a1 - a0, r = span < 0.02 ? Math.max(r0, r1) : (r0 * r1 * Math.sin(span)) / (r0 * Math.sin(a - a0) + r1 * Math.sin(a1 - a)), c = Math.cos(a), s = Math.sin(a);
+    for (const t of [0.15, 0.5, 0.85]) {
+      const h = h0 + (h1 - h0) * t, e = exit(cx + ax * h, cy + ay * h, cz + az * h, U[0] * c + W[0] * s, U[1] * c + W[1] * s, U[2] * c + W[2] * s, r * 0.55, r * 1.7);
+      if (e === undefined) { lost++; need[n] = Math.max(need[n], 0); }
+      else need[n] = Math.max(need[n], e + GAP - r);
+    }
+  }
+  // Around a neck the shoulders are everywhere.
+  if (lost > N * 0.3) return;
+  for (let i = from; i < to; i += 3) {
+    const { a, q, r } = polar(i), n = Math.round(((a + Math.PI) / TURN) * N);
+    let t = -1;
+    for (let o = -3; o <= 3; o++) t = Math.max(t, need[(n + o + N) % N]);
+    if (r > 1e-5 && t !== 0) for (let o = 0; o < 3; o++) v[i + o] += (q[o] / r) * t;
+  }
+}
+
 /** One smooth surface around a group's soft parts and whatever they flow into (surface nets). */
 function skin(clay: Clay, p: Piece, own: Shape[], all: Shape[], digs: Shape[]): void {
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], reach = 0.03;
@@ -126,11 +205,14 @@ function skin(clay: Clay, p: Piece, own: Shape[], all: Shape[], digs: Shape[]): 
   const sum = (l: Shape[], x: number, y: number, z: number) => { let d = 1e3; for (const s of l) d = melt(d, distance(s, x, y, z), s.blend); return d; };
   // Only what is near the place being looked at counts.
   type Near = [Shape[], Shape[], Shape[], Shape[]];
+  const layer = own[0].layer ?? 0, ahead = (s: Shape) => ((s.layer ?? 0) - layer) * 0.008, mixed = other.some((s) => ahead(s) !== 0);
   let near: Near = [own, kin, other, holes], mine = 0, theirs = 0;
   const field = (x: number, y: number, z: number) => {
     mine = sum(near[0], x, y, z);
     const a = near[1].length ? sum(near[1], x, y, z) : 1e3, b = near[2].length ? sum(near[2], x, y, z) : 1e3;
-    theirs = Math.min(a, b);
+    let rival = b;
+    if (mixed && b < 0.1) { rival = 1e3; for (const s of near[2]) rival = melt(rival, distance(s, x, y, z) - ahead(s), s.blend); }
+    theirs = Math.min(a, rival);
     let d = a < 1e2 ? melt(mine, a, K) : mine;
     if (b < 1e2) d = melt(d, b, Math.min(0.012, K));
     for (const s of near[3]) d = -melt(-d, distance(s, x, y, z), 0.012);

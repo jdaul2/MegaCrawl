@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { Item } from "../game/items";
 import { Kit, type Parts, type V3, apart, box, cone, cyl, dome, lathe, mix, shade, sheet, sph, torus } from "./bodykit";
 import { Face, type FaceSpec } from "./face";
+import { hood } from "./attire";
 import type { Limb } from "./fighter";
 import type { Surface } from "./surface";
 import { type Hold, bareWeapon } from "./weapons";
@@ -53,7 +54,7 @@ const PELT: Partial<Record<NonNullable<Figure["face"]>, Surface>> = { dragon: "s
 export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
   // Clothes have the colour that isn't skin.
   if (o.skin !== undefined && k.palette[0] === k.colour) k.colour = k.palette.find((c) => apart(c, o.skin!) > 0.22) ?? (apart(k.colour, o.skin) > 0.2 ? k.colour : 0x5e4a34);
-  const chest = o.chest ?? 1.14, waist = o.waist ?? 0.86, feet = o.feet ?? 1.3, fist = o.hands ?? 1.35, fore1 = o.fore ?? 1.16;
+  const chest = o.chest ?? 1.14, waist = o.waist ?? 0.86, feet = o.dress === "robe" ? Math.min(1.05, o.feet ?? 1.3) : o.feet ?? 1.3, fist = o.hands ?? 1.35, fore1 = o.fore ?? 1.16;
   const bulk = o.bulk ?? 1, dress = o.dress ?? (o.skin === undefined ? "bare" : "tunic"), bones = dress === "bones", shroud = dress === "shroud", bare = dress === "bare", plate = dress === "armour";
   const kind: Surface = o.metal ? "metal" : o.stone ? "stone" : o.crystal ? "chitin" : bones ? "bone" : dress === "wraps" ? "cloth" : PELT[o.face ?? "human"] ?? "skin";
   const finish = o.metal ? { metalness: 0.8, roughness: 0.4 } : o.crystal ? { roughness: 0.08, emissive: k.colour, emissiveIntensity: 0.25, envMapIntensity: 1.5 } : {};
@@ -75,7 +76,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
   const legH = (o.leg ?? 0.82) * (lower === "legs" || lower === "goat" ? 1 : 0.82);
   let hip = legH;
   if (lower === "legs" || lower === "goat") k.pair((s) => {
-    const l = k.joint(root, [s * 0.135 * bulk * (bulk > 1.15 ? 1.12 : 1), legH, 0]), r = 0.092 * bulk, H = legH, long = (0.6 + bulk * 0.4) * (0.3 + feet * 0.7);
+    const l = k.joint(root, [s * (dress === "robe" ? 0.1 : 0.135) * bulk * (bulk > 1.15 ? 1.12 : 1), legH, 0]), r = 0.092 * bulk, H = legH, long = (0.6 + bulk * 0.4) * (0.3 + feet * 0.7);
     if (lower === "goat") {
       const fur = k.mat(0x5a3c24, {}, "fur");
       k.lump(l, fur, [0, -H * 0.16, 0], [0.12, H * 0.25, 0.14]);
@@ -132,7 +133,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
   else if (lower === "snake" || lower === "fish") {
     hip = 0.5;
     const hideC = o.hide ?? k.colour, scale = k.mat(hideC, {}, "scale"), band = o.barding ? k.metal() : k.mat(shade(hideC, 0.62), {}, "scale"), n = lower === "snake" ? 12 : 8;
-    k.bone(root, [0, hip + 0.06, 0], [0, 0.2, 0.06], 0.18, 0.2, scale);
+    k.bone(root, [0, hip + (dress === "robe" ? -0.1 : 0.06), 0], [0, 0.2, 0.06], 0.18, 0.2, scale);
     let z = 0.06;
     for (let i = 0; i < n; i++) {
       const r = 0.2 * (1 - i / (n + 1.2));
@@ -200,7 +201,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
       // Muscles show on those who wear nothing over them.
       if (bare && !o.stone) {
         k.lump(up, skin, [s * cw * 0.3, 0.34, z * 0.05], [cw * 0.13, 0.13, z * 0.4]);
-        if (!fat) for (let i = 0; i < 3; i++) k.lump(up, skin, [s * tw * 0.085, 0.31 - i * 0.075, -z * 0.43], [tw * 0.09, 0.037, z * 0.11]);
+        if (!fat && o.face !== "dragon") for (let i = 0; i < 3; i++) k.lump(up, skin, [s * tw * 0.085, 0.31 - i * 0.075, -z * 0.43], [tw * 0.09, 0.037, z * 0.11]);
         k.bone(up, [s * 0.025, th - 0.02, -z * 0.34], [s * cw * 0.42, th - 0.015, -z * 0.12], 0.016, 0.018, skin);
       }
     });
@@ -208,9 +209,9 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     if (bare && bulk > 1.1 && o.rag !== false && !o.stone && !o.metal && !o.crystal && (lower === "legs" || lower === "goat")) {
       // A loincloth is enough for ogres and trolls.
       const rag = leather(k.palette.find((c) => k.palette[0] === k.colour && apart(c, k.colour) > 0.3) ?? 0x6a4a2c), rx = (fat ? ww * 0.55 : (tw + ww) * 0.225) * (waist > 1 ? 1 : 1.04), rz = z * (fat ? 0.82 : 0.62);
-      k.put(up, cyl(0.94, 1.04, 1, 20), rag, [0, -0.06, 0], [0, 0, 0], [rx, 0.16, rz]);
+      k.over(() => k.put(up, cyl(0.94, 1.04, 1, 20), rag, [0, -0.06, 0], [0, 0, 0], [rx, 0.16, rz]));
       k.folds(up, rag, 0.0, [rx * 0.97, rz * 0.97], -0.2, [rx * 1.06, rz * 1.06], 14, 0.032 * bulk);
-      k.hard(() => k.put(up, torus(1, 0.06), k.mat(0x8a7048, {}, "wood"), [0, 0.03, 0], [PI / 2, 0, 0], [rx * 1.0, rz * 1.0, 0.4]));
+      k.hard(() => k.tight(k.put(up, torus(1, 0.06), k.mat(0x8a7048, {}, "wood"), [0, 0.03, 0], [PI / 2, 0, 0], [rx * 1.0, rz * 1.0, 0.4])));
     }
     if (loose && !shroud) {
       if (dress === "tunic" && lower !== "snake" && lower !== "fish") {
@@ -219,7 +220,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
         k.put(skirt, cyl(0.86, 1, 1, 20), cloth, [0, -len / 2 + 0.03, 0.005], [0, 0, 0], [rx, len + 0.02, rz]);
         k.folds(skirt, cloth, 0.01, [rx * 0.82, rz * 0.82], -len + 0.035, [rx * 0.985, rz * 0.985], 11, 0.03);
       }
-      k.hard(() => { k.put(up, torus(1, 0.2), trim, [0, th + 0.018, -0.004], [PI / 2 - 0.12, 0, 0], [0.088 * (0.5 + bulk * 0.5), 0.086 * (0.5 + bulk * 0.5), 0.08]); });
+      k.hard(() => { k.put(up, torus(1, 0.2), trim, [0, th + 0.018 + 0.055 * (0.4 + bulk * 0.6), -0.004], [PI / 2 - 0.12, 0, 0], [0.092 * (0.5 + bulk * 0.5), 0.089 * (0.5 + bulk * 0.5), 0.08]); });
       if (dress === "tunic") k.hard(() => {
         // Laced at the chest.
         for (let i = 0; i < 3; i++) k.pair((s) => k.bone(up, [-s * 0.018, th - 0.07 - i * 0.04, -z * 0.5 - 0.02 - i * 0.014], [s * 0.018, th - 0.09 - i * 0.04, -z * 0.5 - 0.028 - i * 0.014], 0.005, 0.005, belt));
@@ -227,9 +228,9 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     }
     if (loose && !shroud || plate) k.hard(() => {
       // A belt with a buckle, and something to keep things in.
-      const rx = (tw + ww) * 0.2175, rz = z * (fat ? 0.8 : 0.6), y = 0.055, f = fat ? -0.02 : 0;
-      k.put(up, lathe("belt", [[0.94, -0.5], [1, -0.46], [1.02, 0], [1, 0.46], [0.94, 0.5]]), belt, [0, y, f], [0, 0, 0], [rx, 0.078, rz]);
-      k.put(up, box(0.095, 0.085, 0.016), brass, [0, y, f - rz * 1.02 - 0.004]); k.put(up, box(0.05, 0.045, 0.02), belt, [0, y, f - rz * 1.02 - 0.006]);
+      const robe = dress === "robe", rx = Math.max((tw + ww) * 0.2175, robe ? 0.21 * bulk : 0), rz = Math.max(z * (fat ? 0.8 : 0.6), robe ? 0.18 * bulk : 0), y = 0.055, f = fat ? -0.02 : 0;
+      k.tight(k.put(up, lathe("belt", [[0.94, -0.5], [1, -0.46], [1.02, 0], [1, 0.46], [0.94, 0.5]]), belt, [0, y, f], [0, 0, 0], [rx, 0.078, rz]));
+      k.on(k.put(up, box(0.095, 0.085, 0.016), brass, [0, y, f - rz * 1.02 - 0.004], [0, PI, 0])); k.on(k.put(up, box(0.05, 0.045, 0.02), belt, [0, y, f - rz * 1.02 - 0.006], [0, PI, 0]), 0.019);
       if (!plate) {
         const a = 0.95, px = Math.sin(a) * rx * 1.1, pz = f - Math.cos(a) * rz * 1.14;
         k.put(up, box(0.11, 0.105, 0.055), leather(0x5c3c20), [px, y - 0.05, pz], [0, -a, 0]);
@@ -252,7 +253,7 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
         k.put(up, torus(1, 0.07), trim, [0, th + 0.073, -0.003], [PI / 2, 0, 0], [0.092 * (0.5 + bulk * 0.5), 0.085 * (0.5 + bulk * 0.5), 0.1]);
         // Hoops below the waist, each over the next, and plates for the thighs.
         for (let i = 0; i < 4; i++) k.put(up, lathe("hoop", [[0.9, 0.5], [0.97, 0.5], [1.03, -0.42], [1.05, -0.5], [0.98, -0.5]]), steel, [0, -0.005 - i * 0.05, 0], [0, 0, 0], [tw * (0.47 + i * 0.037), 0.066, z * (0.68 + i * 0.06)]);
-        if (lower === "legs") k.put(up, torus(1, 0.06), trim, [0, -0.2, 0], [PI / 2, 0, 0], [tw * 0.585, z * 0.87, 0.45]);
+        if (lower === "legs") k.put(up, torus(1, 0.06), trim, [0, -0.185, 0], [PI / 2, 0, 0], [tw * 0.615, z * 0.91, 0.45]);
       });
     } else {
       // Mail hangs to the middle of the thigh.
@@ -271,15 +272,16 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     }
   }
   if (dress === "robe" || shroud) {
+    k.P.stride = 0.16;
     const m = shroud ? k.mat(k.colour, { side: THREE.DoubleSide }, "cloth") : cloth, low = shroud ? 0.14 : 0.035, a: [number, number] = [0.205 * bulk, 0.165 * bulk], b: [number, number] = [(shroud ? 0.33 : 0.31) * bulk, (shroud ? 0.29 : 0.27) * bulk];
-    k.put(root, cyl(a[0] / b[0], 1, 1, 20), m, [0, (hip + 0.04 + low) / 2, 0], [0, 0, 0], [b[0], hip + 0.04 - low, b[1]]);
+    k.over(() => k.put(root, cyl(a[0] / b[0], 1, 1, 20), m, [0, (hip + 0.04 + low) / 2, 0], [0, 0, 0], [b[0], hip + 0.04 - low, b[1]]));
     k.folds(root, m, hip, [a[0] * 0.95, a[1] * 0.95], low + 0.012, b, 15, 0.036 * bulk);
     if (shroud) {
       // Tattered hem, no feet.
       for (let i = 0; i < 13; i++) { const t = i * 0.483; k.bone(root, [Math.sin(t) * 0.3 * bulk, 0.2, Math.cos(t) * 0.26 * bulk], [Math.sin(t) * 0.33 * bulk, 0.0 + 0.06 * Math.sin(i * 2.3), Math.cos(t) * 0.3 * bulk], 0.045, 0.01, m); }
       k.P.floats = true;
     } else k.hard(() => {
-      k.put(root, torus(1, 0.055), trim, [0, low + 0.025, 0], [PI / 2, 0, 0], [b[0] + 0.022, b[1] + 0.022, 0.4]);
+      k.put(root, torus(1, 0.055), trim, [0, low + 0.035, 0], [PI / 2, 0, 0], [b[0] + 0.002, b[1] + 0.002, 0.4]);
       // A broad border down the front.
       k.bone(root, [0, hip - 0.02, -a[1] - 0.012], [0, low + 0.02, -b[1] - 0.026], 0.022, 0.026, trim);
       k.bone(up, [0, 0.1, -td * 0.49], [0, 0.45, -td * 0.57], 0.02, 0.02, trim);
@@ -294,8 +296,8 @@ export function figure(k: Kit, o: Figure, weapon?: Item): Parts {
     k.cloak(up, o.cape, [0, th + 0.01, td * 0.6 + 0.045], [-0.07, 0, 0], [bulk * 1.06, len, 1.1]);
     // Over the shoulders, and held together at the neck.
     const c = k.mat(o.cape, {}, "cloth");
-    k.put(up, cyl(0.42, 1, 1, 20), c, [0, th - 0.015, 0.012], [0, 0, 0], [0.38 * bulk * chest, 0.2, 0.26 * (0.5 + bulk * 0.5)]);
-    k.pair((s) => k.lump(up, c, [s * cw * 0.46, th - 0.055, 0.004], [0.125 * (0.5 + bulk * 0.5), 0.085, 0.115 * (0.5 + bulk * 0.5)]));
+    k.over(() => k.put(up, cyl(0.42, 1, 1, 20), c, [0, th - 0.015, 0.012], [0, 0, 0], [0.38 * bulk * chest, 0.2, (plates ? 0.285 : 0.26) * (0.5 + bulk * 0.5)]));
+    k.pair((s) => k.over(() => k.lump(up, c, [s * cw * 0.46, th - 0.055, 0.004], [0.125 * (0.5 + bulk * 0.5), 0.085, 0.115 * (0.5 + bulk * 0.5)])));
     k.put(up, torus(1, 0.28), c, [0, th + 0.05, 0.004], [PI / 2 - 0.15, 0, 0], [0.1 * (0.5 + bulk * 0.5), 0.098 * (0.5 + bulk * 0.5), 0.09]);
     k.hard(() => { k.put(up, torus(0.024, 0.007), brass, [0, th - 0.012, -td * 0.66 - 0.018], [0.3, 0, 0]); k.lump(up, k.mat(0xa02030, { roughness: 0.1 }, "glass"), [0, th - 0.012, -td * 0.66 - 0.018], [0.018, 0.018, 0.012]); });
   }
@@ -499,7 +501,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
     const m = k.mat(k.colour, { side: THREE.DoubleSide }, "cloth");
     k.lump(h, m, [0, 0.01, 0.04], [0.19, 0.225, 0.2]);
     k.bone(h, [0, 0.16, 0.06], [0, 0.22, 0.21], 0.1, 0.02, m);
-    k.put(h, torus(1, 0.16), m, [0, -0.005, -0.1], [0.1, 0, 0], [0.148, 0.19, 0.16]);
+    k.put(h, torus(1, 0.16), m, [0, -0.005, -0.1], [0.1, 0, 0], [0.148, 0.19, 0.16]).userData.hug = false;
     k.hard(() => k.lump(h, k.mat(0x050508, {}, "cloth"), [0, -0.01, -0.075], [0.14, 0.18, 0.09]));
     k.put(h, cyl(0.5, 1, 1, 20), m, [0, -0.23, 0.02], [0, 0, 0], [0.29, 0.2, 0.22]);
     k.folds(h, m, -0.16, [0.15, 0.13], -0.32, [0.28, 0.21], 11, 0.025);
@@ -588,7 +590,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
       } else {
         k.lump(h, skin, [0, -0.13, -0.075], [0.06, 0.035, 0.055]);
         k.pair((s) => k.dig(h, [s * 0.06, 0.02, -0.155], [0.034, 0.02, 0.03]));
-        if (o.dress === "wraps" || (o.live && !o.stone)) k.hard(() => { const a = k.mat(0xc4b184, {}, "cloth"), b = k.mat(0xe8dcb8, {}, "cloth"); [0.14, 0.1, 0.065, -0.045, -0.085, -0.12].forEach((y, i) => { const r = Math.sqrt(Math.max(0.1, 1 - ((y - 0.01) / 0.185) ** 2)); k.put(h, lathe("wrap", [[0.96, -0.5], [1, -0.4], [1.01, 0.4], [0.96, 0.5]]), i % 2 ? a : b, [0, y, y > 0 ? 0.01 : -0.01], [i % 2 ? 0.14 : -0.1, 0, i % 3 ? 0.14 : -0.16], [0.148 * r + 0.004, 0.056, 0.17 * r + 0.004]); }); });
+        if (o.dress === "wraps" || (o.live && !o.stone)) k.hard(() => { const a = k.mat(0xc4b184, {}, "cloth"), b = k.mat(0xe8dcb8, {}, "cloth"); [0.14, 0.1, 0.065, -0.045, -0.085, -0.12].forEach((y, i) => { const r = Math.sqrt(Math.max(0.1, 1 - ((y - 0.01) / 0.185) ** 2)); k.put(h, lathe("wrap", [[0.96, -0.5], [1, -0.4], [1.01, 0.4], [0.96, 0.5]]), i % 2 ? a : b, [0, y, y > 0 ? 0.01 : -0.01], [i % 2 ? 0.14 : -0.1, 0, i % 3 ? 0.14 : -0.16], [0.148 * r + 0.004, 0.056, 0.17 * r + 0.004]).userData.hug = false; }); });
         spec.eyes = { y: 0.02, z: -0.138, spread: 0.06, r: 0.026, glow: eye };
         spec.brows = undefined;
         spec.mouth = { y: -0.085, z: -0.172, w: 0.1, bow: 0.02 };
@@ -762,7 +764,7 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
     else horn([[s * 0.08, 0.13, -0.03], [s * 0.15, 0.21, 0.04], [s * 0.21, 0.2, 0.13], [s * 0.245, 0.1, 0.18], [s * 0.25, 0.0, 0.15], [s * 0.23, -0.05, 0.06], [s * 0.21, -0.04, -0.03]], 0.05);
   });
   if (o.tusks) k.pair((s) => { const y = face === "troll" ? -0.115 : -0.095, z = face === "troll" ? -0.178 : -0.148, x = face === "troll" ? 0.06 : 0.04; k.bone(h, [s * x, y, z], [s * (x + 0.012), y + 0.04, z - 0.016], 0.011, 0.008, ivory); k.bone(h, [s * (x + 0.012), y + 0.04, z - 0.016], [s * (x + 0.01), y + 0.075, z - 0.008], 0.008, 0.002, ivory); });
-  if (o.hair !== undefined && !helm) {
+  if (o.hair !== undefined && !helm && o.hat !== "hood") {
     const m = k.mat(o.hair, {}, "hair"), hat = o.hat === "wizard";
     k.lump(h, m, [0, 0.06, 0.034], hat ? [0.15, 0.135, 0.158] : [0.153, 0.152, 0.166]);
     // Locks, from the parting to the nape.
@@ -807,14 +809,11 @@ function head(k: Kit, h: THREE.Group, o: Figure, skin: THREE.MeshStandardMateria
     const plume = k.mat(o.plume ?? k.colour, {}, "hair");
     for (let i = 0; i < 7; i++) { const a = -0.8 + i * 0.36; k.lump(g, plume, [0, Math.cos(a) * 0.25, Math.sin(a) * 0.23 + 0.02], [0.03, 0.06, 0.055], [a, 0, 0]); }
   } else if (o.hat === "hood") {
-    const m = k.mat(shade(k.colour, 0.55), { side: THREE.DoubleSide }, "cloth");
-    k.put(h, lathe("hood", [[0, 1.1], [0.35, 1.02], [0.7, 0.78], [0.93, 0.4], [1, 0], [0.98, -0.3], [0.92, -0.32], [0.94, 0]]), m, [0, 0.0, 0.035], [0.5, 0, 0], [0.185, 0.2, 0.195]);
-    k.put(h, cyl(0.6, 1, 1, 20), m, [0, -0.2, 0.04], [0, 0, 0], [0.24, 0.16, 0.2]);
-    k.folds(h, m, -0.14, [0.15, 0.14], -0.27, [0.235, 0.195], 9, 0.022);
+    hood(k, shade(k.colour, 0.55), { edge: shade(k.colour, 0.8) }, h);
   } else if (o.hat === "mitre") {
     const m = k.mat(0xf4ecd8, { side: THREE.DoubleSide }, "cloth"), g = k.metal(0xffd040);
-    k.put(h, lathe("mitre", [[0.9, 0], [1, 0.02], [1.1, 0.35], [0.95, 0.65], [0.5, 0.9], [0.0, 1.02]]), m, [0, 0.09, 0.005], [0, 0, 0], [0.16, 0.36, 0.13]);
-    k.hard(() => { k.put(h, torus(1, 0.08), g, [0, 0.1, 0.005], [PI / 2, 0, 0], [0.16, 0.14, 0.16]); k.put(h, box(0.028, 0.2, 0.01), g, [0, 0.25, -0.142], [-0.06, 0, 0]); k.put(h, box(0.12, 0.028, 0.01), g, [0, 0.27, -0.142], [-0.06, 0, 0]); });
+    k.put(h, lathe("mitre", [[0.9, 0], [1, 0.02], [1.1, 0.35], [0.95, 0.65], [0.5, 0.9], [0.0, 1.02]]), m, [0, 0.09, 0.005], [0, 0, 0], [0.165, 0.36, 0.15]);
+    k.hard(() => { k.put(h, torus(1, 0.08), g, [0, 0.1, 0.005], [PI / 2, 0, 0], [0.16, 0.14, 0.16]); k.put(h, box(0.028, 0.2, 0.01), g, [0, 0.25, -0.166], [0.06, 0, 0]); k.put(h, box(0.12, 0.028, 0.01), g, [0, 0.27, -0.166], [0.06, 0, 0]); });
   } else if (o.hat === "crown") crown(k, h, 0.13);
   if (o.halo) {
     const r = k.put(h, torus(0.2, 0.014), k.glow(0xfff0a0, 1.6), [0, 0.32, 0.03], [PI / 2, 0, 0]);

@@ -44,7 +44,7 @@ const pickBy = <T>(s: string, l: readonly T[]): T => l[[...s].reduce((a, c) => (
 
 /** Where the icon's most common colour is its armour, its clothes or only its outline. */
 const OWN: Record<string, number> = {
-  "dream sheep": 0xd4d8f4, "death drake": 0x3c3a42, "deep troll": 0x2c4c9c, "deep troll earth mage": 0x2c4c9c, "deep troll shaman": 0x2c4c9c, Chuck: 0x8c8474, "elephant slug": 0x8a8078, jelly: 0xb82414, "martyred shade": 0xe89820,
+  "orc priest": 0x1c7c24, "dream sheep": 0xd4d8f4, "death drake": 0x3c3a42, "deep troll": 0x2c4c9c, "deep troll earth mage": 0x2c4c9c, "deep troll shaman": 0x2c4c9c, Chuck: 0x8c8474, "elephant slug": 0x8a8078, jelly: 0xb82414, "martyred shade": 0xe89820,
   "molten gargoyle": 0xb84018, "weeping skull": 0x2c74c0, daeva: 0xc08c28, angel: 0xa0b0cc, juggernaut: 0x52645c, "polar bear": 0xdcd8cc, "snake": 0x5c8a3c, "fulminant prism": 0xe0b848, "shadow prism": 0x4a3484, "star jelly": 0xa8b0c0,
 };
 const CAPES: Record<string, number> = { "vault guard": 0x2c9c94, "vault sentinel": 0x2448b0, "vault warden": 0xb02418, "ironbound preserver": 0x1c7a2c, "ironbound beastmaster": 0x7a5428, "ironbound convoker": 0xd09428 };
@@ -300,7 +300,7 @@ const BY_NAME: [RegExp, Maker][] = [
 function general(k: Kit, m: Monster): Parts {
   const d = m.def, w = m.inv.weapon, job: Figure = wasKeeper(m) ? { dress: "tunic", apron: pickBy(m.customName!, [0xe8dcc0, 0xd8b070, 0xa8c0a0]), scarf: pickBy(m.customName!, [0xb03a2c, 0x3a62a8, 0x2e7058, 0xc08a2c]) } : calling(d.name), say = (f: Figure) => figure(k, { live: speaks(m), ...job, ...f }, w), n = d.name;
   if (/humanoid|^misc$/.test(d.shape)) {
-    if (/^[ogK]$/.test(d.glyph) && job.hat === "mitre") job.hat = "hood";
+    if (/^[ogK]$/.test(d.glyph) && job.hat === "mitre") job.hat = /^orc /.test(d.name) ? undefined : "hood";
     const hair = pickBy(n, HAIR), bearded = !/female|neutral/.test(d.flags.join()) && n.length % 3 === 0;
     switch (d.glyph) {
       case "@": case "p": case "a":
@@ -700,7 +700,7 @@ export class MonsterView {
 
     const P = this.parts;
     const swing = Math.sin(this.walkPhase) * 0.6 * Math.min(1, moved / Math.max(dt, 0.004) + 0.05);
-    P.legs.forEach((l, i) => { l.rotation.x = (i % 2 ? swing : -swing); });
+    P.legs.forEach((l, i) => { l.rotation.x = (i % 2 ? swing : -swing) * P.stride; });
     if (m.attackAnim > this.lastAttack) { this.attackTime = m.attackAnim; this.attackStyle = (this.attackStyle + 1) % 3; this.fighter?.strike(m.attackAnim, m.attackHow); }
     this.lastAttack = m.attackAnim;
     // Draw back, strike, recover.

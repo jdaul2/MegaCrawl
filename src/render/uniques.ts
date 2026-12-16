@@ -151,7 +151,7 @@ export const UNIQUES: [RegExp, (k: Kit, m: Monster) => Parts][] = [
   })],
   [/^Kirke$/, one(0xe0dcd0, { ...WOMAN, skin: 0x8a5a30, dress: "robe", sleeves: false, trim: 0xd0a030, eye: 0x30b050, boots: 0xb88c28 }, (k, d) => { A.curls(k, 0x1c1512, 0.07, -0.2); A.cap(k, 0x1c1512); A.long(k, 0x1c1512, 0.24, { wide: 1.25 }); A.belt(k, d, 0xd0a030); A.jewel(k, d, 0x28c058, 0.07, 0.045); A.sash(k, d, 0xd0a030, [[-0.7, 0.56], [0, 0.46], [0.7, 0.56]], 0.04); A.cuffs(k, 0xd8a838, 1, true); })],
   [/^Nikola$/, one(0xdcdce4, { ...MAN, skin: 0xd8ac90, bulk: 0.94, trousers: 0x4a4a54, sleeves: 0xdcdce4, gloves: 0x3040b0, boots: 0xc0c4cc, cape: 0x2c1460, trim: 0xc0c0cc, hair: 0x54545c, eye: 0x50e0ff }, (k, d) => {
-    A.kilt(k, d, 0xd8d8e0, 0.5, undefined, 1.1);
+    A.kilt(k, d, 0xd8d8e0, 0.5, undefined, 1.1); A.belt(k, d, 0x3a2c20, 0xc8a050);
     A.sash(k, d, 0xb0b0bc, [[0.08, 0.56], [0.08, 0.3], [0.08, 0]], 0.016);
     A.whiskers(k, 0x8a8a94, 0.06);
     const p = A.palm(k, 0); bolts(k, p, 0.08, 0.34, 0x50c8f0, 9);
